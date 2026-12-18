@@ -1,0 +1,388 @@
+# Deployment Guide
+
+## Docker Compose (Production)
+
+The root `docker-compose.yml` runs two services:
+
+- **launch-kit** — Go backend (IAM + marketing API)
+- **frontend** — Nginx serving the Vue admin UI, proxying `/auth/` to the backend
+
+```bash
+cp .env.example .env   # edit credentials and URLs
+docker compose up -d
+```
+
+The frontend is exposed on `EXTERNAL_PORT` (default 3000). The backend is internal — the frontend's Nginx proxies requests to it.
+
+### Environment Variables
+
+See [.env.example](../.env.example) for all supported variables with descriptions.
+
+| Variable | Default | Description |
+|---|---|---|
+| `PORT` | `8080` | Backend HTTP port (internal) |
+| `ISSUER_URL` | `http://localhost:8080` | Public URL used as JWT issuer |
+| `TRUSTED_PROXIES` | — | Proxy hop IPs/CIDRs to trust for `X-Forwarded-For`. **REQUIRED behind any reverse proxy** — see [below](#trusted_proxies) |
+| `CORS_ORIGINS` | — | Comma-separated allowed origins |
+| `DATABASE_PATH` | `launch-kit.db` | SQLite file path |
+| `ADMIN_EMAIL` | — | Seed admin email |
+| `ADMIN_PASSWORD` | — | Seed admin password |
+| `DEFAULT_TENANT` | — | Default tenant slug |
+| `DEFAULT_TENANT_REGISTRATION` | — | Enable public registration on default tenant |
+| `TENANT_CONFIG` | — | Path to JSON for auto-import on startup |
+| `SMTP_HOST` | — | SMTP server (empty = log-only) |
+| `SMTP_PORT` | `587` | SMTP port |
+| `SMTP_USER` | — | SMTP username |
+| `SMTP_PASSWORD` | — | SMTP password |
+| `SMTP_FROM` | — | Sender email |
+| `SMTP_FROM_NAME` | `launch-kit` | Sender display name |
+| `SMTP_RATE_MS` | `100` | Delay between emails (ms) |
+| `SMTP_ENCRYPTION_KEY` | — | **REQUIRED** (unless `DEV_MODE=1`). Hex-encoded 32-byte key (`openssl rand -hex 32`) that encrypts stored tenant SMTP passwords and seals secrets in migration exports — see [below](#smtp_encryption_key) |
+| `KEY_ENCRYPTION_KEY` | — | **REQUIRED** (unless `DEV_MODE=1`), at least 32 characters (`openssl rand -hex 32`). Encrypts the RSA signing keys at rest — see [below](#key_encryption_key) |
+| `S3_BUCKET` | — | Bucket for campaign email attachments (empty = disabled) |
+| `S3_REGION` | `eu-central-1` | Bucket region |
+| `S3_ENDPOINT` | — | Custom endpoint for MinIO/R2/S3-compatible storage (empty = AWS) |
+| `AWS_ACCESS_KEY_ID` | — | AWS credentials (default chain) |
+| `AWS_SECRET_ACCESS_KEY` | — | AWS credentials (default chain) |
+| `EXTERNAL_PORT` | `3000` | Host port for the frontend |
+
+### SMTP_ENCRYPTION_KEY
+
+The backend refuses to start without `SMTP_ENCRYPTION_KEY` unless `DEV_MODE=1`
+is set. Generate it once with `openssl rand -hex 32` and keep a copy in a
+secret store separate from the database backups, so a leaked backup does not
+carry its own key: **losing the key makes every stored SMTP password
+unreadable** — the tenants must then re-enter their SMTP passwords. Key
+rotation is not supported.
+
+On each start the backend checks the key against the stored SMTP passwords and
+encrypts those that predate the key (legacy plaintext or old unprefixed
+ciphertext). The run is idempotent and logs only counts, never values:
+
+- If stored `v1:` passwords exist and the key decrypts none of them, the
+  backend refuses to start: the key is wrong or the stored data is corrupt.
+- If it decrypts some but not all, the backend starts and warns with the count
+  of unreadable passwords. Those tenants must re-enter their SMTP password.
+- An old unprefixed value that looks like ciphertext but does not decrypt is
+  left unchanged and counted in a warning, so the right key can still migrate
+  it later. The check is a length rule on base64: legacy plaintext of that
+  shape (an AWS SES SMTP password, for example) is also left unchanged and
+  stays unencrypted until the tenant re-enters it.
+
+If the backend refuses to start with this error, **every** stored `v1:`
+password failed to decrypt. With several stored passwords the key is almost
+certainly wrong; with a count of 1, a corrupt value is just as likely, so step
+2 may keep the current key. Count them (replace `<volume>` with the data
+volume, e.g. `deploy_launch-kit-data`):
+
+```bash
+docker run --rm -u 0 -v <volume>:/data keinos/sqlite3 \
+  sqlite3 /data/launch-kit.db "SELECT count(*) FROM tenants WHERE smtp_password GLOB 'v1:*';"
+```
+
+The commands below assume the production stack in `deploy/`; always pass
+`-f docker-compose.prod.yml`, or Compose picks up the repository's root
+`docker-compose.yml` and acts on another project without an error.
+
+1. Find the right key: check the secret store, the previous deployment's
+   `.env` and any other key candidate. Set it in `.env` and start with
+   `docker compose -f docker-compose.prod.yml up -d launch-kit`. A refused
+   start leaves the stored SMTP passwords unchanged.
+2. Only after every candidate fails, treat the values as lost. Stop the
+   backend first: it restarts on failure, and a restart with a discarded key
+   after the clear below would start and encrypt under that key.
+
+   The block stops at the first failure, so a failed backup leaves every
+   `v1:` value in place:
+
+   ```bash
+   cd deploy &&
+   docker compose -f docker-compose.prod.yml stop launch-kit &&
+   docker compose -f docker-compose.prod.yml ps -a launch-kit --format '{{.State}}' | grep -qx exited &&
+   VOLUME=<volume> RETENTION_DAYS=36500 ./backup.sh /root/keep &&   # kept out of backup rotation
+   docker run --rm -u 0 -v <volume>:/data keinos/sqlite3 \
+     sqlite3 /data/launch-kit.db "UPDATE tenants SET smtp_password = '' WHERE smtp_password GLOB 'v1:*';"
+   ```
+
+   Set the key you keep from now on in `.env`, then start with
+   `docker compose -f docker-compose.prod.yml up -d launch-kit`. Every
+   affected tenant re-enters its SMTP password. This start also encrypts any
+   remaining legacy plaintext under that key.
+
+If the old key turns up after the clearing start, keep the new key: restoring
+the backup from step 2 would roll back every write since then, including the
+passwords tenants re-entered. Restore it only if nothing has been written
+since. Stop the backend as in step 2, back up the current state, and write
+the step-2 backup into the existing file (`cat >` keeps it owned by the
+backend user; a copied root-owned file is read-only for it). A failed backup
+stops the overwrite:
+
+```bash
+cd deploy &&
+docker compose -f docker-compose.prod.yml stop launch-kit &&
+VOLUME=<volume> RETENTION_DAYS=36500 ./backup.sh /root/keep &&
+docker run --rm -u 0 -v <volume>:/data -v /root/keep:/keep alpine sh -c \
+  'cat /keep/<backup-file> > /data/launch-kit.db && rm -f /data/launch-kit.db-wal /data/launch-kit.db-shm'
+```
+
+Then set the old key in `.env` and start with
+`docker compose -f docker-compose.prod.yml up -d launch-kit`.
+
+### KEY_ENCRYPTION_KEY
+
+The RSA signing keys sign every token. Stored in plaintext, a copy of the
+database or a backup would let anyone forge tokens for every tenant, platform
+admin included. The backend refuses to start without `KEY_ENCRYPTION_KEY`
+unless `DEV_MODE=1`. Generate it once with `openssl rand -hex 32` and keep it in
+a secret store apart from the database backups: **losing it makes every signing
+key unreadable**, and every tenant would need a new key (all issued tokens
+become invalid).
+
+On each start the backend encrypts plaintext signing keys (Argon2id + AES-256-GCM)
+in one transaction. The key material does not change, so issued tokens keep
+validating. The first stored encrypted key is checked against the configured
+value: if it does not open, the backend refuses to start and changes nothing
+(restore the right key). A damaged key of another tenant fails only when that
+tenant's key loads.
+
+Upgrading an existing installation:
+
+1. Back up the database (`deploy/backup.sh`).
+2. Add `KEY_ENCRYPTION_KEY` to `.env` before pulling the new image; without it
+   the backend refuses to start.
+3. Deploy. The first start encrypts the keys and vacuums the database so the
+   old plaintext leaves the file. VACUUM needs free disk of about the database
+   size; if it fails, the backend stops and the next start retries it.
+
+Backups taken before the upgrade still hold the signing keys in plaintext, and
+the keys stay in use. Delete those backups (or rotate every tenant's key) for
+the protection to cover them. Rollback to a version before this change needs
+the pre-upgrade backup: older images cannot read encrypted keys and do not
+start.
+
+### S3 email attachments
+
+Set `S3_BUCKET` to enable attachments in campaign emails. Upload files to the
+bucket, register them via `POST /admin/attachments` (`s3_key`, `filename`,
+`content_type`, `size_bytes`) — the `s3_key` MUST live under `tenants/<tenant-id>/`
+or registration is rejected — then reference the returned attachment IDs in a
+campaign mail. The sender fetches each object via `GetObject` on send — the app
+only needs read access to the bucket.
+
+## Reverse Proxy (Nginx)
+
+For production, put Nginx in front for SSL termination:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name auth.example.com;
+
+    ssl_certificate     /etc/ssl/certs/auth.example.com.pem;
+    ssl_certificate_key /etc/ssl/private/auth.example.com.key;
+
+    # Admin UI
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+Set `ISSUER_URL=https://auth.example.com` so JWT `iss` claims use the public URL.
+
+### TRUSTED_PROXIES
+
+**REQUIRED for any deployment behind a reverse proxy (Caddy, Nginx, a load
+balancer).** The rate limiter keys its per-IP token buckets on the client IP.
+Behind a proxy, every request's direct peer (`RemoteAddr`) is the *proxy's* IP —
+identical for all clients. If `TRUSTED_PROXIES` is unset in that setup, the
+per-IP limiter collapses into **one global bucket per path**: a single attacker
+sending ~`RATE_LIMIT_TOKEN` POSTs/min to `/token` (or `RATE_LIMIT_LOGIN` to
+`/login`) exhausts the shared bucket and blocks **every** token exchange or login
+across all tenants — a platform-wide DoS. It also nullifies the IP dimension of
+brute-force defense.
+
+Set it to the IPs/CIDRs of your proxy hops (comma-separated). The backend then
+trusts `X-Forwarded-For` only from those hops and derives the real client IP from
+the rightmost untrusted entry, so buckets are per real client again. Spoofed
+leftmost `X-Forwarded-For` values are ignored.
+
+- **Docker Compose (this repo):** the Caddy proxy sits on the default compose
+  bridge network with no pinned subnet, so trust Docker's default address pool:
+  `TRUSTED_PROXIES=172.16.0.0/12`. This is the compose default.
+- **Nginx / external proxy:** use the proxy's LAN IP or CIDR, e.g.
+  `TRUSTED_PROXIES=10.0.0.0/24` or `TRUSTED_PROXIES=127.0.0.1`.
+
+**Leave it unset only when clients hit the backend directly** (no proxy in
+front). With an `https` `ISSUER_URL` and an empty `TRUSTED_PROXIES`, the backend
+logs a startup WARNING naming this risk — it does not fail, because direct
+`https` exposure is a legitimate (if unusual) configuration.
+
+## SMTP Configuration
+
+### Common Providers
+
+**Gmail (App Password):**
+```env
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=you@gmail.com
+SMTP_PASSWORD=your-app-password
+SMTP_FROM=you@gmail.com
+```
+
+**Mailgun:**
+```env
+SMTP_HOST=smtp.mailgun.org
+SMTP_PORT=587
+SMTP_USER=postmaster@mg.example.com
+SMTP_PASSWORD=your-mailgun-password
+SMTP_FROM=noreply@example.com
+```
+
+**Amazon SES:**
+```env
+SMTP_HOST=email-smtp.us-east-1.amazonaws.com
+SMTP_PORT=587
+SMTP_USER=your-ses-smtp-user
+SMTP_PASSWORD=your-ses-smtp-password
+SMTP_FROM=noreply@example.com
+```
+
+**Generic SMTP:**
+```env
+SMTP_HOST=mail.example.com
+SMTP_PORT=587
+SMTP_USER=user@example.com
+SMTP_PASSWORD=password
+SMTP_FROM=user@example.com
+```
+
+### Per-Tenant SMTP
+
+Each tenant can have its own SMTP configuration. Set via the tenant import API:
+
+```json
+{
+  "slug": "my-app",
+  "name": "My App",
+  "smtp": {
+    "smtp_host": "smtp.my-app.com",
+    "smtp_port": "587",
+    "smtp_user": "noreply@my-app.com",
+    "smtp_password": "secret",
+    "smtp_from": "noreply@my-app.com",
+    "smtp_from_name": "My App"
+  }
+}
+```
+
+If a tenant has no SMTP config, the global SMTP settings are used. If no global SMTP is configured, emails are logged to stdout.
+
+## SQLite
+
+Launch Kit uses SQLite with WAL mode and foreign keys enabled.
+
+### Volume Mount
+
+In Docker Compose, data lives in a named volume:
+
+```yaml
+volumes:
+  - launch-kit-data:/data
+```
+
+The default database path is `/data/launch-kit.db` inside the container.
+
+### Backups
+
+```bash
+# Copy the database file while the container is running (WAL-safe)
+docker compose exec launch-kit sqlite3 /data/launch-kit.db ".backup /data/backup.db"
+docker compose cp launch-kit:/data/backup.db ./backup.db
+```
+
+SQLite WAL mode allows concurrent reads during backup. For zero-downtime backups, use `.backup` rather than copying the file directly.
+
+### Performance
+
+SQLite handles thousands of concurrent reads efficiently. Write throughput is sequential but sufficient for most deployments. If you need higher write throughput, consider running multiple Launch Kit instances with separate databases per tenant group.
+
+## Health Check
+
+```bash
+curl http://localhost:8080/platform/health
+# {"commit":"4695f1a","status":"ok"}
+```
+
+Docker Compose includes a built-in health check that polls `/platform/health` every 30 seconds.
+
+### Build commit
+
+Both images take a `COMMIT` build argument (default `dev`); `docker compose
+build` reads it from the `COMMIT` environment variable:
+
+```bash
+COMMIT=$(git rev-parse --short HEAD) docker compose build
+```
+
+The backend reports it in `/platform/health`, the frontend serves it at
+`/version.json`, and the admin sidebar shows both. The sidebar turns amber
+when frontend and backend run different commits, e.g. after a partial deploy.
+
+## Multi-Tenant Setup
+
+### Creating Tenants
+
+**Option 1: Auto-import on startup** — set `TENANT_CONFIG` to a JSON file path:
+
+```env
+TENANT_CONFIG=/data/tenant-config.json
+```
+
+**Option 2: API import** — use the platform admin API. Log in against the
+default tenant (`DEFAULT_TENANT` slug) to obtain a platform admin token, then
+call the platform routes:
+
+```bash
+TOKEN=$(curl -s http://localhost:8080/t/launch-kit/auth/login \
+  -d '{"email":"admin@launch-kit.local","password":"<ADMIN_PASSWORD>"}' | jq -r .access_token)
+
+curl -X POST http://localhost:8080/platform/admin/tenants/import \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "slug": "my-app",
+    "name": "My App",
+    "registration_enabled": true,
+    "admin": {"email": "admin@my-app.com", "password": "change-me"},
+    "clients": [{"name": "My SPA", "redirect_uris": ["https://my-app.com/callback"]}]
+  }'
+```
+
+**Option 3: Batch import** — import multiple tenants in one request:
+
+```bash
+curl -X POST http://localhost:8080/platform/admin/tenants/import-batch \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '[
+    {"slug": "app-1", "name": "App One", "admin": {"email": "admin@app1.com", "password": "..."}},
+    {"slug": "app-2", "name": "App Two", "admin": {"email": "admin@app2.com", "password": "..."}}
+  ]'
+```
+
+## Security Checklist
+
+- [ ] Change `ADMIN_PASSWORD` from default
+- [ ] Set `CORS_ORIGINS` to your specific domains (not `*`)
+- [ ] Use HTTPS in production (`ISSUER_URL` must use `https://`)
+- [ ] Set strong passwords for all admin accounts
+- [ ] Configure SMTP with authentication (not open relay)
+- [ ] Mount SQLite volume to persistent storage
+- [ ] Back up the database regularly
+- [ ] Keep `DEFAULT_TENANT_REGISTRATION` empty unless needed

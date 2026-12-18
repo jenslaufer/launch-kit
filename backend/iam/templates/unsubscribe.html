@@ -1,0 +1,9 @@
+{{define "content" -}}
+<div class="mb-8">
+<h1>E-Mails abbestellen</h1>
+<p class="mt-2 text-muted break-words">Möchtest du <strong class="font-semibold text-text">{{.Email}}</strong> von allen weiteren E-Mails abmelden?</p>
+</div>
+<form method="POST">
+<button type="submit" class="btn-primary bg-danger hover:bg-danger/85">Abbestellen</button>
+</form>
+{{- end}}

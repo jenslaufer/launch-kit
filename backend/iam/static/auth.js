@@ -1,0 +1,16 @@
+// Password visibility toggle for the hosted auth pages. The buttons ship
+// hidden, so a page without this script (the sandboxed admin preview) shows
+// no dead control. Toggle-button pattern: the name stays "Passwort
+// anzeigen", aria-pressed carries the state.
+for (const button of document.querySelectorAll('button.pw-toggle')) {
+  const input = document.getElementById(button.getAttribute('aria-controls'))
+  if (!input) continue
+  button.hidden = false
+  const set = (show) => {
+    input.type = show ? 'text' : 'password'
+    button.setAttribute('aria-pressed', String(show))
+  }
+  button.addEventListener('click', () => set(input.type === 'password'))
+  // Submit as a password field, so browsers never store it as plain text.
+  input.form?.addEventListener('submit', () => set(false))
+}

@@ -1,0 +1,166 @@
+/* Source of the hosted auth page stylesheet. Build: backend/scripts/build-css.sh
+   Templates use colors only through the role tokens below; tenant themes
+   override these variables at runtime (backend/branding/). */
+/* source(none): scan only the templates, so local and Docker builds match. */
+@import "tailwindcss" source(none);
+@source "../templates";
+
+@theme static {
+  --color-primary: #1d1f24;
+  --color-primary-hover: #3a3d45;
+  /* Derived, not tenant roles: text on primary surfaces, and links and focus
+     rings (theme.css swaps in the text color when the primary is too light). */
+  --color-on-primary: #ffffff;
+  --color-link: var(--color-primary);
+  --color-bg: #f6f6f7;
+  --color-surface: #ffffff;
+  --color-text: #17181c;
+  --color-muted: #63656f;
+  --color-border: #dcdde2;
+  --color-danger: #c4302a;
+  --radius: 0.5rem;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+/* Default theme only: a tenant theme renders light. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-primary: #eeeef1;
+    --color-primary-hover: #cfd0d6;
+    --color-on-primary: #111215;
+    --color-bg: #0d0e10;
+    --color-surface: #131417;
+    --color-text: #ececef;
+    --color-muted: #9b9da7;
+    --color-border: #2b2d33;
+    --color-danger: #f0746d;
+    color-scheme: dark;
+  }
+}
+
+@layer base {
+  /* vh fallback first; the minifier would merge plain duplicates, so the
+     dvh values sit behind @supports. */
+  html { font-size: clamp(16px, 2.4vh, 19px); }
+  body {
+    min-height: 100vh;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  @supports (min-height: 100dvh) {
+    html { font-size: clamp(16px, 2.4dvh, 19px); }
+    body { min-height: 100dvh; }
+  }
+  h1 {
+    font-family: var(--font-display);
+    font-size: 1.75rem;
+    line-height: 1.15;
+    font-weight: 650;
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+  }
+  label {
+    display: block;
+    font-size: 0.875rem;
+    font-weight: 550;
+  }
+  input:not([type="hidden"]) {
+    display: block;
+    width: 100%;
+    min-height: 3rem;
+    margin-top: 0.375rem;
+    padding: 0.75rem 0.875rem;
+    font-size: max(16px, 1rem);
+    color: var(--color-text);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  input:not([type="hidden"]):focus {
+    outline: 2px solid transparent;
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 18%, transparent);
+  }
+  a {
+    color: var(--color-link);
+    font-weight: 550;
+    text-underline-offset: 3px;
+  }
+  a:hover { text-decoration: underline; }
+  form {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-link);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    input:not([type="hidden"]) { transition: none; }
+  }
+}
+
+/* Markup that tests pin (class="error", class="google") and the shared
+   submit button. Components sit below utilities, so a template can still
+   override, e.g. "btn-primary bg-danger". */
+@layer components {
+  /* Password eye: a 48px target over the right end of the input. auth.js
+     unhides it; aria-pressed swaps the icon. */
+  .pw-toggle {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 3rem;
+    height: 3rem;
+    color: var(--color-muted);
+    border-radius: var(--radius);
+    cursor: pointer;
+  }
+  .pw-toggle:hover { color: var(--color-text); }
+  .pw-toggle[hidden],
+  .pw-toggle[aria-pressed="true"] .eye,
+  .pw-toggle:not([aria-pressed="true"]) .eye-off { display: none; }
+  .btn-primary {
+    min-height: 3rem;
+    margin-top: 0.5rem;
+    padding: 0 1rem;
+    border-radius: var(--radius);
+    background: var(--color-primary);
+    color: var(--color-on-primary);
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s;
+  }
+  .btn-primary:hover { background: var(--color-primary-hover); }
+  .error {
+    padding: 0.75rem 0.875rem;
+    border: 1px solid color-mix(in srgb, var(--color-danger) 35%, transparent);
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--color-danger) 8%, var(--color-surface));
+    color: var(--color-danger);
+    font-size: 0.9375rem;
+  }
+  .error a { color: inherit; text-decoration: underline; }
+  .google {
+    display: flex;
+    min-height: 3rem;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    padding: 0 1rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    color: var(--color-text);
+    font-weight: 550;
+  }
+  .google:hover {
+    text-decoration: none;
+    background: var(--color-bg);
+  }
+}

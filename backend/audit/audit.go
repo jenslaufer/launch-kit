@@ -1,0 +1,127 @@
+package audit
+
+import (
+	"database/sql"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type Action string
+
+const (
+	ActionLoginSuccess           Action = "login_success"
+	ActionLoginFailed            Action = "login_failed"
+	ActionLogout                 Action = "logout"
+	ActionPasswordResetRequest   Action = "password_reset_request"
+	ActionPasswordReset          Action = "password_reset"
+	ActionTokenCreate            Action = "token_create"
+	ActionTenantCreate           Action = "tenant_create"
+	ActionTenantUpdate           Action = "tenant_update"
+	ActionTenantDelete           Action = "tenant_delete"
+	ActionContactImport          Action = "contact_import"
+	ActionTenantExport           Action = "tenant_export"
+	ActionTenantImport           Action = "tenant_import"
+	ActionLeadCapture            Action = "lead_capture"
+	ActionLeadCaptureSkipped     Action = "lead_capture_skipped_unsubscribed"
+	ActionLeadCaptureCapped      Action = "lead_capture_capped"
+	ActionLeadCapturePending     Action = "lead_capture_pending"
+	ActionLeadCaptureConfirmed   Action = "lead_capture_confirmed"
+	ActionClientSecretRotate     Action = "client_secret_rotate"
+	ActionClientTypeChange       Action = "client_type_change"
+	ActionClientCapabilityChange Action = "client_capability_change"
+	ActionBrandingUpdate         Action = "branding_update"
+	ActionBrandingLogoSet        Action = "branding_logo_set"
+	ActionBrandingLogoDelete     Action = "branding_logo_delete"
+	ActionRegister               Action = "register"
+	ActionSegmentDelete          Action = "segment_delete"
+	ActionSegmentContactRemove   Action = "segment_contact_remove"
+	ActionFlowSegmentRemove      Action = "flow_segment_remove"
+)
+
+type Result string
+
+const (
+	ResultSuccess Result = "success"
+	ResultFailure Result = "failure"
+)
+
+type Entry struct {
+	ID        string    `json:"id"`
+	TenantID  string    `json:"tenant_id"`
+	Timestamp time.Time `json:"timestamp"`
+	Actor     string    `json:"actor"`
+	ActorID   string    `json:"actor_id"`
+	Action    Action    `json:"action"`
+	Target    string    `json:"target"`
+	TargetID  string    `json:"target_id"`
+	Result    Result    `json:"result"`
+	Detail    string    `json:"detail,omitempty"`
+}
+
+type Log struct {
+	db *sql.DB
+}
+
+func NewLog(db *sql.DB) (*Log, error) {
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS audit_logs (
+		id TEXT PRIMARY KEY,
+		tenant_id TEXT NOT NULL,
+		timestamp DATETIME NOT NULL,
+		actor TEXT NOT NULL DEFAULT '',
+		actor_id TEXT NOT NULL DEFAULT '',
+		action TEXT NOT NULL,
+		target TEXT NOT NULL DEFAULT '',
+		target_id TEXT NOT NULL DEFAULT '',
+		result TEXT NOT NULL,
+		detail TEXT NOT NULL DEFAULT ''
+	)`)
+	if err != nil {
+		return nil, err
+	}
+	return &Log{db: db}, nil
+}
+
+func (l *Log) Record(e Entry) error {
+	if e.ID == "" {
+		e.ID = uuid.NewString()
+	}
+	if e.Timestamp.IsZero() {
+		e.Timestamp = time.Now().UTC()
+	}
+	_, err := l.db.Exec(
+		`INSERT INTO audit_logs (id, tenant_id, timestamp, actor, actor_id, action, target, target_id, result, detail)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.ID, e.TenantID, e.Timestamp, e.Actor, e.ActorID, e.Action, e.Target, e.TargetID, e.Result, e.Detail,
+	)
+	return err
+}
+
+func (l *Log) Query(tenantID, action string, limit int) ([]Entry, error) {
+	query := "SELECT id, tenant_id, timestamp, actor, actor_id, action, target, target_id, result, detail FROM audit_logs WHERE tenant_id = ?"
+	args := []any{tenantID}
+
+	if action != "" {
+		query += " AND action = ?"
+		args = append(args, action)
+	}
+
+	query += " ORDER BY timestamp DESC LIMIT ?"
+	args = append(args, limit)
+
+	rows, err := l.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var entries []Entry
+	for rows.Next() {
+		var e Entry
+		if err := rows.Scan(&e.ID, &e.TenantID, &e.Timestamp, &e.Actor, &e.ActorID, &e.Action, &e.Target, &e.TargetID, &e.Result, &e.Detail); err != nil {
+			return nil, err
+		}
+		entries = append(entries, e)
+	}
+	return entries, rows.Err()
+}

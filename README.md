@@ -1,0 +1,194 @@
+# Launch Kit
+
+**Sign-in and email marketing for many apps, from one server — built to be run by agents as well as people.**
+
+Launch Kit is a self-hosted, multi-tenant identity provider (OIDC/OAuth2) and
+email marketing server in one Go binary, with a Vue admin UI. Every app or
+customer gets its own tenant: its own users, signing keys, contacts, segments,
+campaigns and automated email flows.
+
+Everything the admin UI does is an API call, described in one OpenAPI spec.
+A script or an AI agent can therefore set up a tenant, register an OAuth
+client, create a sign-up segment and write a nurture sequence with a
+service token (`client_credentials`) — no clicking required.
+
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
+
+## What It Does
+
+**Identity & Access Management** — OIDC provider with authorization code + PKCE,
+refresh tokens, client credentials for machines, RS256 JWTs with per-tenant RSA
+keys, hosted login, sign-up with email verification, password reset, SSO across
+a tenant's apps, optional **Login with Google**. Your app only validates JWTs
+via JWKS, so you can swap Launch Kit for Keycloak, Auth0 or Authentik by
+changing three env vars.
+
+**Email Marketing** — Contacts with attributes, segments, campaigns,
+double opt-in lead capture for landing pages, automated flows (send, wait,
+branch, webhook steps) written in YAML, open/click tracking with consent,
+unsubscribe handling, per-tenant SMTP.
+
+**Multi-Tenant** — A platform admin manages all tenants; a tenant admin sees
+only their own data. Per-tenant branding for the hosted sign-in pages.
+
+## Architecture
+
+```
+Browser ──auth──> Launch Kit IAM (:8080)     <- OIDC endpoints
+  |                     |
+  | Bearer token        | JWKS (per-tenant RSA keys)
+  v                     v
+Your App API  <──validates── Public Keys via OIDC Discovery
+```
+
+## Quick Start
+
+You need Docker with Docker Compose v2 and `openssl`.
+
+```bash
+git clone https://github.com/jenslaufer/launch-kit.git
+cd launch-kit
+cp .env.example .env
+# The backend refuses to start with default passwords or without keys.
+echo "ADMIN_PASSWORD=$(openssl rand -base64 24)" >> .env
+echo "SIGNING_KEY=$(openssl rand -hex 32)" >> .env
+echo "SMTP_ENCRYPTION_KEY=$(openssl rand -hex 32)" >> .env
+echo "KEY_ENCRYPTION_KEY=$(openssl rand -hex 32)" >> .env
+docker compose up --build
+```
+
+Open http://localhost:3000 and log in as `admin@launch-kit.local` with the
+`ADMIN_PASSWORD` from `.env` (`grep ADMIN_PASSWORD .env`).
+
+Without `SMTP_HOST`, mails are written to the log instead of being sent.
+Back up `SMTP_ENCRYPTION_KEY` and `KEY_ENCRYPTION_KEY`: without them, stored
+SMTP passwords and signing keys cannot be read.
+
+For a production server with HTTPS (Caddy, pinned images, backups) see
+[deploy/README.md](deploy/README.md) and the
+[Deployment Guide](docs/deployment.md).
+
+### Demo App (FastAPI + Vue 3)
+
+```bash
+cd example && cp .env.example .env && docker compose up
+```
+
+The example `.env` runs with `DEV_MODE=1` and public demo passwords; it is for
+local use only.
+
+| Service | Port | Purpose |
+|---|---|---|
+| Launch Kit IAM | `:8080` | Auth endpoints (direct access) |
+| Admin Frontend | `:3001` | Platform admin UI |
+| Demo Frontend | `:4000` | Example app (register, login, notes) |
+| Demo Backend | internal | FastAPI, validates tokens via JWKS |
+
+## Configuration
+
+All environment variables are documented in [.env.example](.env.example). Key settings:
+
+| Variable | Default | Description |
+|---|---|---|
+| `ISSUER_URL` | `http://localhost:8080` | Token issuer / base URL |
+| `CORS_ORIGINS` | — | Comma-separated allowed origins |
+| `ADMIN_EMAIL` | — | Seed admin email |
+| `DEFAULT_TENANT` | — | Default tenant slug |
+| `SMTP_HOST` | — | SMTP server (empty = log-only) |
+| `SMTP_ENCRYPTION_KEY` | — | Required unless `DEV_MODE=1`. Encrypts stored tenant SMTP passwords; losing it makes them unreadable ([details](docs/deployment.md#smtp_encryption_key)) |
+| `KEY_ENCRYPTION_KEY` | — | Required unless `DEV_MODE=1`, at least 32 characters. Encrypts the RSA signing keys at rest; losing it makes them unreadable ([details](docs/deployment.md#key_encryption_key)) |
+| `GOOGLE_OAUTH_CLIENT_ID` | — | Enables Login with Google (unset = feature off) |
+| `GOOGLE_OAUTH_CLIENT_SECRET` | — | Google OAuth client secret |
+| `SSO_SESSION_TTL` | `12h` | How long one sign-in covers every app of a tenant, and how long their refresh tokens live (Go duration, absolute) |
+
+## Multi-Tenant
+
+Each tenant gets isolated users, RSA keys, contacts, segments, and campaigns.
+
+**Tenant routing** (priority order):
+1. Path prefix: `/t/{slug}/auth/login`, `/t/{slug}/auth/jwks`, etc.
+2. `DEFAULT_TENANT` fallback
+
+**Access control:**
+- **Platform admin** (default tenant) — manages all tenants
+- **Tenant admin** — sees only their own data
+- **Per-tenant registration** — `registration_enabled` flag controls `/register`, the hosted "Konto erstellen" page (email verified before the account exists) and new accounts via Google login
+
+## Using Launch Kit as OIDC Provider
+
+Your app needs three env vars:
+
+```env
+OIDC_ISSUER_URL=http://localhost:8080/t/my-app
+OIDC_JWKS_URI=http://launch-kit:8080/t/my-app/auth/jwks
+OIDC_AUDIENCE=
+```
+
+To switch to Keycloak, Auth0, or any OIDC provider — change these three vars. No code changes.
+
+## API
+
+50+ API endpoints covering OIDC/Auth, user management, marketing (contacts, segments, campaigns), and tenant administration.
+
+Every endpoint is described in the OpenAPI 3.1 spec [`backend/openapi.yaml`](backend/openapi.yaml), served at `GET /platform/openapi.yaml`. [API Reference](docs/api.md) explains routing, tokens, errors, rate limits, the flow grammar and template variables.
+
+## Admin UI
+
+The admin UI (`frontend/`, Vue 3 and Tailwind CSS 4) speaks German and English and has a light and a dark theme.
+
+- **Tokens.** Colours, shadow, radius and fonts are role tokens in one `@theme` block in `frontend/src/style.css` (`--color-surface`, `--color-muted`, `--color-danger`, …). Components use only the utilities Tailwind generates from them: `bg-surface`, `text-muted`, `border-border`, `rounded-(--radius)`. No palette classes such as `bg-slate-900` or `text-white`, no accent colour: colour marks status only. The tokens shared with the hosted sign-in pages must match `backend/iam/styles/auth.css`; `src/__tests__/tokens.test.js` checks that and the contrast ratios.
+- **Themes.** The theme follows the system. On Settings an admin can pin light or dark; `src/theme.js` stores the choice as `lk-theme` in `localStorage` and sets `data-theme` on `<html>`. The dark values sit in `style.css` twice, under `prefers-color-scheme: dark` and under `:root[data-theme="dark"]`, and must stay equal.
+- **Languages.** `vue-i18n` with `src/locales/de.json` and `src/locales/en.json`. The browser language picks German or English; Settings stores a choice as `lk-locale`. Every user-facing string is a key in both files, and `src/__tests__/locales.test.js` checks that they hold the same keys. The German UI calls a tenant "Mandant".
+- **Styleguide.** Platform admins open `/styleguide`. It shows every token in both themes and every shared component in its states, built from `src/views/StyleguideView.vue`. It is the visual reference: a new shared component goes there too.
+- **Guard.** `src/__tests__/designGuard.test.js` fails for any `.vue` file with a palette class or a hard-coded user-facing string. There is no escape list.
+
+## Documentation
+
+| Guide | Description |
+|---|---|
+| [API Reference](docs/api.md) | Routing, tokens, errors, rate limits, flow grammar; links the OpenAPI spec |
+| [Deployment Guide](docs/deployment.md) | Docker, Nginx, SMTP, SQLite, security checklist |
+| [Developer Guide](docs/development.md) | Project structure, local setup, adding endpoints/views |
+| [Integration Guide](docs/integration.md) | OIDC flow, token validation, FastAPI/Vue examples |
+
+## Email Template Variables
+
+| Variable | Description |
+|---|---|
+| `{{.Name}}` | Contact name |
+| `{{.Email}}` | Contact email |
+| `{{.UnsubscribeURL}}` | Unsubscribe link |
+| `{{.TrackingPixelURL}}` | Open tracking pixel |
+| `{{.InviteURL}}` | Account activation link |
+| `{{.ConfirmURL}}` | Double-opt-in confirmation link (only in a segment's confirmation mail) |
+| `{{.Attr.<key>}}` | Contact attribute value (HTML-escaped, single pass). Missing key → empty. Lead capture rejects link-like values; a `_url`-key value renders only when it is an absolute `http(s)` URL, else empty. In an `href`, use only a `_url` key or an ID inside a fixed URL, after its path slash. |
+
+Contact attributes (`{{.Attr.<key>}}`) are kept apart from the flow engine's
+`contact_properties` on purpose: the public lead-capture endpoint writes
+attributes, and it must never set flow-controlled keys such as
+`tracking_consent` or `tag:*`. Flows get **read-only** access to attributes
+through their own `user.attr(...)` namespace — they can branch on and forward
+attributes but never write them, and a property named like an attribute is
+never confused for it.
+
+Conditions (`user.attr(<key>) == / != "<value>"`) and webhook body
+placeholders (`{{user.attr(<key>)}}`): see
+[Flow grammar](docs/api.md#flow-grammar).
+
+## Security
+
+RS256 JWT signing with per-tenant RSA keys, encrypted at rest. PKCE-enforced
+OAuth2 flows. Rate limiting on auth and public endpoints. CSRF protection.
+SSRF guard for webhooks. Audit logging for admin actions.
+
+Found a vulnerability? Please report it privately, see [SECURITY.md](SECURITY.md).
+
+## Contributing
+
+Pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+
+## License
+
+[AGPL-3.0](LICENSE) © Solytics GmbH. If you offer a modified Launch Kit to users over a network,
+the AGPL requires you to publish your changes under the same license. A commercial license
+without that obligation is available from Solytics GmbH (solytics.de).

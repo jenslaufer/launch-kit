@@ -1,0 +1,94 @@
+# Pin images to an immutable tag via LAUNCH_KIT_VERSION in .env
+# (e.g. v1.2.3 or sha-abc1234) so rollbacks are deterministic.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      launch-kit:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *default-logging
+
+  launch-kit:
+    image: ghcr.io/jenslaufer/launch-kit:${LAUNCH_KIT_VERSION:-v1.0.0}
+    volumes:
+      - launch-kit-data:/data
+    environment:
+      PORT: "8080"
+      ISSUER_URL: "https://${DOMAIN}"
+      CORS_ORIGINS: "https://${DOMAIN}"
+      # REQUIRED behind the Caddy reverse proxy: without it every request appears
+      # to come from the proxy's IP, so the per-IP rate limiter collapses into
+      # ONE global bucket per path and a single client can exhaust /token and
+      # /login limits platform-wide. The proxy sits on the default compose bridge
+      # network (no pinned subnet), so trust Docker's default address pool rather
+      # than a fixed container IP. See docs/deployment.md#trusted_proxies.
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-172.16.0.0/12}"
+      ADMIN_EMAIL: "${ADMIN_EMAIL}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD}"
+      SIGNING_KEY: "${SIGNING_KEY:-}"
+      DEFAULT_TENANT: "${DEFAULT_TENANT}"
+      DEFAULT_TENANT_REGISTRATION: "${DEFAULT_TENANT_REGISTRATION:-}"
+      SMTP_HOST: "${SMTP_HOST:-}"
+      SMTP_PORT: "${SMTP_PORT:-587}"
+      SMTP_USER: "${SMTP_USER:-}"
+      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+      SMTP_FROM: "${SMTP_FROM:-}"
+      SMTP_FROM_NAME: "${SMTP_FROM_NAME:-launch-kit}"
+      SMTP_ENCRYPTION_KEY: "${SMTP_ENCRYPTION_KEY:-}"
+      KEY_ENCRYPTION_KEY: "${KEY_ENCRYPTION_KEY:-}"
+      SMTP_RATE_MS: "${SMTP_RATE_MS:-100}"
+      GOOGLE_OAUTH_CLIENT_ID: "${GOOGLE_OAUTH_CLIENT_ID:-}"
+      GOOGLE_OAUTH_CLIENT_SECRET: "${GOOGLE_OAUTH_CLIENT_SECRET:-}"
+      S3_BUCKET: "${S3_BUCKET:-}"
+      S3_REGION: "${S3_REGION:-eu-central-1}"
+      S3_ENDPOINT: "${S3_ENDPOINT:-}"
+      AWS_ACCESS_KEY_ID: "${AWS_ACCESS_KEY_ID:-}"
+      AWS_SECRET_ACCESS_KEY: "${AWS_SECRET_ACCESS_KEY:-}"
+      RATE_LIMIT_LOGIN: "${RATE_LIMIT_LOGIN:-}"
+      RATE_LIMIT_REGISTER: "${RATE_LIMIT_REGISTER:-}"
+      RATE_LIMIT_FORGOT_PASSWORD: "${RATE_LIMIT_FORGOT_PASSWORD:-}"
+      RATE_LIMIT_TOKEN: "${RATE_LIMIT_TOKEN:-}"
+      RATE_LIMIT_LEAD_CAPTURE: "${RATE_LIMIT_LEAD_CAPTURE:-}"
+      RATE_LIMIT_LEAD_CONFIRM: "${RATE_LIMIT_LEAD_CONFIRM:-}"
+      LEAD_CAPTURE_TENANT_HOURLY: "${LEAD_CAPTURE_TENANT_HOURLY:-}"
+      SSO_SESSION_TTL: "${SSO_SESSION_TTL:-}"
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8080/platform/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    restart: unless-stopped
+    # Give the flow executor / campaign sender time to drain in-flight ticks on
+    # shutdown before Docker escalates to SIGKILL (issue #249). Must exceed the
+    # longest realistic in-flight step (webhook backoff, SMTP send under load).
+    stop_grace_period: 30s
+    logging: *default-logging
+
+  frontend:
+    image: ghcr.io/jenslaufer/launch-kit-frontend:${LAUNCH_KIT_VERSION:-v1.0.0}
+    depends_on:
+      launch-kit:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *default-logging
+
+volumes:
+  caddy-data:
+  caddy-config:
+  launch-kit-data:

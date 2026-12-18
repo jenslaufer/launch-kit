@@ -1,0 +1,44 @@
+{{define "layout" -}}
+<!DOCTYPE html>
+<html lang="{{if eq .Lang "en"}}en{{else}}de{{end}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>{{if .Title}}{{.Title}} – {{end}}{{.Brand.AppName}}</title>
+<link rel="stylesheet" href="{{cssURL}}">
+<script src="{{jsURL}}" defer></script>
+{{- if .InlineThemeCSS}}
+<style>{{.InlineThemeCSS}}</style>
+{{- else if .Brand.ThemeURL}}
+<link rel="stylesheet" href="{{.Brand.ThemeURL}}">
+{{- end}}
+</head>
+<body class="flex flex-col bg-surface text-text">
+<header class="flex items-center gap-3 px-6 pt-6 sm:px-10 sm:pt-8">
+{{- if .Brand.LogoURL}}
+<img src="{{.Brand.LogoURL}}" alt="" class="h-8 w-auto max-w-40 object-contain">
+{{- end}}
+<span class="font-display text-lg font-semibold tracking-tight break-words">{{.Brand.AppName}}</span>
+</header>
+<main class="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-6 py-8">
+{{template "content" .Page}}
+</main>
+<footer class="flex flex-wrap gap-x-5 gap-y-1 px-6 pb-6 text-sm sm:px-10">
+{{- if .Brand.ImprintURL}}
+<a class="font-normal text-muted hover:text-text" href="{{.Brand.ImprintURL}}">{{if eq .Lang "en"}}Imprint{{else}}Impressum{{end}}</a>
+{{- end}}
+{{- if .Brand.PrivacyURL}}
+<a class="font-normal text-muted hover:text-text" href="{{.Brand.PrivacyURL}}">{{if eq .Lang "en"}}Privacy{{else}}Datenschutz{{end}}</a>
+{{- end}}
+</footer>
+</body>
+</html>
+{{- end}}
+
+{{define "pwToggle" -}}
+<button type="button" class="pw-toggle" aria-controls="{{.}}" aria-label="{{if eq . "confirm"}}Passwortbestätigung{{else}}Passwort{{end}} anzeigen" aria-pressed="false" hidden>
+<svg class="eye" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178Z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"/></svg>
+<svg class="eye-off" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3.98 8.223A10.477 10.477 0 0 0 1.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.451 10.451 0 0 1 12 4.5c4.756 0 8.773 3.162 10.065 7.498a10.522 10.522 0 0 1-4.293 5.774M6.228 6.228 3 3m3.228 3.228 3.65 3.65m7.894 7.894L21 21m-3.228-3.228-3.65-3.65m0 0a3 3 0 1 0-4.243-4.243m4.242 4.242L9.88 9.88"/></svg>
+</button>
+{{- end}}

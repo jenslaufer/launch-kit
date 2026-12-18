@@ -1,0 +1,101 @@
+@import "tailwindcss";
+/* The guard tests hold palette classes as fixtures; keep them out of the CSS. */
+@source not "./__tests__";
+
+/* Role tokens of the admin design system. Components use only
+   the generated utilities: bg-surface, text-muted, border-border-strong, …
+   The first block of colours is shared with the hosted pages and must match
+   backend/iam/styles/auth.css; src/__tests__/tokens.test.js enforces it. */
+@theme {
+  /* Shared with auth.css */
+  --color-primary: #1d1f24;
+  --color-primary-hover: #3a3d45;
+  --color-on-primary: #ffffff;
+  --color-link: var(--color-primary);
+  --color-bg: #f6f6f7;
+  --color-surface: #ffffff;
+  --color-text: #17181c;
+  --color-muted: #63656f;
+  --color-border: #dcdde2;
+  --color-danger: #c4302a;
+
+  /* Admin UI only */
+  --color-border-strong: #868892;
+  --color-surface-subtle: #efeff2;
+  --color-success: #1f7a4d;
+  --color-warning: #9a6200;
+  --color-on-danger: #ffffff;
+  --color-ring: color-mix(in srgb, var(--color-primary) 18%, transparent);
+  --color-scrim: rgb(23 24 28 / 0.32);
+  --shadow-overlay: 0 1px 2px rgb(0 0 0 / 0.05), 0 12px 32px rgb(0 0 0 / 0.1);
+
+  /* System fonts only, no web font. Sans matches auth.css; mono keeps
+     Tailwind's default stack, which today's slugs and commits render in. */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New",
+    monospace;
+}
+
+/* Shared with auth.css. Not in @theme: there it would redefine Tailwind's
+   bare `rounded` (0.25rem) and restyle today's views. Use rounded-(--radius). */
+:root {
+  --radius: 0.5rem;
+}
+
+/* Dark theme: follows the system unless data-theme="light" pins light, and
+   data-theme="dark" (theme.js) forces it. Both blocks hold the same values. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --color-primary: #eeeef1;
+    --color-primary-hover: #cfd0d6;
+    --color-on-primary: #111215;
+    --color-bg: #0d0e10;
+    --color-surface: #131417;
+    --color-text: #ececef;
+    --color-muted: #9b9da7;
+    --color-border: #2b2d33;
+    --color-danger: #f0746d;
+    --color-border-strong: #62646e;
+    --color-surface-subtle: #1b1c21;
+    --color-success: #4fbf86;
+    --color-warning: #e0a84a;
+    --color-on-danger: #111215;
+    --color-scrim: rgb(0 0 0 / 0.6);
+    --shadow-overlay: 0 0 0 1px var(--color-border), 0 16px 40px rgb(0 0 0 / 0.5);
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --color-primary: #eeeef1;
+  --color-primary-hover: #cfd0d6;
+  --color-on-primary: #111215;
+  --color-bg: #0d0e10;
+  --color-surface: #131417;
+  --color-text: #ececef;
+  --color-muted: #9b9da7;
+  --color-border: #2b2d33;
+  --color-danger: #f0746d;
+  --color-border-strong: #62646e;
+  --color-surface-subtle: #1b1c21;
+  --color-success: #4fbf86;
+  --color-warning: #e0a84a;
+  --color-on-danger: #111215;
+  --color-scrim: rgb(0 0 0 / 0.6);
+  --shadow-overlay: 0 0 0 1px var(--color-border), 0 16px 40px rgb(0 0 0 / 0.5);
+  color-scheme: dark;
+}
+
+@layer base {
+  body {
+    @apply bg-bg text-text;
+  }
+}
+
+/* Login only (LoginView toggles the class): scale every rem with the device
+   height so the form fills tall phones and stays compact on small ones. */
+html.login-scale {
+  font-size: clamp(16px, 2.6vh, 21px);
+  font-size: clamp(16px, 2.6dvh, 21px);
+}

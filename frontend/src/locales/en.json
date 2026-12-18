@@ -1,0 +1,909 @@
+{
+  "common": {
+    "save": "Save",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "edit": "Edit",
+    "create": "Create",
+    "search": "Search",
+    "loading": "Loading…",
+    "more": "More",
+    "back": "Back",
+    "notFound": "Not found",
+    "close": "Close",
+    "retry": "Try again"
+  },
+  "nav": {
+    "iam": "IAM",
+    "dashboard": "Dashboard",
+    "users": "Users",
+    "clients": "Clients",
+    "branding": "Branding",
+    "marketing": "Marketing",
+    "contacts": "Contacts",
+    "segments": "Segments",
+    "mails": "Mails",
+    "campaigns": "Campaigns",
+    "flows": "Flows",
+    "platform": "Platform",
+    "tenants": "Tenants",
+    "settings": "Settings",
+    "signOut": "Sign out"
+  },
+  "contacts": {
+    "context": "Everyone who receives mail from {tenant}.",
+    "contextEmpty": "No contacts in {tenant} yet.",
+    "import": "Import",
+    "add": "Add Contact",
+    "searchLabel": "Search contacts",
+    "searchPlaceholder": "Search contacts...",
+    "noResults": "No contacts match “{query}”.",
+    "shownCount": "Showing {shown} of {total} contacts",
+    "showMore": "Show {count} more",
+    "columns": {
+      "email": "Email",
+      "name": "Name",
+      "segments": "Segments",
+      "status": "Status",
+      "consent": "Consent",
+      "created": "Created"
+    },
+    "status": {
+      "subscribed": "Subscribed",
+      "unsubscribed": "Unsubscribed"
+    },
+    "actionsFor": "Actions for {email}",
+    "editContact": "Edit {email}",
+    "deleteContact": "Delete {email}",
+    "empty": {
+      "title": "Your recipients appear here",
+      "text": "Contacts arrive when someone signs up through a form and confirms. Bring an existing list in with an import."
+    },
+    "loadError": "Contacts could not be loaded.",
+    "panel": {
+      "addTitle": "Add Contact",
+      "editTitle": "Edit Contact",
+      "email": "Email",
+      "name": "Name",
+      "emailPlaceholder": "user{'@'}example.org",
+      "namePlaceholder": "Jane Smith"
+    },
+    "importDialog": {
+      "title": "Import Contacts",
+      "contacts": "Contacts",
+      "placeholder": "One email per line, or email,name pairs, or JSON array",
+      "hint": "One email per line, email,name pairs, or a JSON array.",
+      "segment": "Add to segment (optional)",
+      "none": "— None —",
+      "submit": "Import"
+    },
+    "deleteConfirm": {
+      "title": "Delete {email}?",
+      "text": "This action cannot be undone."
+    },
+    "toast": {
+      "loadFailed": "Failed to load contacts",
+      "added": "Contact added",
+      "addFailed": "Failed to add contact",
+      "updated": "Contact updated",
+      "updateFailed": "Failed to update contact",
+      "deleted": "Contact deleted",
+      "deleteFailed": "Failed to delete contact",
+      "imported": "{imported} imported, {skipped} skipped",
+      "importFailed": "Failed to import contacts"
+    }
+  },
+  "users": {
+    "context": "Everyone who can sign in to {tenant}.",
+    "searchLabel": "Search users",
+    "searchPlaceholder": "Search users...",
+    "noResults": "No users found for “{query}”.",
+    "columns": {
+      "email": "Email",
+      "name": "Name",
+      "role": "Role",
+      "created": "Created"
+    },
+    "editName": "Edit name of {email}: {name}",
+    "nameLabel": "Name of {email}",
+    "role": "Role",
+    "roleFor": "Change role of {email}",
+    "setRole": "Change role to {role}",
+    "actionsFor": "Actions for {email}",
+    "deleteUser": "Delete {email}",
+    "empty": {
+      "title": "No users yet",
+      "text": "Users appear here once they sign up."
+    },
+    "loadError": "Users could not be loaded.",
+    "deleteConfirm": {
+      "title": "Delete {email}?",
+      "text": "This action cannot be undone."
+    },
+    "toast": {
+      "loadFailed": "Failed to load users",
+      "nameUpdated": "Name updated",
+      "nameFailed": "Failed to update name",
+      "roleUpdated": "Role updated to {role}",
+      "roleFailed": "Failed to update role",
+      "deleted": "User deleted",
+      "deleteFailed": "Failed to delete user"
+    }
+  },
+  "clients": {
+    "context": "Apps that sign their users in through {tenant}.",
+    "add": "New Client",
+    "columns": {
+      "clientId": "Client ID",
+      "name": "Name",
+      "type": "Type",
+      "redirectUris": "Redirect URIs",
+      "created": "Created"
+    },
+    "type": {
+      "public": "Public",
+      "confidential": "Confidential"
+    },
+    "canCreateTenants": "Can create tenants",
+    "postLogout": "Post-logout:",
+    "rotate": "Rotate secret",
+    "actionsFor": "Actions for {name}",
+    "editClient": "Edit {name}",
+    "rotateClient": "Rotate secret of {name}",
+    "deleteClient": "Delete {name}",
+    "secret": {
+      "title": "Client secret — copy now, never shown again",
+      "client": "Client: {name}",
+      "copy": "Copy to clipboard",
+      "dismiss": "Dismiss"
+    },
+    "empty": {
+      "title": "No clients registered yet",
+      "text": "A client lets an app sign its users in. Register your first app."
+    },
+    "loadError": "Clients could not be loaded.",
+    "panel": {
+      "addTitle": "New OAuth2 Client",
+      "editTitle": "Edit Client",
+      "create": "Create Client",
+      "name": "Application Name",
+      "namePlaceholder": "My App",
+      "redirectUris": "Redirect URIs",
+      "redirectPlaceholder": "https://app.example.com/callback\nhttp://localhost:3000/callback",
+      "redirectHint": "One URI per line",
+      "postLogoutUris": "Post-logout redirect URIs",
+      "postLogoutPlaceholder": "https://app.example.com/logged-out",
+      "postLogoutHint": "Where the app may send users after signing out of all apps. One URI per line.",
+      "confidential": "App can keep a secret",
+      "confidentialHint": "Server-side apps get a client secret.",
+      "publicHint": "Public client (SPA, mobile): no secret — the app must use PKCE to sign in.",
+      "turnsPublic": "The current secret stops working when you save. Tokens already issued stay valid until they expire.",
+      "turnsConfidential": "Saving creates a client secret, shown once.",
+      "loadNotice": "Tenant list failed to load — \"Can create tenants\" is unavailable. Reload to retry.",
+      "adminApi": "Service tokens may use the admin API",
+      "adminApiHint": "Lets this client manage contacts, campaigns, mails and branding of this tenant with its client secret. Only for your own automation, never for an app."
+    },
+    "deleteConfirm": {
+      "title": "Delete \"{name}\"?",
+      "text": "This action cannot be undone."
+    },
+    "rotateConfirm": {
+      "title": "Rotate the secret of \"{name}\"?",
+      "text": "The old secret stops working immediately. Update every app that uses this client with the new secret. Tokens already issued stay valid until they expire.",
+      "provisioning": "Tenant provisioning stops until the new secret is in place."
+    },
+    "toast": {
+      "loadFailed": "Failed to load clients",
+      "created": "Client created",
+      "createFailed": "Failed to create client",
+      "updated": "Client updated",
+      "updateFailed": "Failed to update client",
+      "deleted": "Client deleted",
+      "deleteFailed": "Failed to delete client",
+      "rotated": "Client secret rotated",
+      "rotateFailed": "Failed to rotate client secret",
+      "copied": "Secret copied to clipboard",
+      "copyFailed": "Could not copy — copy the secret manually",
+      "noSecretCreate": "Client created but no secret was returned — delete and recreate it",
+      "noSecretUpdate": "Client is confidential but no secret was returned — rotate its secret",
+      "noSecretRotate": "Secret rotated but no secret was returned — rotate again"
+    },
+    "adminApiChip": "Admin API"
+  },
+  "segments": {
+    "context": "Lists that group the contacts of {tenant}.",
+    "add": "New Segment",
+    "columns": {
+      "name": "Name",
+      "description": "Description",
+      "contacts": "Contacts",
+      "created": "Created"
+    },
+    "contactCount": "{n} contact | {n} contacts",
+    "members": {
+      "loading": "Loading contacts…",
+      "none": "No contacts in this segment",
+      "email": "Email",
+      "name": "Name",
+      "remove": "Remove",
+      "removeContact": "Remove {email} from segment"
+    },
+    "actionsFor": "Actions for {name}",
+    "editSegment": "Edit {name}",
+    "deleteSegment": "Delete {name}",
+    "empty": {
+      "title": "No segments yet",
+      "text": "Segments group contacts for campaigns and flows. Create the first one."
+    },
+    "loadError": "Segments could not be loaded.",
+    "panel": {
+      "addTitle": "New Segment",
+      "editTitle": "Edit Segment",
+      "create": "Create Segment",
+      "save": "Save Changes",
+      "name": "Name",
+      "namePlaceholder": "Newsletter subscribers",
+      "description": "Description",
+      "descriptionPlaceholder": "Optional description"
+    },
+    "deleteConfirm": {
+      "title": "Delete \"{name}\"?",
+      "text": "This action cannot be undone.",
+      "withContacts": "This segment has {count} contact(s). Deleting it will remove them from the segment but not delete the contacts."
+    },
+    "removeConfirm": {
+      "title": "Remove {email} from segment?",
+      "text": "The contact will not be deleted."
+    },
+    "toast": {
+      "loadFailed": "Failed to load segments",
+      "contactsFailed": "Failed to load segment contacts",
+      "created": "Segment created",
+      "createFailed": "Failed to create segment",
+      "updated": "Segment updated",
+      "updateFailed": "Failed to update segment",
+      "deleted": "Segment deleted",
+      "deleteFailed": "Failed to delete segment",
+      "contactRemoved": "Contact removed from segment",
+      "removeFailed": "Failed to remove contact"
+    }
+  },
+  "campaigns": {
+    "context": "One mail, sent once to the segments you choose in {tenant}.",
+    "new": "New Campaign",
+    "columns": {
+      "subject": "Subject",
+      "from": "From",
+      "status": "Status",
+      "recipients": "Recipients",
+      "opened": "Opened",
+      "sentAt": "Sent At"
+    },
+    "status": {
+      "draft": "Draft",
+      "sending": "Sending",
+      "sent": "Sent",
+      "failed": "Failed"
+    },
+    "send": "Send",
+    "stats": "Stats",
+    "actionsFor": "Actions for {subject}",
+    "sendCampaign": "Send {subject}",
+    "editCampaign": "Edit {subject}",
+    "deleteCampaign": "Delete {subject}",
+    "statsFor": "Stats for {subject}",
+    "empty": {
+      "title": "No campaigns yet",
+      "text": "A campaign sends one mail to every contact in the segments you choose."
+    },
+    "loadError": "Campaigns could not be loaded.",
+    "sendConfirm": {
+      "title": "Send \"{subject}\"?",
+      "text": "This will send to contacts in: {segments}. This cannot be undone.",
+      "selectedSegments": "selected segments"
+    },
+    "deleteConfirm": {
+      "title": "Delete \"{subject}\"?",
+      "text": "This action cannot be undone."
+    },
+    "toast": {
+      "loadFailed": "Failed to load campaigns",
+      "loadDetailFailed": "Failed to load campaign details",
+      "created": "Campaign created",
+      "updated": "Campaign updated",
+      "saveFailed": "Failed to save campaign",
+      "mailNotFound": "Mail not found",
+      "queued": "Campaign queued for sending",
+      "sendFailed": "Failed to send campaign",
+      "deleted": "Campaign deleted",
+      "deleteFailed": "Failed to delete campaign"
+    },
+    "detail": {
+      "title": "Campaign",
+      "back": "Campaigns",
+      "contextNew": "Choose a mail and the segments that receive it.",
+      "contextDraft": "Draft since {date}. The mail is fixed; the segments can change until you send.",
+      "contextSending": "Sending now. The numbers show the state at page load.",
+      "contextSent": "Sent on {date}.",
+      "contextFailed": "Sending failed.",
+      "mail": "Mail",
+      "selectMail": "Select a mail...",
+      "mailRequired": "Please select a mail",
+      "createMail": "Create a new mail",
+      "segments": "Segments",
+      "contactCount": "{count} contacts",
+      "noSegments": "No segments available",
+      "preview": "Preview",
+      "previewEmpty": "Choose a mail to see it here.",
+      "previewNote": "Mails always appear light, as in the inbox.",
+      "create": "Create Campaign",
+      "save": "Save Changes",
+      "results": "Results",
+      "stats": {
+        "total": "Total",
+        "sent": "Sent",
+        "opened": "Opened",
+        "failed": "Failed"
+      },
+      "openRate": "Open rate: {rate}",
+      "trackingConsent": "Tracking consent: {count} of {sent} recipients",
+      "trackingOff": "Open tracking is off: no recipient has given tracking consent",
+      "snapshot": "Showing snapshot at time of send",
+      "loadError": "The campaign could not be loaded.",
+      "notFound": {
+        "title": "Campaign not found",
+        "text": "It may have been deleted, or it belongs to another tenant.",
+        "back": "Back to campaigns"
+      }
+    }
+  },
+  "mails": {
+    "context": "Mails that your flows and campaigns send in {tenant}.",
+    "new": "New Mail",
+    "edit": "Edit Mail",
+    "columns": {
+      "subject": "Subject",
+      "slug": "Slug",
+      "from": "From",
+      "updated": "Updated"
+    },
+    "actionsFor": "Actions for {subject}",
+    "editMail": "Edit {subject}",
+    "deleteMail": "Delete {subject}",
+    "empty": {
+      "title": "No mails yet",
+      "text": "A mail is the content that a flow or a campaign sends."
+    },
+    "loadError": "Mails could not be loaded.",
+    "deleteConfirm": {
+      "title": "Delete \"{subject}\"?",
+      "text": "The mail will be removed permanently."
+    },
+    "toast": {
+      "loadFailed": "Failed to load mails",
+      "loadDetailFailed": "Failed to load mail",
+      "created": "Mail created",
+      "saved": "Mail saved",
+      "saveFailed": "Failed to save mail",
+      "deleted": "Mail deleted",
+      "deleteFailed": "Failed to delete mail",
+      "usedByFlows": "This mail is used by flow(s) {ids}. Pause the flow or remove the mail reference first."
+    },
+    "editor": {
+      "back": "Mails",
+      "context": "The preview shows the mail as recipients see it.",
+      "sectionMail": "Mail",
+      "sectionSender": "Sender",
+      "sectionContent": "Content",
+      "subject": "Subject",
+      "subjectPlaceholder": "Welcome to our service",
+      "slug": "Slug",
+      "slugPlaceholder": "welcome-day1",
+      "slugInvalid": "Slug must be lowercase-kebab (a-z, 0-9, hyphen)",
+      "slugTooLong": "Slug can have at most 64 characters",
+      "slugTaken": "This slug already exists",
+      "slugWarning": "Changing the slug can break flows that refer to this mail.",
+      "fromName": "From Name",
+      "fromNamePlaceholder": "Example Shop",
+      "fromEmail": "From Email",
+      "fromEmailPlaceholder": "hello{'@'}example.org",
+      "htmlBody": "HTML Body",
+      "preview": "Preview",
+      "live": "Updates as you type",
+      "previewNote": "Mails always appear light, as in the inbox.",
+      "loadError": "The mail could not be loaded.",
+      "notFound": {
+        "title": "Mail not found",
+        "text": "It may have been deleted, or it belongs to another tenant.",
+        "back": "Back to mails"
+      }
+    }
+  },
+  "flows": {
+    "context": "Automated mail sequences in {tenant}.",
+    "new": "New Flow",
+    "columns": {
+      "name": "Name",
+      "trigger": "Trigger",
+      "status": "Status",
+      "enrollments": "Enrollments",
+      "created": "Created"
+    },
+    "status": {
+      "draft": "Draft",
+      "active": "Active",
+      "paused": "Paused"
+    },
+    "activate": "Activate",
+    "pause": "Pause",
+    "actionsFor": "Actions for {name}",
+    "activateFlow": "Activate {name}",
+    "pauseFlow": "Pause {name}",
+    "editFlow": "Edit {name}",
+    "deleteFlow": "Delete {name}",
+    "empty": {
+      "title": "No flows yet",
+      "text": "A flow sends mails one after another once a contact joins a segment or triggers an event."
+    },
+    "loadError": "Flows could not be loaded.",
+    "deleteConfirm": {
+      "title": "Delete \"{name}\"?",
+      "text": "This action cannot be undone."
+    },
+    "toast": {
+      "loadFailed": "Failed to load flows",
+      "loadDetailFailed": "Failed to load flow details",
+      "created": "Flow created",
+      "updated": "Flow updated",
+      "saveFailed": "Failed to save flow",
+      "activated": "Flow activated",
+      "activateFailed": "Failed to activate flow",
+      "paused": "Flow paused",
+      "pauseFailed": "Failed to pause flow",
+      "deleted": "Flow deleted",
+      "deleteFailed": "Failed to delete flow"
+    },
+    "detail": {
+      "title": "Flow",
+      "back": "Flows",
+      "contextNew": "Name, trigger and steps come from the YAML definition.",
+      "trigger": "Trigger",
+      "description": "Description",
+      "descriptionPlaceholder": "Optional description",
+      "definition": "Definition",
+      "yaml": "YAML Definition",
+      "yamlRequired": "Enter a YAML definition.",
+      "yamlPlaceholder": "flow: welcome\ntrigger: segment.added(newsletter)\nsteps:\n  - send: welcome-email\n  - wait: 3d\n  - send: followup-email\n  - stop",
+      "create": "Create Flow",
+      "save": "Save Changes",
+      "activeNote": "Pause the flow in the list to edit it.",
+      "steps": "Steps",
+      "branchNote": "This flow branches, so its steps carry no numbers. The “Step” column of the enrollments counts the engine’s internal steps, which include the branch’s condition and jumps.",
+      "stepTypes": {
+        "send": "Send",
+        "wait": "Wait",
+        "stop": "Stop",
+        "move_to": "Move to",
+        "move": "Move",
+        "add": "Add to",
+        "remove": "Remove from",
+        "set": "Set",
+        "notify": "Notify",
+        "goto": "Go to"
+      },
+      "enrollments": "Enrollments ({count})",
+      "noEnrollments": "No enrollments yet",
+      "enrollmentColumns": {
+        "contact": "Contact",
+        "step": "Step",
+        "status": "Status",
+        "enrolled": "Enrolled"
+      },
+      "enrollmentStatus": {
+        "active": "Active",
+        "completed": "Completed",
+        "stopped": "Stopped",
+        "failed": "Failed"
+      },
+      "loadError": "The flow could not be loaded.",
+      "notFound": {
+        "title": "Flow not found",
+        "text": "It may have been deleted, or it belongs to another tenant.",
+        "back": "Back to flows"
+      }
+    }
+  },
+  "mailPreview": {
+    "from": "From",
+    "subject": "Subject",
+    "frame": "Mail preview: {subject}"
+  },
+  "styleguide": {
+    "title": "Styleguide",
+    "intro": "Every token and component of the admin UI. Hover and focus are pinned so each state stays visible.",
+    "theme": {
+      "label": "Theme preview",
+      "system": "System",
+      "light": "Light",
+      "dark": "Dark"
+    },
+    "sections": {
+      "tokens": "Tokens",
+      "buttons": "Buttons",
+      "inputs": "Input",
+      "select": "Select",
+      "textarea": "Text area",
+      "toggle": "Toggle",
+      "badges": "Status and chips",
+      "header": "Page header",
+      "table": "Table",
+      "rowMenu": "Row menu",
+      "empty": "Empty state",
+      "loadError": "Load error",
+      "detailState": "Detail page states",
+      "stats": "Stat row",
+      "dialogs": "Dialogs",
+      "panel": "Side panel",
+      "toasts": "Toasts"
+    },
+    "token": {
+      "name": "Token",
+      "light": "Light",
+      "dark": "Dark"
+    },
+    "rows": {
+      "primary": "Primary",
+      "secondary": "Secondary",
+      "ghost": "Ghost",
+      "danger": "Danger",
+      "sizes": "Sizes",
+      "longLabel": "Long label",
+      "status": "Status",
+      "roles": "Roles",
+      "chips": "Chips",
+      "longTitle": "Long title",
+      "desktop": "Desktop",
+      "phone": "Phone, 390 px",
+      "loading": "Loading",
+      "emptyTable": "Empty",
+      "touch": "Below 48rem and on touch screens"
+    },
+    "states": {
+      "default": "Default",
+      "hover": "Hover",
+      "focus": "Focus",
+      "disabled": "Disabled",
+      "loading": "Loading",
+      "error": "Error",
+      "hint": "With hint",
+      "on": "On",
+      "off": "Off",
+      "small": "Small",
+      "medium": "Medium",
+      "large": "Large",
+      "notFound": "Not found"
+    },
+    "sample": {
+      "save": "Save",
+      "saving": "Saving …",
+      "import": "Import CSV",
+      "cancel": "Cancel",
+      "deleteForever": "Delete permanently",
+      "longLabel": "Remove all selected contacts from this segment",
+      "email": "Email",
+      "emailValue": "hello{'@'}example.com",
+      "emailHint": "We send the confirmation here.",
+      "slug": "Slug",
+      "slugValue": "welcome",
+      "slugError": "This slug already exists.",
+      "segment": "Segment",
+      "segmentNone": "No segment",
+      "segmentNewsletter": "Newsletter",
+      "segmentCustomers": "Customers",
+      "segmentError": "Choose a segment.",
+      "note": "Note",
+      "noteValue": "Imported from the spring trade fair.",
+      "noteError": "Keep the note under 500 characters.",
+      "registration": "Registration open",
+      "confirmed": "confirmed",
+      "pending": "pending",
+      "bounced": "bounced",
+      "unsubscribed": "unsubscribed",
+      "chipLong": "All leads from the spring campaign 2026",
+      "pageTitle": "Contacts",
+      "pageContext": "Everyone who receives mail from Acme.",
+      "pageAction": "New contact",
+      "pageTitleLong": "Welcome series for everyone who signed up at the spring trade fair 2026"
+    },
+    "table": {
+      "email": "Email",
+      "name": "Name",
+      "segments": "Segments",
+      "status": "Status",
+      "created": "Created",
+      "actionsFor": "Actions for {email}",
+      "empty": "No contacts found",
+      "resend": "Resend confirmation",
+      "chosen": "Chosen: {action}"
+    },
+    "empty": {
+      "title": "Your recipients appear here",
+      "text": "Contacts arrive when someone signs up through a form and confirms. Bring an existing list in with a CSV import.",
+      "add": "Add contact"
+    },
+    "loadError": {
+      "text": "Contacts could not be loaded."
+    },
+    "detailState": {
+      "notFoundTitle": "Campaign not found",
+      "notFoundText": "It may have been deleted, or it belongs to another tenant.",
+      "back": "Back to campaigns",
+      "errorText": "The campaign could not be loaded."
+    },
+    "stats": {
+      "users": "Users",
+      "contacts": "Contacts",
+      "activeFlows": "Active flows",
+      "campaigns": "Campaigns this month"
+    },
+    "dialogs": {
+      "open": "Open dialog",
+      "openPersistent": "Open persistent dialog",
+      "openConfirm": "Delete mail",
+      "title": "Import contacts",
+      "text": "Choose a CSV file with one contact per line.",
+      "persistentTitle": "Client secrets",
+      "persistentText": "Save these secrets now. They are not shown again.",
+      "done": "I saved them",
+      "confirmTitle": "Delete the mail “Welcome to Acme”?",
+      "confirmText": "The flow Welcome series uses this mail in step 1. After deleting, new contacts get no mail there. This cannot be undone."
+    },
+    "panel": {
+      "open": "Open side panel",
+      "title": "Edit contact",
+      "save": "Save"
+    },
+    "toasts": {
+      "showSuccess": "Show success toast",
+      "showError": "Show error toast",
+      "success": "Mail saved",
+      "error": "Delete failed. The server did not answer; the mail is unchanged."
+    }
+  },
+  "shell": {
+    "brand": "launch-kit",
+    "sidebar": "Main navigation",
+    "sections": "Sections",
+    "openNav": "Open navigation",
+    "closeNav": "Close navigation",
+    "tenant": "Tenant",
+    "switchTenant": "Switch tenant",
+    "platformAdmin": "Platform admin",
+    "tenantAdmin": "Tenant admin",
+    "commits": "Frontend {frontend} · Backend {backend}",
+    "commitsDiffer": "Frontend and backend run different commits",
+    "commitsDifferShort": "Commits differ"
+  },
+  "dashboard": {
+    "stats": {
+      "users": "Total Users",
+      "admins": "Admins",
+      "clients": "OAuth2 Clients",
+      "contacts": "Contacts",
+      "segments": "Segments",
+      "campaigns": "Campaigns"
+    },
+    "loadError": "Could not load the numbers.",
+    "links": {
+      "title": "Go to",
+      "users": {
+        "title": "Manage Users",
+        "text": "View, edit roles, and remove users"
+      },
+      "clients": {
+        "title": "OAuth2 Clients",
+        "text": "Register and manage OIDC applications"
+      },
+      "contacts": {
+        "title": "Contacts",
+        "text": "Manage subscribers and import lists"
+      },
+      "campaigns": {
+        "title": "Campaigns",
+        "text": "Create and send email campaigns"
+      }
+    }
+  },
+  "settings": {
+    "appearance": "Appearance",
+    "theme": {
+      "label": "Theme",
+      "system": "System",
+      "light": "Light",
+      "dark": "Dark"
+    },
+    "language": {
+      "label": "Language",
+      "de": "Deutsch",
+      "en": "English"
+    },
+    "password": {
+      "title": "Change Password",
+      "current": "Current Password",
+      "new": "New Password",
+      "confirm": "Confirm New Password",
+      "submit": "Change Password",
+      "currentRequired": "Current password is required",
+      "tooShort": "Password must be at least 8 characters",
+      "mismatch": "Passwords do not match",
+      "changed": "Password changed successfully",
+      "failed": "Failed to change password"
+    }
+  },
+  "tenants": {
+    "context": "Every tenant has its own users, clients, branding and marketing data.",
+    "import": "Import Tenant",
+    "columns": {
+      "name": "Name",
+      "slug": "Slug",
+      "created": "Created"
+    },
+    "export": "Export",
+    "exportTenant": "Export {name}",
+    "deleteTenant": "Delete {name}",
+    "actionsFor": "Actions for {name}",
+    "empty": {
+      "title": "No tenants yet",
+      "text": "Import a tenant from the JSON export of another Launch Kit instance."
+    },
+    "loadError": "Tenants could not be loaded.",
+    "importDialog": {
+      "title": "Import Tenant",
+      "file": "Tenant file",
+      "hint": "JSON export from another LaunchKit instance",
+      "submit": "Import"
+    },
+    "secrets": {
+      "title": "Client Secrets",
+      "warning": "Save these — they won't be shown again",
+      "clientId": "Client ID",
+      "clientSecret": "Client Secret",
+      "done": "Done"
+    },
+    "deleteConfirm": {
+      "title": "Delete \"{name}\"?",
+      "text": "This action cannot be undone."
+    },
+    "toast": {
+      "imported": "Tenant \"{slug}\" imported",
+      "importFailed": "Failed to import tenant",
+      "exportFailed": "Failed to export tenant",
+      "deleted": "Tenant deleted",
+      "deleteFailed": "Failed to delete tenant"
+    }
+  },
+  "tenantDetail": {
+    "title": "Tenant Settings",
+    "back": "Tenants",
+    "backLabel": "Back to Tenants",
+    "context": "Name, sign-up and mail server of this tenant.",
+    "general": "General",
+    "smtp": "SMTP",
+    "name": "Name",
+    "namePlaceholder": "Tenant name",
+    "slug": "Slug",
+    "registration": "Registration enabled",
+    "created": "Created",
+    "host": "Host",
+    "hostPlaceholder": "smtp.example.org",
+    "port": "Port",
+    "user": "User",
+    "userPlaceholder": "user{'@'}example.org",
+    "password": "Password",
+    "from": "From",
+    "fromPlaceholder": "noreply{'@'}example.org",
+    "fromName": "From Name",
+    "fromNamePlaceholder": "My App",
+    "rate": "Rate (ms)",
+    "loadError": "The tenant could not be loaded.",
+    "notFound": {
+      "title": "Tenant not found",
+      "text": "It may have been deleted.",
+      "back": "Back to tenants"
+    },
+    "toast": {
+      "saved": "Tenant saved",
+      "saveFailed": "Failed to save"
+    }
+  },
+  "branding": {
+    "context": "How the sign-in pages of {tenant} look: sign-in, forgot password, sign-out and unsubscribe. Empty fields use the default.",
+    "sections": {
+      "app": "App",
+      "logo": "Logo",
+      "colors": "Colors",
+      "shape": "Shape"
+    },
+    "appName": "App name",
+    "appNamePlaceholder": "Name of the tenant",
+    "imprint": "Imprint",
+    "privacy": "Privacy",
+    "urlPlaceholder": "https://…",
+    "logoAlt": "Logo",
+    "noLogo": "No logo",
+    "uploadLogo": "Upload logo",
+    "removeLogo": "Remove logo",
+    "logoHint": "PNG, JPEG, WebP or SVG, at most 200 KB. Saved at once.",
+    "roles": {
+      "primary": "Primary",
+      "primaryHover": "Primary hover",
+      "bg": "Background",
+      "surface": "Surface",
+      "text": "Text",
+      "muted": "Muted",
+      "border": "Border",
+      "danger": "Error"
+    },
+    "pickColor": "Choose {role}",
+    "default": "Default",
+    "radius": "Radius",
+    "radiusPlaceholder": "8px",
+    "bodyFont": "Body font",
+    "headingFont": "Heading font",
+    "systemFont": "System font",
+    "preview": "Preview",
+    "previewFrame": "Preview of the sign-in page",
+    "previewNote": "Shows the real sign-in page with the unsaved values.",
+    "paste": {
+      "open": "Paste {'@'}theme",
+      "label": "{'@'}theme block",
+      "placeholder": "{'@'}theme {'{'} --color-primary: #0f6b5c; … {'}'}",
+      "applied": "{count} role applied. Nothing is saved until you click “Save”. | {count} roles applied. Nothing is saved until you click “Save”.",
+      "ignored": "Ignored: {list}",
+      "apply": "Apply",
+      "done": "Done"
+    },
+    "toast": {
+      "saved": "Branding saved",
+      "loadFailed": "Branding could not be loaded",
+      "saveFailed": "Branding could not be saved",
+      "uploadFailed": "Logo could not be uploaded",
+      "removeFailed": "Logo could not be removed",
+      "parseFailed": "{'@'}theme could not be read"
+    }
+  },
+  "login": {
+    "product": "launch-kit",
+    "title": "Sign in",
+    "subtitle": "Identity and access management",
+    "tenant": "Tenant",
+    "tenantHint": "Leave empty for platform admin",
+    "email": "Email",
+    "emailPlaceholder": "admin{'@'}example.com",
+    "password": "Password",
+    "forgotPassword": "Forgot password?",
+    "submit": "Sign in",
+    "or": "or",
+    "google": "Sign in with Google",
+    "errors": {
+      "wrongCredentials": "Email or password is wrong.",
+      "rateLimited": "Too many attempts. Please try again in a minute.",
+      "notAdmin": "This account has no admin rights.",
+      "unreachable": "Server unreachable. Please try again later.",
+      "unknownTenant": "Tenant “{slug}” not found.",
+      "fallback": "Sign-in failed. Please try again."
+    }
+  },
+  "confirm": {
+    "title": "Confirm"
+  },
+  "toast": {
+    "dismiss": "Dismiss"
+  },
+  "unsaved": {
+    "title": "Discard unsaved changes?",
+    "text": "Your changes on this page are not saved yet. They are lost when you leave.",
+    "leave": "Leave without saving",
+    "stay": "Keep editing"
+  }
+}

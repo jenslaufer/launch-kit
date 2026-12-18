@@ -1,0 +1,909 @@
+{
+  "common": {
+    "save": "Speichern",
+    "cancel": "Abbrechen",
+    "delete": "Löschen",
+    "edit": "Bearbeiten",
+    "create": "Anlegen",
+    "search": "Suchen",
+    "loading": "Lädt…",
+    "more": "Mehr",
+    "back": "Zurück",
+    "notFound": "Nicht gefunden",
+    "close": "Schließen",
+    "retry": "Erneut versuchen"
+  },
+  "nav": {
+    "iam": "IAM",
+    "dashboard": "Dashboard",
+    "users": "Benutzer",
+    "clients": "Clients",
+    "branding": "Branding",
+    "marketing": "Marketing",
+    "contacts": "Kontakte",
+    "segments": "Segmente",
+    "mails": "Mails",
+    "campaigns": "Kampagnen",
+    "flows": "Flows",
+    "platform": "Plattform",
+    "tenants": "Mandanten",
+    "settings": "Einstellungen",
+    "signOut": "Abmelden"
+  },
+  "contacts": {
+    "context": "Alle Empfänger in {tenant}.",
+    "contextEmpty": "Noch keine Kontakte in {tenant}.",
+    "import": "Importieren",
+    "add": "Kontakt anlegen",
+    "searchLabel": "Kontakte durchsuchen",
+    "searchPlaceholder": "E-Mail oder Name suchen",
+    "noResults": "Keine Kontakte zu „{query}“.",
+    "shownCount": "{shown} von {total} Kontakten",
+    "showMore": "Weitere {count} anzeigen",
+    "columns": {
+      "email": "E-Mail",
+      "name": "Name",
+      "segments": "Segmente",
+      "status": "Status",
+      "consent": "Einwilligung",
+      "created": "Angelegt"
+    },
+    "status": {
+      "subscribed": "angemeldet",
+      "unsubscribed": "abgemeldet"
+    },
+    "actionsFor": "Aktionen für {email}",
+    "editContact": "{email} bearbeiten",
+    "deleteContact": "{email} löschen",
+    "empty": {
+      "title": "Hier erscheinen deine Empfänger",
+      "text": "Kontakte entstehen, wenn sich jemand über ein Formular anmeldet und bestätigt. Eine bestehende Liste übernimmst du per Import."
+    },
+    "loadError": "Die Kontakte konnten nicht geladen werden.",
+    "panel": {
+      "addTitle": "Kontakt anlegen",
+      "editTitle": "Kontakt bearbeiten",
+      "email": "E-Mail",
+      "name": "Name",
+      "emailPlaceholder": "name{'@'}example.de",
+      "namePlaceholder": "Erika Mustermann"
+    },
+    "importDialog": {
+      "title": "Kontakte importieren",
+      "contacts": "Kontakte",
+      "placeholder": "Eine E-Mail pro Zeile, E-Mail,Name-Paare oder ein JSON-Array",
+      "hint": "Eine E-Mail pro Zeile, E-Mail,Name-Paare oder ein JSON-Array.",
+      "segment": "Zu Segment hinzufügen (optional)",
+      "none": "— Keins —",
+      "submit": "Importieren"
+    },
+    "deleteConfirm": {
+      "title": "{email} löschen?",
+      "text": "Das lässt sich nicht rückgängig machen."
+    },
+    "toast": {
+      "loadFailed": "Kontakte konnten nicht geladen werden",
+      "added": "Kontakt angelegt",
+      "addFailed": "Kontakt konnte nicht angelegt werden",
+      "updated": "Kontakt gespeichert",
+      "updateFailed": "Kontakt konnte nicht gespeichert werden",
+      "deleted": "Kontakt gelöscht",
+      "deleteFailed": "Kontakt konnte nicht gelöscht werden",
+      "imported": "{imported} importiert, {skipped} übersprungen",
+      "importFailed": "Import fehlgeschlagen"
+    }
+  },
+  "users": {
+    "context": "Alle, die sich bei {tenant} anmelden können.",
+    "searchLabel": "Benutzer durchsuchen",
+    "searchPlaceholder": "E-Mail oder Name suchen",
+    "noResults": "Keine Benutzer zu „{query}“.",
+    "columns": {
+      "email": "E-Mail",
+      "name": "Name",
+      "role": "Rolle",
+      "created": "Angelegt"
+    },
+    "editName": "Namen von {email} bearbeiten: {name}",
+    "nameLabel": "Name von {email}",
+    "role": "Rolle",
+    "roleFor": "Rolle von {email} ändern",
+    "setRole": "Rolle auf {role} setzen",
+    "actionsFor": "Aktionen für {email}",
+    "deleteUser": "{email} löschen",
+    "empty": {
+      "title": "Noch keine Benutzer",
+      "text": "Benutzer erscheinen hier, sobald sie sich registrieren."
+    },
+    "loadError": "Benutzer konnten nicht geladen werden.",
+    "deleteConfirm": {
+      "title": "{email} löschen?",
+      "text": "Das lässt sich nicht rückgängig machen."
+    },
+    "toast": {
+      "loadFailed": "Benutzer konnten nicht geladen werden",
+      "nameUpdated": "Name gespeichert",
+      "nameFailed": "Name konnte nicht gespeichert werden",
+      "roleUpdated": "Rolle ist jetzt {role}",
+      "roleFailed": "Rolle konnte nicht geändert werden",
+      "deleted": "Benutzer gelöscht",
+      "deleteFailed": "Benutzer konnte nicht gelöscht werden"
+    }
+  },
+  "clients": {
+    "context": "Apps, die ihre Nutzer über {tenant} anmelden.",
+    "add": "Client anlegen",
+    "columns": {
+      "clientId": "Client-ID",
+      "name": "Name",
+      "type": "Typ",
+      "redirectUris": "Redirect-URIs",
+      "created": "Angelegt"
+    },
+    "type": {
+      "public": "Öffentlich",
+      "confidential": "Vertraulich"
+    },
+    "canCreateTenants": "Darf Mandanten anlegen",
+    "postLogout": "Nach Abmeldung:",
+    "rotate": "Secret erneuern",
+    "actionsFor": "Aktionen für {name}",
+    "editClient": "{name} bearbeiten",
+    "rotateClient": "Secret von {name} erneuern",
+    "deleteClient": "{name} löschen",
+    "secret": {
+      "title": "Client-Secret – jetzt kopieren, es wird nie wieder angezeigt",
+      "client": "Client: {name}",
+      "copy": "In die Zwischenablage kopieren",
+      "dismiss": "Ausblenden"
+    },
+    "empty": {
+      "title": "Noch keine Clients registriert",
+      "text": "Über einen Client meldet eine App ihre Nutzer an. Registriere deine erste App."
+    },
+    "loadError": "Clients konnten nicht geladen werden.",
+    "panel": {
+      "addTitle": "Neuer OAuth2-Client",
+      "editTitle": "Client bearbeiten",
+      "create": "Client anlegen",
+      "name": "Name der App",
+      "namePlaceholder": "Meine App",
+      "redirectUris": "Redirect-URIs",
+      "redirectPlaceholder": "https://app.example.de/callback\nhttp://localhost:3000/callback",
+      "redirectHint": "Eine URI pro Zeile",
+      "postLogoutUris": "Redirect-URIs nach der Abmeldung",
+      "postLogoutPlaceholder": "https://app.example.de/abgemeldet",
+      "postLogoutHint": "Wohin die App Nutzer nach der Abmeldung von allen Apps schicken darf. Eine URI pro Zeile.",
+      "confidential": "App kann ein Secret geheim halten",
+      "confidentialHint": "Serverseitige Apps bekommen ein Client-Secret.",
+      "publicHint": "Öffentlicher Client (SPA, Mobil): kein Secret – die App meldet sich mit PKCE an.",
+      "turnsPublic": "Das aktuelle Secret funktioniert nach dem Speichern nicht mehr. Bereits ausgestellte Tokens bleiben bis zu ihrem Ablauf gültig.",
+      "turnsConfidential": "Beim Speichern entsteht ein Client-Secret, das nur einmal angezeigt wird.",
+      "loadNotice": "Die Mandanten-Liste konnte nicht geladen werden – „Darf Mandanten anlegen“ ist nicht verfügbar. Lade die Seite neu.",
+      "adminApi": "Service-Tokens dürfen die Admin-API nutzen",
+      "adminApiHint": "Erlaubt diesem Client, mit seinem Secret Kontakte, Kampagnen, Mails und Branding dieses Mandanten zu verwalten. Nur für eigene Automatisierung, nie für eine App."
+    },
+    "deleteConfirm": {
+      "title": "„{name}“ löschen?",
+      "text": "Das lässt sich nicht rückgängig machen."
+    },
+    "rotateConfirm": {
+      "title": "Secret von „{name}“ erneuern?",
+      "text": "Das alte Secret funktioniert sofort nicht mehr. Trag das neue Secret in jeder App ein, die diesen Client nutzt. Bereits ausgestellte Tokens bleiben bis zu ihrem Ablauf gültig.",
+      "provisioning": "Bis das neue Secret eingetragen ist, lassen sich keine Mandanten anlegen."
+    },
+    "toast": {
+      "loadFailed": "Clients konnten nicht geladen werden",
+      "created": "Client angelegt",
+      "createFailed": "Client konnte nicht angelegt werden",
+      "updated": "Client gespeichert",
+      "updateFailed": "Client konnte nicht gespeichert werden",
+      "deleted": "Client gelöscht",
+      "deleteFailed": "Client konnte nicht gelöscht werden",
+      "rotated": "Client-Secret erneuert",
+      "rotateFailed": "Secret konnte nicht erneuert werden",
+      "copied": "Secret kopiert",
+      "copyFailed": "Kopieren nicht möglich – kopiere das Secret von Hand",
+      "noSecretCreate": "Client angelegt, aber kein Secret erhalten – lösche ihn und leg ihn neu an",
+      "noSecretUpdate": "Der Client ist vertraulich, aber es kam kein Secret zurück – erneuere sein Secret",
+      "noSecretRotate": "Secret erneuert, aber keines erhalten – erneuere es noch einmal"
+    },
+    "adminApiChip": "Admin-API"
+  },
+  "segments": {
+    "context": "Listen, die die Kontakte von {tenant} gruppieren.",
+    "add": "Segment anlegen",
+    "columns": {
+      "name": "Name",
+      "description": "Beschreibung",
+      "contacts": "Kontakte",
+      "created": "Angelegt"
+    },
+    "contactCount": "{n} Kontakt | {n} Kontakte",
+    "members": {
+      "loading": "Kontakte werden geladen…",
+      "none": "Keine Kontakte in diesem Segment",
+      "email": "E-Mail",
+      "name": "Name",
+      "remove": "Entfernen",
+      "removeContact": "{email} aus dem Segment entfernen"
+    },
+    "actionsFor": "Aktionen für {name}",
+    "editSegment": "{name} bearbeiten",
+    "deleteSegment": "{name} löschen",
+    "empty": {
+      "title": "Noch keine Segmente",
+      "text": "Segmente gruppieren Kontakte für Kampagnen und Flows. Leg das erste an."
+    },
+    "loadError": "Segmente konnten nicht geladen werden.",
+    "panel": {
+      "addTitle": "Neues Segment",
+      "editTitle": "Segment bearbeiten",
+      "create": "Segment anlegen",
+      "save": "Änderungen speichern",
+      "name": "Name",
+      "namePlaceholder": "Newsletter-Abonnenten",
+      "description": "Beschreibung",
+      "descriptionPlaceholder": "Optionale Beschreibung"
+    },
+    "deleteConfirm": {
+      "title": "„{name}“ löschen?",
+      "text": "Das lässt sich nicht rückgängig machen.",
+      "withContacts": "Dieses Segment hat {count} Kontakt(e). Beim Löschen verlassen sie das Segment, die Kontakte selbst bleiben erhalten."
+    },
+    "removeConfirm": {
+      "title": "{email} aus dem Segment entfernen?",
+      "text": "Der Kontakt selbst wird nicht gelöscht."
+    },
+    "toast": {
+      "loadFailed": "Segmente konnten nicht geladen werden",
+      "contactsFailed": "Kontakte des Segments konnten nicht geladen werden",
+      "created": "Segment angelegt",
+      "createFailed": "Segment konnte nicht angelegt werden",
+      "updated": "Segment gespeichert",
+      "updateFailed": "Segment konnte nicht gespeichert werden",
+      "deleted": "Segment gelöscht",
+      "deleteFailed": "Segment konnte nicht gelöscht werden",
+      "contactRemoved": "Kontakt aus dem Segment entfernt",
+      "removeFailed": "Kontakt konnte nicht entfernt werden"
+    }
+  },
+  "campaigns": {
+    "context": "Eine Mail, einmal versendet an die Segmente, die du in {tenant} wählst.",
+    "new": "Neue Kampagne",
+    "columns": {
+      "subject": "Betreff",
+      "from": "Absender",
+      "status": "Status",
+      "recipients": "Empfänger",
+      "opened": "Geöffnet",
+      "sentAt": "Versendet am"
+    },
+    "status": {
+      "draft": "Entwurf",
+      "sending": "Wird versendet",
+      "sent": "Versendet",
+      "failed": "Fehlgeschlagen"
+    },
+    "send": "Senden",
+    "stats": "Ergebnisse",
+    "actionsFor": "Aktionen für {subject}",
+    "sendCampaign": "{subject} senden",
+    "editCampaign": "{subject} bearbeiten",
+    "deleteCampaign": "{subject} löschen",
+    "statsFor": "Ergebnisse von {subject}",
+    "empty": {
+      "title": "Noch keine Kampagnen",
+      "text": "Eine Kampagne schickt eine Mail an alle Kontakte der Segmente, die du wählst."
+    },
+    "loadError": "Die Kampagnen konnten nicht geladen werden.",
+    "sendConfirm": {
+      "title": "„{subject}“ senden?",
+      "text": "Die Mail geht an alle Kontakte in: {segments}. Das lässt sich nicht rückgängig machen.",
+      "selectedSegments": "den gewählten Segmenten"
+    },
+    "deleteConfirm": {
+      "title": "„{subject}“ löschen?",
+      "text": "Das lässt sich nicht rückgängig machen."
+    },
+    "toast": {
+      "loadFailed": "Kampagnen konnten nicht geladen werden",
+      "loadDetailFailed": "Kampagne konnte nicht geladen werden",
+      "created": "Kampagne angelegt",
+      "updated": "Kampagne gespeichert",
+      "saveFailed": "Kampagne konnte nicht gespeichert werden",
+      "mailNotFound": "Mail nicht gefunden",
+      "queued": "Kampagne wird versendet",
+      "sendFailed": "Kampagne konnte nicht versendet werden",
+      "deleted": "Kampagne gelöscht",
+      "deleteFailed": "Kampagne konnte nicht gelöscht werden"
+    },
+    "detail": {
+      "title": "Kampagne",
+      "back": "Kampagnen",
+      "contextNew": "Wähle eine Mail und die Segmente, die sie erhalten.",
+      "contextDraft": "Entwurf seit {date}. Die Mail steht fest; die Segmente kannst du bis zum Versand ändern.",
+      "contextSending": "Wird gerade versendet. Die Zahlen zeigen den Stand beim Laden der Seite.",
+      "contextSent": "Versendet am {date}.",
+      "contextFailed": "Der Versand ist fehlgeschlagen.",
+      "mail": "Mail",
+      "selectMail": "Mail auswählen …",
+      "mailRequired": "Bitte wähle eine Mail",
+      "createMail": "Neue Mail erstellen",
+      "segments": "Segmente",
+      "contactCount": "{count} Kontakte",
+      "noSegments": "Keine Segmente vorhanden",
+      "preview": "Vorschau",
+      "previewEmpty": "Wähle eine Mail, um sie hier zu sehen.",
+      "previewNote": "Mails erscheinen immer hell, wie im Postfach.",
+      "create": "Kampagne anlegen",
+      "save": "Speichern",
+      "results": "Ergebnisse",
+      "stats": {
+        "total": "Gesamt",
+        "sent": "Versendet",
+        "opened": "Geöffnet",
+        "failed": "Fehlgeschlagen"
+      },
+      "openRate": "Öffnungsrate: {rate}",
+      "trackingConsent": "Tracking-Einwilligung: {count} von {sent} Empfängern",
+      "trackingOff": "Öffnungen werden nicht gezählt: kein Empfänger hat dem Tracking zugestimmt",
+      "snapshot": "Stand der Mail beim Versand",
+      "loadError": "Die Kampagne konnte nicht geladen werden.",
+      "notFound": {
+        "title": "Kampagne nicht gefunden",
+        "text": "Sie wurde vielleicht gelöscht oder gehört zu einem anderen Mandanten.",
+        "back": "Zurück zu den Kampagnen"
+      }
+    }
+  },
+  "mails": {
+    "context": "Mails, die deine Flows und Kampagnen in {tenant} versenden.",
+    "new": "Neue Mail",
+    "edit": "Mail bearbeiten",
+    "columns": {
+      "subject": "Betreff",
+      "slug": "Slug",
+      "from": "Absender",
+      "updated": "Geändert"
+    },
+    "actionsFor": "Aktionen für {subject}",
+    "editMail": "{subject} bearbeiten",
+    "deleteMail": "{subject} löschen",
+    "empty": {
+      "title": "Noch keine Mails",
+      "text": "Eine Mail ist der Inhalt, den ein Flow oder eine Kampagne versendet."
+    },
+    "loadError": "Die Mails konnten nicht geladen werden.",
+    "deleteConfirm": {
+      "title": "„{subject}“ löschen?",
+      "text": "Die Mail wird dauerhaft entfernt."
+    },
+    "toast": {
+      "loadFailed": "Mails konnten nicht geladen werden",
+      "loadDetailFailed": "Mail konnte nicht geladen werden",
+      "created": "Mail erstellt",
+      "saved": "Mail gespeichert",
+      "saveFailed": "Mail konnte nicht gespeichert werden",
+      "deleted": "Mail gelöscht",
+      "deleteFailed": "Mail konnte nicht gelöscht werden",
+      "usedByFlows": "Diese Mail wird von Flow(s) {ids} verwendet. Erst Flow pausieren oder Mail-Referenz entfernen."
+    },
+    "editor": {
+      "back": "Mails",
+      "context": "Die Vorschau zeigt die Mail so, wie Empfänger sie sehen.",
+      "sectionMail": "Mail",
+      "sectionSender": "Absender",
+      "sectionContent": "Inhalt",
+      "subject": "Betreff",
+      "subjectPlaceholder": "Willkommen bei uns",
+      "slug": "Slug",
+      "slugPlaceholder": "willkommen-tag1",
+      "slugInvalid": "Slug muss lowercase-kebab sein (a-z, 0-9, Bindestrich)",
+      "slugTooLong": "Der Slug darf höchstens 64 Zeichen lang sein",
+      "slugTaken": "Dieser Slug existiert bereits",
+      "slugWarning": "Slug ändern kann Flows brechen, die auf diese Mail verweisen.",
+      "fromName": "Absendername",
+      "fromNamePlaceholder": "Beispiel-Shop",
+      "fromEmail": "Absender-E-Mail",
+      "fromEmailPlaceholder": "hallo{'@'}example.de",
+      "htmlBody": "HTML-Inhalt",
+      "preview": "Vorschau",
+      "live": "aktualisiert beim Tippen",
+      "previewNote": "Mails erscheinen immer hell, wie im Postfach.",
+      "loadError": "Die Mail konnte nicht geladen werden.",
+      "notFound": {
+        "title": "Mail nicht gefunden",
+        "text": "Sie wurde vielleicht gelöscht oder gehört zu einem anderen Mandanten.",
+        "back": "Zurück zu den Mails"
+      }
+    }
+  },
+  "flows": {
+    "context": "Automatische Mail-Folgen in {tenant}.",
+    "new": "Neuer Flow",
+    "columns": {
+      "name": "Name",
+      "trigger": "Trigger",
+      "status": "Status",
+      "enrollments": "Einschreibungen",
+      "created": "Erstellt"
+    },
+    "status": {
+      "draft": "Entwurf",
+      "active": "Aktiv",
+      "paused": "Pausiert"
+    },
+    "activate": "Aktivieren",
+    "pause": "Pausieren",
+    "actionsFor": "Aktionen für {name}",
+    "activateFlow": "{name} aktivieren",
+    "pauseFlow": "{name} pausieren",
+    "editFlow": "{name} bearbeiten",
+    "deleteFlow": "{name} löschen",
+    "empty": {
+      "title": "Noch keine Flows",
+      "text": "Ein Flow verschickt Mails nacheinander, sobald ein Kontakt einem Segment beitritt oder ein Ereignis auslöst."
+    },
+    "loadError": "Die Flows konnten nicht geladen werden.",
+    "deleteConfirm": {
+      "title": "„{name}“ löschen?",
+      "text": "Das lässt sich nicht rückgängig machen."
+    },
+    "toast": {
+      "loadFailed": "Flows konnten nicht geladen werden",
+      "loadDetailFailed": "Flow konnte nicht geladen werden",
+      "created": "Flow erstellt",
+      "updated": "Flow gespeichert",
+      "saveFailed": "Flow konnte nicht gespeichert werden",
+      "activated": "Flow aktiviert",
+      "activateFailed": "Flow konnte nicht aktiviert werden",
+      "paused": "Flow pausiert",
+      "pauseFailed": "Flow konnte nicht pausiert werden",
+      "deleted": "Flow gelöscht",
+      "deleteFailed": "Flow konnte nicht gelöscht werden"
+    },
+    "detail": {
+      "title": "Flow",
+      "back": "Flows",
+      "contextNew": "Name, Trigger und Schritte stehen in der YAML-Definition.",
+      "trigger": "Trigger",
+      "description": "Beschreibung",
+      "descriptionPlaceholder": "Optionale Beschreibung",
+      "definition": "Definition",
+      "yaml": "YAML-Definition",
+      "yamlRequired": "Gib eine YAML-Definition ein.",
+      "yamlPlaceholder": "flow: willkommen\ntrigger: segment.added(newsletter)\nsteps:\n  - send: willkommen-mail\n  - wait: 3d\n  - send: followup-mail\n  - stop",
+      "create": "Flow erstellen",
+      "save": "Änderungen speichern",
+      "activeNote": "Pausiere den Flow in der Liste, um ihn zu bearbeiten.",
+      "steps": "Schritte",
+      "branchNote": "Dieser Flow verzweigt sich, deshalb sind seine Schritte nicht nummeriert. Die Spalte „Schritt“ der Einschreibungen zählt die internen Schritte der Engine, dazu gehören die Bedingung und die Sprünge einer Verzweigung.",
+      "stepTypes": {
+        "send": "Senden",
+        "wait": "Warten",
+        "stop": "Stopp",
+        "move_to": "Verschieben nach",
+        "move": "Verschieben",
+        "add": "Hinzufügen zu",
+        "remove": "Entfernen aus",
+        "set": "Setzen",
+        "notify": "Benachrichtigen",
+        "goto": "Springen zu"
+      },
+      "enrollments": "Einschreibungen ({count})",
+      "noEnrollments": "Noch keine Einschreibungen",
+      "enrollmentColumns": {
+        "contact": "Kontakt",
+        "step": "Schritt",
+        "status": "Status",
+        "enrolled": "Eingeschrieben"
+      },
+      "enrollmentStatus": {
+        "active": "Aktiv",
+        "completed": "Abgeschlossen",
+        "stopped": "Gestoppt",
+        "failed": "Fehlgeschlagen"
+      },
+      "loadError": "Der Flow konnte nicht geladen werden.",
+      "notFound": {
+        "title": "Flow nicht gefunden",
+        "text": "Er wurde vielleicht gelöscht oder gehört zu einem anderen Mandanten.",
+        "back": "Zurück zu den Flows"
+      }
+    }
+  },
+  "mailPreview": {
+    "from": "Von",
+    "subject": "Betreff",
+    "frame": "Mail-Vorschau: {subject}"
+  },
+  "styleguide": {
+    "title": "Styleguide",
+    "intro": "Jedes Token und jede Komponente der Admin-Oberfläche. Hover und Fokus sind festgehalten, damit jeder Zustand sichtbar bleibt.",
+    "theme": {
+      "label": "Theme-Vorschau",
+      "system": "System",
+      "light": "Hell",
+      "dark": "Dunkel"
+    },
+    "sections": {
+      "tokens": "Tokens",
+      "buttons": "Schaltflächen",
+      "inputs": "Eingabe",
+      "select": "Auswahl",
+      "textarea": "Textfeld",
+      "toggle": "Schalter",
+      "badges": "Status und Chips",
+      "header": "Seitenkopf",
+      "table": "Tabelle",
+      "rowMenu": "Zeilenmenü",
+      "empty": "Leerer Zustand",
+      "loadError": "Ladefehler",
+      "detailState": "Zustände einer Detailseite",
+      "stats": "Kennzahlen",
+      "dialogs": "Dialoge",
+      "panel": "Seitenpanel",
+      "toasts": "Hinweise"
+    },
+    "token": {
+      "name": "Token",
+      "light": "Hell",
+      "dark": "Dunkel"
+    },
+    "rows": {
+      "primary": "Primär",
+      "secondary": "Sekundär",
+      "ghost": "Ghost",
+      "danger": "Gefahr",
+      "sizes": "Größen",
+      "longLabel": "Langer Text",
+      "status": "Status",
+      "roles": "Rollen",
+      "chips": "Chips",
+      "longTitle": "Langer Titel",
+      "desktop": "Desktop",
+      "phone": "Telefon, 390 px",
+      "loading": "Lädt",
+      "emptyTable": "Leer",
+      "touch": "Unter 48rem und auf Touch-Geräten"
+    },
+    "states": {
+      "default": "Standard",
+      "hover": "Hover",
+      "focus": "Fokus",
+      "disabled": "Deaktiviert",
+      "loading": "Lädt",
+      "error": "Fehler",
+      "hint": "Mit Hinweis",
+      "on": "An",
+      "off": "Aus",
+      "small": "Klein",
+      "medium": "Mittel",
+      "large": "Groß",
+      "notFound": "Nicht gefunden"
+    },
+    "sample": {
+      "save": "Speichern",
+      "saving": "Wird gespeichert …",
+      "import": "CSV importieren",
+      "cancel": "Abbrechen",
+      "deleteForever": "Endgültig löschen",
+      "longLabel": "Alle ausgewählten Kontakte aus diesem Segment entfernen",
+      "email": "E-Mail",
+      "emailValue": "hallo{'@'}example.de",
+      "emailHint": "Hierhin schicken wir die Bestätigung.",
+      "slug": "Slug",
+      "slugValue": "willkommen",
+      "slugError": "Dieser Slug existiert bereits.",
+      "segment": "Segment",
+      "segmentNone": "Kein Segment",
+      "segmentNewsletter": "Newsletter",
+      "segmentCustomers": "Kunden",
+      "segmentError": "Wähle ein Segment.",
+      "note": "Notiz",
+      "noteValue": "Von der Frühjahrsmesse importiert.",
+      "noteError": "Halte die Notiz unter 500 Zeichen.",
+      "registration": "Registrierung offen",
+      "confirmed": "bestätigt",
+      "pending": "ausstehend",
+      "bounced": "unzustellbar",
+      "unsubscribed": "abgemeldet",
+      "chipLong": "Alle Interessenten aus der Frühjahrskampagne 2026",
+      "pageTitle": "Kontakte",
+      "pageContext": "Alle, die Mails von Acme bekommen.",
+      "pageAction": "Neuer Kontakt",
+      "pageTitleLong": "Willkommensserie für alle Anmeldungen von der Frühjahrsmesse 2026"
+    },
+    "table": {
+      "email": "E-Mail",
+      "name": "Name",
+      "segments": "Segmente",
+      "status": "Status",
+      "created": "Angelegt",
+      "actionsFor": "Aktionen für {email}",
+      "empty": "Keine Kontakte gefunden",
+      "resend": "Bestätigung erneut senden",
+      "chosen": "Gewählt: {action}"
+    },
+    "empty": {
+      "title": "Hier erscheinen deine Empfänger",
+      "text": "Kontakte entstehen, wenn sich jemand über ein Formular anmeldet und bestätigt. Eine bestehende Liste übernimmst du per CSV-Import.",
+      "add": "Kontakt anlegen"
+    },
+    "loadError": {
+      "text": "Die Kontakte konnten nicht geladen werden."
+    },
+    "detailState": {
+      "notFoundTitle": "Kampagne nicht gefunden",
+      "notFoundText": "Sie wurde vielleicht gelöscht oder gehört zu einem anderen Mandanten.",
+      "back": "Zurück zu den Kampagnen",
+      "errorText": "Die Kampagne konnte nicht geladen werden."
+    },
+    "stats": {
+      "users": "Benutzer",
+      "contacts": "Kontakte",
+      "activeFlows": "Aktive Flows",
+      "campaigns": "Kampagnen diesen Monat"
+    },
+    "dialogs": {
+      "open": "Dialog öffnen",
+      "openPersistent": "Festen Dialog öffnen",
+      "openConfirm": "Mail löschen",
+      "title": "Kontakte importieren",
+      "text": "Wähle eine CSV-Datei mit einem Kontakt pro Zeile.",
+      "persistentTitle": "Client-Secrets",
+      "persistentText": "Sichere diese Secrets jetzt. Sie werden nicht noch einmal angezeigt.",
+      "done": "Ich habe sie gesichert",
+      "confirmTitle": "Mail „Willkommen bei Acme“ löschen?",
+      "confirmText": "Der Flow Willkommensserie verwendet diese Mail in Schritt 1. Nach dem Löschen erhalten neue Kontakte dort keine Mail mehr. Das lässt sich nicht rückgängig machen."
+    },
+    "panel": {
+      "open": "Seitenpanel öffnen",
+      "title": "Kontakt bearbeiten",
+      "save": "Speichern"
+    },
+    "toasts": {
+      "showSuccess": "Erfolgshinweis zeigen",
+      "showError": "Fehlerhinweis zeigen",
+      "success": "Mail gespeichert",
+      "error": "Löschen fehlgeschlagen. Der Server hat nicht geantwortet, die Mail ist unverändert."
+    }
+  },
+  "shell": {
+    "brand": "launch-kit",
+    "sidebar": "Hauptnavigation",
+    "sections": "Bereiche",
+    "openNav": "Navigation öffnen",
+    "closeNav": "Navigation schließen",
+    "tenant": "Mandant",
+    "switchTenant": "Mandant wechseln",
+    "platformAdmin": "Plattform-Admin",
+    "tenantAdmin": "Mandanten-Admin",
+    "commits": "Frontend {frontend} · Backend {backend}",
+    "commitsDiffer": "Frontend und Backend laufen auf verschiedenen Commits",
+    "commitsDifferShort": "Commits weichen ab"
+  },
+  "dashboard": {
+    "stats": {
+      "users": "Benutzer gesamt",
+      "admins": "Admins",
+      "clients": "OAuth2-Clients",
+      "contacts": "Kontakte",
+      "segments": "Segmente",
+      "campaigns": "Kampagnen"
+    },
+    "loadError": "Die Zahlen konnten nicht geladen werden.",
+    "links": {
+      "title": "Direkt zu",
+      "users": {
+        "title": "Benutzer verwalten",
+        "text": "Ansehen, Rollen ändern, entfernen"
+      },
+      "clients": {
+        "title": "OAuth2-Clients",
+        "text": "OIDC-Anwendungen registrieren und verwalten"
+      },
+      "contacts": {
+        "title": "Kontakte",
+        "text": "Abonnenten verwalten und Listen importieren"
+      },
+      "campaigns": {
+        "title": "Kampagnen",
+        "text": "E-Mail-Kampagnen anlegen und versenden"
+      }
+    }
+  },
+  "settings": {
+    "appearance": "Darstellung",
+    "theme": {
+      "label": "Farbschema",
+      "system": "System",
+      "light": "Hell",
+      "dark": "Dunkel"
+    },
+    "language": {
+      "label": "Sprache",
+      "de": "Deutsch",
+      "en": "English"
+    },
+    "password": {
+      "title": "Passwort ändern",
+      "current": "Aktuelles Passwort",
+      "new": "Neues Passwort",
+      "confirm": "Neues Passwort bestätigen",
+      "submit": "Passwort ändern",
+      "currentRequired": "Bitte das aktuelle Passwort eingeben.",
+      "tooShort": "Das Passwort braucht mindestens 8 Zeichen.",
+      "mismatch": "Die Passwörter stimmen nicht überein.",
+      "changed": "Passwort geändert.",
+      "failed": "Das Passwort konnte nicht geändert werden."
+    }
+  },
+  "tenants": {
+    "context": "Jeder Mandant hat eigene Benutzer, Clients, Branding und Marketing-Daten.",
+    "import": "Mandant importieren",
+    "columns": {
+      "name": "Name",
+      "slug": "Slug",
+      "created": "Angelegt"
+    },
+    "export": "Exportieren",
+    "exportTenant": "{name} exportieren",
+    "deleteTenant": "{name} löschen",
+    "actionsFor": "Aktionen für {name}",
+    "empty": {
+      "title": "Noch keine Mandanten",
+      "text": "Importiere einen Mandanten aus dem JSON-Export einer anderen Launch-Kit-Instanz."
+    },
+    "loadError": "Die Mandanten konnten nicht geladen werden.",
+    "importDialog": {
+      "title": "Mandant importieren",
+      "file": "Mandanten-Datei",
+      "hint": "JSON-Export einer anderen LaunchKit-Instanz",
+      "submit": "Importieren"
+    },
+    "secrets": {
+      "title": "Client-Secrets",
+      "warning": "Jetzt sichern – sie werden nicht noch einmal angezeigt",
+      "clientId": "Client-ID",
+      "clientSecret": "Client-Secret",
+      "done": "Fertig"
+    },
+    "deleteConfirm": {
+      "title": "„{name}“ löschen?",
+      "text": "Das lässt sich nicht rückgängig machen."
+    },
+    "toast": {
+      "imported": "Mandant „{slug}“ importiert",
+      "importFailed": "Mandant konnte nicht importiert werden",
+      "exportFailed": "Mandant konnte nicht exportiert werden",
+      "deleted": "Mandant gelöscht",
+      "deleteFailed": "Mandant konnte nicht gelöscht werden"
+    }
+  },
+  "tenantDetail": {
+    "title": "Mandanten-Einstellungen",
+    "back": "Mandanten",
+    "backLabel": "Zurück zu den Mandanten",
+    "context": "Name, Registrierung und Mailserver dieses Mandanten.",
+    "general": "Allgemein",
+    "smtp": "SMTP",
+    "name": "Name",
+    "namePlaceholder": "Name des Mandanten",
+    "slug": "Slug",
+    "registration": "Registrierung erlaubt",
+    "created": "Angelegt",
+    "host": "Host",
+    "hostPlaceholder": "smtp.example.org",
+    "port": "Port",
+    "user": "Benutzer",
+    "userPlaceholder": "user{'@'}example.org",
+    "password": "Passwort",
+    "from": "Absender",
+    "fromPlaceholder": "noreply{'@'}example.org",
+    "fromName": "Absendername",
+    "fromNamePlaceholder": "Meine App",
+    "rate": "Rate (ms)",
+    "loadError": "Der Mandant konnte nicht geladen werden.",
+    "notFound": {
+      "title": "Mandant nicht gefunden",
+      "text": "Vielleicht wurde er gelöscht.",
+      "back": "Zurück zu den Mandanten"
+    },
+    "toast": {
+      "saved": "Mandant gespeichert",
+      "saveFailed": "Speichern fehlgeschlagen"
+    }
+  },
+  "branding": {
+    "context": "So sehen die Anmeldeseiten von {tenant} aus: Login, Passwort vergessen, Abmelden und Abbestellen. Leere Felder übernehmen den Standard.",
+    "sections": {
+      "app": "App",
+      "logo": "Logo",
+      "colors": "Farben",
+      "shape": "Form"
+    },
+    "appName": "App-Name",
+    "appNamePlaceholder": "Name des Mandanten",
+    "imprint": "Impressum",
+    "privacy": "Datenschutz",
+    "urlPlaceholder": "https://…",
+    "logoAlt": "Logo",
+    "noLogo": "Kein Logo",
+    "uploadLogo": "Logo hochladen",
+    "removeLogo": "Logo entfernen",
+    "logoHint": "PNG, JPEG, WebP oder SVG, höchstens 200 KB. Wird sofort gespeichert.",
+    "roles": {
+      "primary": "Primär",
+      "primaryHover": "Primär-Hover",
+      "bg": "Hintergrund",
+      "surface": "Fläche",
+      "text": "Text",
+      "muted": "Gedämpft",
+      "border": "Rahmen",
+      "danger": "Fehler"
+    },
+    "pickColor": "{role} wählen",
+    "default": "Standard",
+    "radius": "Rundung",
+    "radiusPlaceholder": "8px",
+    "bodyFont": "Schrift",
+    "headingFont": "Überschrift",
+    "systemFont": "Systemschrift",
+    "preview": "Vorschau",
+    "previewFrame": "Vorschau der Anmeldeseite",
+    "previewNote": "Zeigt die echte Login-Seite mit den ungespeicherten Werten.",
+    "paste": {
+      "open": "{'@'}theme einfügen",
+      "label": "{'@'}theme-Block",
+      "placeholder": "{'@'}theme {'{'} --color-primary: #0f6b5c; … {'}'}",
+      "applied": "{count} Rolle übernommen. Gespeichert wird erst mit „Speichern“. | {count} Rollen übernommen. Gespeichert wird erst mit „Speichern“.",
+      "ignored": "Ignoriert: {list}",
+      "apply": "Übernehmen",
+      "done": "Fertig"
+    },
+    "toast": {
+      "saved": "Branding gespeichert",
+      "loadFailed": "Branding konnte nicht geladen werden",
+      "saveFailed": "Branding konnte nicht gespeichert werden",
+      "uploadFailed": "Logo konnte nicht hochgeladen werden",
+      "removeFailed": "Logo konnte nicht entfernt werden",
+      "parseFailed": "{'@'}theme konnte nicht gelesen werden"
+    }
+  },
+  "login": {
+    "product": "launch-kit",
+    "title": "Anmelden",
+    "subtitle": "Identitäts- und Zugriffsverwaltung",
+    "tenant": "Mandant",
+    "tenantHint": "Leer lassen für Plattform-Admin",
+    "email": "E-Mail",
+    "emailPlaceholder": "admin{'@'}example.com",
+    "password": "Passwort",
+    "forgotPassword": "Passwort vergessen?",
+    "submit": "Anmelden",
+    "or": "oder",
+    "google": "Mit Google anmelden",
+    "errors": {
+      "wrongCredentials": "E-Mail oder Passwort ist falsch.",
+      "rateLimited": "Zu viele Versuche. Bitte in einer Minute erneut versuchen.",
+      "notAdmin": "Dieses Konto hat keine Admin-Rechte.",
+      "unreachable": "Server nicht erreichbar. Bitte später erneut versuchen.",
+      "unknownTenant": "Mandant „{slug}“ nicht gefunden.",
+      "fallback": "Anmeldung fehlgeschlagen. Bitte erneut versuchen."
+    }
+  },
+  "confirm": {
+    "title": "Bestätigen"
+  },
+  "toast": {
+    "dismiss": "Hinweis schließen"
+  },
+  "unsaved": {
+    "title": "Ungespeicherte Änderungen verwerfen?",
+    "text": "Deine Änderungen auf dieser Seite sind noch nicht gespeichert. Wenn du die Seite verlässt, gehen sie verloren.",
+    "leave": "Ohne Speichern verlassen",
+    "stay": "Weiter bearbeiten"
+  }
+}

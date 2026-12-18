@@ -1,0 +1,10 @@
+/.env
+deploy/.env
+test-results/
+example/.env
+example/tenant-demo copy.json
+example/demo-frontend/node_modules/
+frontend/coverage/
+.claude/settings.local.json
+.claude/worktrees/
+.playwright-mcp/

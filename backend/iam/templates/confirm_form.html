@@ -1,0 +1,9 @@
+{{define "content" -}}
+<div class="mb-8">
+<h1>{{.Heading}}</h1>
+<p class="mt-2 text-muted break-words">{{.Body}}</p>
+</div>
+<form method="POST">
+<button type="submit" class="btn-primary">{{.Button}}</button>
+</form>
+{{- end}}

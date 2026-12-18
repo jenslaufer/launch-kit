@@ -1,0 +1,52 @@
+[
+  {
+    "slug": "demo",
+    "name": "Demo App",
+    "registration_enabled": true,
+    "admin": {
+      "email": "admin@demo.app",
+      "password": "admin1234"
+    },
+    "users": [
+      {
+        "email": "admin@demo.app",
+        "name": "Admin",
+        "role": "admin",
+        "password": "admin1234"
+      },
+      {
+        "email": "alice@demo.app",
+        "name": "Alice",
+        "role": "member",
+        "password": "alice1234"
+      }
+    ],
+    "clients": [
+      {
+        "client_id": "demo-backend-service",
+        "secret": "demo-backend-secret",
+        "name": "Demo Backend Service",
+        "can_use_admin_api": true,
+        "redirect_uris": []
+      },
+      {
+        "client_id": "00000000-0000-0000-0000-000000000001",
+        "name": "Demo Frontend",
+        "redirect_uris": ["http://localhost:3001/callback"]
+      }
+    ]
+  },
+  {
+    "slug": "acme",
+    "name": "Acme Corp",
+    "registration_enabled": false,
+    "users": [
+      {
+        "email": "boss@acme.com",
+        "name": "Boss",
+        "role": "admin",
+        "password": "boss1234"
+      }
+    ]
+  }
+]

@@ -1,0 +1,14 @@
+{{define "content" -}}
+<div class="mb-8">
+<h1>Abmelden?</h1>
+<p class="mt-2 text-muted break-words">{{if .Email}}Du bist als <strong class="font-semibold text-text">{{.Email}}</strong> angemeldet. {{end}}Du wirst von allen Apps abgemeldet.</p>
+</div>
+<form method="POST" action="{{.Action}}">
+{{if .Error}}<p class="error">{{.Error}}</p>{{end -}}
+{{range .Fields}}
+<input type="hidden" name="{{.Name}}" value="{{.Value}}">
+{{- end}}
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
+<button type="submit" class="btn-primary">Abmelden</button>
+</form>
+{{- end}}

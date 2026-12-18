@@ -1,0 +1,290 @@
+package tenant
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"database/sql"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+)
+
+// encryptionKey holds the AES-256 key for SMTP password encryption.
+// Set via SetEncryptionKey at startup; nil means encryption is disabled.
+var encryptionKey []byte
+
+// smtpCryptoVersion prefixes every value this package newly encrypts. It makes
+// ciphertext unambiguously distinguishable from legacy plaintext: a value that
+// carries the prefix MUST decrypt — a failure means key rotation, tampering, or
+// corruption and is surfaced loudly instead of being handed back verbatim.
+// Mirrors the versioned scheme in backend/iam/crypto.go.
+const smtpCryptoVersion = "v1:"
+
+// SetEncryptionKey configures the global SMTP password encryption key.
+// The key must be exactly 32 bytes (AES-256).
+func SetEncryptionKey(key []byte) error {
+	if len(key) != 32 {
+		return fmt.Errorf("encryption key must be 32 bytes, got %d", len(key))
+	}
+	encryptionKey = key
+	return nil
+}
+
+// GenerateEncryptionKey returns a random 32-byte key for AES-256-GCM.
+func GenerateEncryptionKey() []byte {
+	key := make([]byte, 32)
+	if _, err := io.ReadFull(rand.Reader, key); err != nil {
+		panic("failed to generate encryption key: " + err.Error())
+	}
+	return key
+}
+
+// Encrypt encrypts plaintext using AES-256-GCM. Returns base64-encoded ciphertext.
+// Empty plaintext is returned as-is.
+func Encrypt(plaintext string, key []byte) (string, error) {
+	if plaintext == "" {
+		return "", nil
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return "", err
+	}
+	ciphertext := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
+	return base64.StdEncoding.EncodeToString(ciphertext), nil
+}
+
+// Decrypt decrypts base64-encoded AES-256-GCM ciphertext.
+func Decrypt(encoded string, key []byte) (string, error) {
+	if encoded == "" {
+		return "", nil
+	}
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return "", err
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	nonceSize := gcm.NonceSize()
+	if len(data) < nonceSize {
+		return "", errors.New("ciphertext too short")
+	}
+	plaintext, err := gcm.Open(nil, data[:nonceSize], data[nonceSize:], nil)
+	if err != nil {
+		return "", err
+	}
+	return string(plaintext), nil
+}
+
+// DecryptGraceful decrypts a stored value, transparently reading genuine legacy
+// plaintext while refusing to mask failures of versioned ciphertext.
+//
+//   - Versioned ("v1:" prefix): MUST decrypt. A failure (key rotation, tampering,
+//     corruption) returns an error — never the raw column value. This closes the
+//     hole where an attacker-controlled ciphertext was handed back as plaintext.
+//   - Unversioned: a legacy value written before versioning. We try to decrypt it
+//     (it may be an old unprefixed ciphertext); if that fails it is genuine legacy
+//     plaintext and is returned as-is.
+func DecryptGraceful(encoded string, key []byte) (string, error) {
+	if encoded == "" {
+		return "", nil
+	}
+	if rest, ok := strings.CutPrefix(encoded, smtpCryptoVersion); ok {
+		plain, err := Decrypt(rest, key)
+		if err != nil {
+			return "", fmt.Errorf("decrypt versioned SMTP password: %w", err)
+		}
+		return plain, nil
+	}
+	// No version prefix: legacy value. Either an old unprefixed ciphertext or
+	// genuine plaintext. Decryption success means the former; failure the latter.
+	if plain, err := Decrypt(encoded, key); err == nil {
+		return plain, nil
+	}
+	return encoded, nil
+}
+
+// EncryptSMTPPassword encrypts the SMTP password using the global key and tags
+// the result with the version prefix. No-op if the key is unset or password is
+// empty.
+func EncryptSMTPPassword(password string) (string, error) {
+	if encryptionKey == nil || password == "" {
+		return password, nil
+	}
+	ciphertext, err := Encrypt(password, encryptionKey)
+	if err != nil {
+		return "", err
+	}
+	return smtpCryptoVersion + ciphertext, nil
+}
+
+// DecryptSMTPPassword decrypts the SMTP password using the global key.
+// Falls back gracefully for unencrypted passwords.
+func DecryptSMTPPassword(password string) (string, error) {
+	if encryptionKey == nil || password == "" {
+		return password, nil
+	}
+	return DecryptGraceful(password, encryptionKey)
+}
+
+// LegacySMTPReport counts what EncryptLegacySMTPPasswords did. It holds no
+// stored values, so it is safe to log.
+type LegacySMTPReport struct {
+	Encrypted  int // legacy values rewritten as v1
+	Skipped    int // unprefixed base64 values of ciphertext length the key cannot open
+	Unreadable int // v1 values the key cannot open
+}
+
+// EncryptLegacySMTPPasswords re-encrypts every stored SMTP password that lacks
+// the version prefix — legacy plaintext or old unprefixed ciphertext — into the
+// current "v1:" format, in one transaction. A second run finds nothing to do.
+// No-op without a key.
+//
+// It refuses to start when stored v1 values exist and none of them decrypts:
+// a wrong key or corrupt data, and starting would fail every send. An
+// unprefixed value that looks like ciphertext but does not decrypt is left
+// alone, because wrapping it would make it unreadable for the right key too.
+// Base64 plaintext of that length is left alone as well; the shapes are
+// indistinguishable.
+func EncryptLegacySMTPPasswords(db *sql.DB) (LegacySMTPReport, error) {
+	var r LegacySMTPReport
+	if encryptionKey == nil {
+		return r, nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return r, err
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.Query("SELECT id, smtp_password FROM tenants WHERE smtp_password != ''")
+	if err != nil {
+		return r, err
+	}
+	versioned := 0
+	legacy := map[string]string{}
+	for rows.Next() {
+		var id, stored string
+		if err := rows.Scan(&id, &stored); err != nil {
+			rows.Close()
+			return r, err
+		}
+		if !strings.HasPrefix(stored, smtpCryptoVersion) {
+			legacy[id] = stored
+			continue
+		}
+		versioned++
+		if _, err := DecryptGraceful(stored, encryptionKey); err != nil {
+			r.Unreadable++
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return r, err
+	}
+	if versioned > 0 && r.Unreadable == versioned {
+		return r, errors.New("SMTP_ENCRYPTION_KEY decrypts none of the stored v1 SMTP passwords: the key is wrong or the stored data is corrupt; refusing to start")
+	}
+
+	for id, stored := range legacy {
+		plain, err := Decrypt(stored, encryptionKey)
+		if err != nil {
+			if looksLikeCiphertext(stored) {
+				r.Skipped++
+				continue
+			}
+			plain = stored
+		}
+		enc, err := EncryptSMTPPassword(plain)
+		if err != nil {
+			return r, err
+		}
+		if _, err := tx.Exec("UPDATE tenants SET smtp_password = ? WHERE id = ?", enc, id); err != nil {
+			return r, err
+		}
+		r.Encrypted++
+	}
+	if err := tx.Commit(); err != nil {
+		return LegacySMTPReport{}, err
+	}
+	return r, nil
+}
+
+// looksLikeCiphertext reports whether s is base64 long enough to hold a GCM
+// nonce and tag, the shape Encrypt produces.
+func looksLikeCiphertext(s string) bool {
+	data, err := base64.StdEncoding.DecodeString(s)
+	return err == nil && len(data) >= 12+16
+}
+
+// exportSealPrefix tags a value sealed for a migration export. It is distinct
+// from smtpCryptoVersion so a sealed export secret can never be mistaken for an
+// at-rest SMTP ciphertext (they may use the same key but travel different paths).
+const exportSealPrefix = "sealed:v1:"
+
+// sealExportSecret encrypts a secret for inclusion in a migration export so the
+// export body never carries a plaintext credential (SMTP password) or an
+// offline-crackable hash (password_hash, secret_hash). Import reverses it with
+// unsealExportSecret using the same instance key.
+//
+// No-op when the value is empty or no encryption key is configured — a keyless
+// deployment already stores these secrets in the clear at rest, so there is
+// nothing stronger to seal them with. Sealing is only as strong as the instance
+// key; production sets SMTP_ENCRYPTION_KEY.
+func sealExportSecret(plain string) (string, error) {
+	if encryptionKey == nil || plain == "" {
+		return plain, nil
+	}
+	ciphertext, err := Encrypt(plain, encryptionKey)
+	if err != nil {
+		return "", err
+	}
+	return exportSealPrefix + ciphertext, nil
+}
+
+// unsealExportSecret reverses sealExportSecret. A value without the seal prefix
+// is returned verbatim (a legacy plaintext export, or one produced by a keyless
+// instance). A sealed value MUST decrypt: a missing key or a decrypt failure is
+// surfaced loudly rather than handing back the raw ciphertext.
+func unsealExportSecret(sealed string) (string, error) {
+	rest, ok := strings.CutPrefix(sealed, exportSealPrefix)
+	if !ok {
+		return sealed, nil
+	}
+	if encryptionKey == nil {
+		return "", fmt.Errorf("sealed export secret present but no encryption key configured")
+	}
+	plain, err := Decrypt(rest, encryptionKey)
+	if err != nil {
+		return "", fmt.Errorf("unseal export secret: %w", err)
+	}
+	return plain, nil
+}
+
+// ValidateSMTPSecurity validates that the SMTP config uses a secure port.
+// Port 25 is rejected because it does not support STARTTLS by default.
+func ValidateSMTPSecurity(cfg SMTPConfig) error {
+	if cfg.Host == "" {
+		return nil // no SMTP configured
+	}
+	if cfg.Port == "25" {
+		return fmt.Errorf("SMTP port 25 is not allowed: use port 465 (TLS) or 587 (STARTTLS)")
+	}
+	return nil
+}

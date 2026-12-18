@@ -1,0 +1,4455 @@
+openapi: 3.1.0
+info:
+  title: Launch Kit API
+  version: "1"
+  description: |
+    IAM (OIDC), marketing and platform-admin API of Launch Kit. Every path,
+    method, parameter, body and status the server answers is described here;
+    `backend/openapi_test.go` fails when a registered route is missing.
+
+    Explanations that span many endpoints live in
+    [docs/api.md](https://github.com/jenslaufer/launch-kit/blob/main/docs/api.md):
+    multi-tenant routing and legacy redirects, the token format and admin
+    audience rule, the error conventions, rate limits, the SSO session, the
+    flow grammar (triggers, steps, conditions, webhook placeholders) and the
+    mail template variables.
+
+    Rules that hold for every path:
+
+    - Tenant routes start with `/t/{slug}/auth` or `/t/{slug}/marketing`. A
+      slug that breaks `^[a-z0-9][a-z0-9-]*$` answers 400 `{"error":"invalid_slug"}`,
+      an unknown slug 404 `{"error":"unknown_tenant",...}` (both sent with
+      `Content-Type: text/plain`).
+    - Errors are `{"error": "<snake_case code>", "error_description": "..."}`.
+      Admin endpoints use the codes of the conventions table in docs/api.md;
+      the OAuth/OIDC endpoints keep the RFC 6749 and OIDC codes.
+    - A body is a form only with `Content-Type: application/x-www-form-urlencoded`;
+      every other body is read as JSON. JSON bodies are capped at 1 MB (413
+      `invalid_request`).
+    - Admin endpoints check the token before the method: an unauthenticated
+      request with a wrong method gets 401, an authenticated one 405
+      `method_not_allowed`. Other endpoints answer a wrong method with 405
+      `invalid_request`.
+    - CSRF: a POST, PUT or DELETE that carries the SSO session cookie
+      `lk_session` but no `Authorization: Bearer ...` must carry an
+      `X-CSRF-Token` header that matches the `csrf_token` cookie, else 403
+      `text/plain` "CSRF token missing" / "CSRF token invalid". Requests
+      without `lk_session` skip the check, so an API call without
+      credentials reaches the handler and gets its 401. Exempt paths:
+      `/login`, `/register`, `/token`, `/revoke`, `/authorize`, `/logout`,
+      `/forgot-password`, `/reset-password/`, `/verify-email/`, `/activate/`,
+      `/unsubscribe/`, `/confirm/`, `/public/lead-capture`, `/public/confirm`.
+    - CORS: every `OPTIONS` request is answered 204 by the CORS middleware.
+      `/marketing/public/*` and the OIDC endpoints (`/token`, `/jwks`,
+      `/userinfo`, `/revoke`, `/.well-known/*`) send `Access-Control-Allow-Origin: *`;
+      other paths only for the origins in `CORS_ORIGINS`.
+    - Lists answer `[]` when empty. `DELETE` answers 200 `{"status":"deleted"}`.
+      Create and import answer 201.
+servers:
+  - url: https://auth.example.com
+    description: Your deployment
+  - url: http://localhost:8080
+    description: Local development
+tags:
+  - name: auth
+    description: OIDC provider, hosted sign-in pages and account self-service.
+  - name: admin-users
+    description: Tenant users. Admin user token only; service tokens get 403.
+  - name: admin-clients
+    description: OAuth clients of the tenant. Admin user token only; service tokens get 403.
+  - name: branding
+    description: Look of the hosted auth pages, and the public assets they load.
+  - name: contacts
+    description: Marketing contacts.
+  - name: segments
+    description: Contact segments and their double opt-in settings.
+  - name: mails
+    description: Reusable mail templates, sent by campaigns and flow `send` steps.
+  - name: campaigns
+    description: One-off sends of a mail to segments.
+  - name: attachments
+    description: S3 objects registered as mail attachments.
+  - name: flows
+    description: Marketing automation flows (grammar in docs/api.md) and flow notifications.
+  - name: events
+    description: Events that enroll contacts in `event(...)` flows.
+  - name: public
+    description: Unauthenticated marketing endpoints for landing pages and mail links.
+  - name: tracking
+    description: Open and click tracking in sent mails.
+  - name: debug
+    description: Registered only with `MAILER_MODE=capture` (local development, E2E tests).
+  - name: platform-tenants
+    description: Tenant management. Platform admin token; some operations also take a `tenant:create` service token. No tenant middleware runs in front of these routes.
+  - name: platform
+    description: Health, this spec and the shared assets of the hosted pages.
+
+paths:
+  # ---------------------------------------------------------------- auth
+  /t/{slug}/auth/register:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: signupPage
+      tags: [auth]
+      summary: Hosted sign-up form
+      description: |
+        Hosted page "Konto erstellen" (German, tenant branding) with a name
+        and email form; no password field. The login form links here with its
+        authorize query while the tenant has `registration_enabled`. The form
+        has no `action`, so it posts back to the page URL and keeps that
+        query. "Anmelden" links back to `/authorize?<authorize query>` only if
+        `client_id` is a client of this tenant and `redirect_uri` is
+        registered for it. Not rate limited.
+      security: []
+      responses:
+        '200':
+          description: The form.
+          content:
+            text/html:
+              schema: {type: string}
+        '403':
+          description: Page "Registrierung nicht möglich"; the tenant has registration off.
+          content:
+            text/html:
+              schema: {type: string}
+    post:
+      operationId: register
+      tags: [auth]
+      summary: Register a user account
+      description: |
+        Needs `registration_enabled` on the tenant. Two encodings:
+
+        - urlencoded (the hosted form): reads `name` (1 to 200 bytes) and
+          `email` from the body only. Never reveals whether the email has an
+          account: every valid request gets the page "Postfach prüfen",
+          padded to at least 200 ms plus jitter. A new email gets the mail
+          "Bestätige deine E-Mail-Adresse" with a link to
+          `/verify-email/{token}` (valid 24 hours, at most one mail per 5
+          minutes and address); a known email, in any capitalisation, gets
+          "Du hast bereits ein Konto" with a link to `/forgot-password` (at
+          most one mail per 5 minutes and address). Both links carry the
+          authorize query only if `client_id` is a client of this tenant and
+          `redirect_uri` is registered for it. No account exists until the
+          link is used. Invalid input re-renders the form with a German error
+          (400); registration off answers the 403 page.
+        - anything else: JSON. Creates a user with role `user` at once,
+          unverified. `client_id` is optional; when sent it must name a
+          client of this tenant. The password is 8 to 72 bytes.
+
+        Rate limit `RATE_LIMIT_REGISTER` (default 5/min) per IP; urlencoded
+        posts also per account and get the page "Bitte kurz warten" over it.
+      security: []
+      parameters:
+        - {name: client_id, in: query, schema: {type: string}}
+        - {name: redirect_uri, in: query, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [name, email]
+              properties:
+                name: {type: string, minLength: 1, maxLength: 200}
+                email: {type: string, format: email, maxLength: 254}
+          application/json:
+            schema:
+              type: object
+              required: [email, password, name]
+              properties:
+                email: {type: string, format: email, maxLength: 254}
+                password: {type: string, minLength: 8, description: '8 to 72 bytes.'}
+                name: {type: string, minLength: 1}
+                client_id: {type: string}
+            example: {email: user@example.com, password: secret1234, name: Jane Doe}
+      responses:
+        '200':
+          description: Hosted form accepted; page "Postfach prüfen", the same for every valid email.
+          content:
+            text/html:
+              schema: {type: string}
+        '201':
+          description: The created user.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        '400':
+          description: Invalid email, password under 8 or over 72 bytes, missing name, unknown `client_id`, or invalid JSON (`invalid_request`). The form gets itself back with an error.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+            text/html:
+              schema: {type: string}
+        '403':
+          description: Public registration is disabled for this tenant (`registration_disabled`, or the page "Registrierung nicht möglich").
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+            text/html:
+              schema: {type: string}
+        '409':
+          description: JSON only. Email already registered (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/TooManyRequestsHtml'}
+        '500':
+          description: Registration setting lookup, client lookup or user creation failed (logged).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+
+  /t/{slug}/auth/login:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: login
+      tags: [auth]
+      summary: Sign in with email and password
+      description: |
+        Password grant for first-party clients and the admin UI.
+
+        Without `client_id` the access token's audience is the tenant issuer
+        and no refresh token is issued: only this token works on the admin
+        APIs. With `client_id` (a client of this tenant) the audience is that
+        client and a refresh token is minted; such a token carries no SSO
+        session and lives 30 days. `id_token` is always returned.
+
+        Writes `login_success` / `login_failed` audit entries. Rate limit
+        `RATE_LIMIT_LOGIN` (default 10/min) per IP and per account (shared
+        with `POST /authorize`).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: {type: string}
+                password: {type: string}
+                client_id: {type: string}
+            example: {email: user@example.com, password: secret1234}
+      responses:
+        '200':
+          description: Tokens. `refresh_token` only when `client_id` was sent.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TokenResponse'}
+        '400':
+          description: Unknown `client_id` or invalid JSON (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401':
+          description: Invalid credentials (`invalid_grant`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500':
+          description: Client lookup (logged), tenant key loading or token creation failed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+
+  /t/{slug}/auth/authorize:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: authorize
+      tags: [auth]
+      summary: Start the authorization code flow
+      description: |
+        Validates the request before any redirect: `client_id` must name a
+        client of the tenant, `redirect_uri` must be registered for it,
+        `response_type` must be `code`, a public client must send
+        `code_challenge`, and a sent `code_challenge` needs
+        `code_challenge_method=S256`. Anything else shows the error page
+        "Dieser Anmeldelink ist ungültig …" (400; JSON `invalid_request` for
+        API callers) and redirects nowhere. A failed client lookup answers
+        JSON 500 `server_error` (logged).
+
+        **SSO session.** When the browser presents an `lk_session` cookie of
+        this tenant whose user still exists, the endpoint redirects straight
+        to `redirect_uri` with `?code=...&state=...` and writes a
+        `login_success` audit entry with detail `sso=session`. The session
+        mechanics are described in docs/api.md.
+
+        | Parameter | Effect |
+        |---|---|
+        | `prompt=login` | Always show the form, even with a session |
+        | `prompt=none` | Never show the form: a code with a usable session, else redirect with `error=login_required&state=...` |
+        | `max_age=N` | Use the session only if it is at most `N` seconds old, else show the form (`prompt=none`: `login_required`). `max_age=0` always shows the form |
+        | `prompt=none` with another value, or `max_age` not a non-negative integer | Redirect with `error=invalid_request&state=...` |
+        | `prompt=none` over the SSO rate limit | 429 with `Retry-After`, no redirect: a silent check must time out and treat that as `login_required` |
+
+        If the session store fails, the form shows, or with `prompt=none` the
+        browser is redirected with `error=server_error&state=...`. If the
+        auth code cannot be stored, the browser goes to `redirect_uri` with
+        `error=server_error&state=...` (logged).
+
+        **Login form.** Without a usable session the hosted German login form
+        renders (`Cache-Control: no-store`). Its heading shows the client's
+        name ("Anmelden" without one). It carries a hidden `csrf_token` that
+        matches the `lk_login_csrf` cookie set with it, HMAC-signed with a key
+        derived from `SIGNING_KEY`; a cookie this server did not sign (or
+        signed with an older key) is replaced. "Passwort vergessen?" links to
+        `GET /forgot-password` with the authorize query. With
+        `GOOGLE_OAUTH_CLIENT_ID` set, a "Mit Google anmelden" button links to
+        `/google/start` with the same parameters, `prompt` and `max_age`
+        included. While the tenant has `registration_enabled`, "Konto
+        erstellen" links to `GET /register` with the authorize query.
+
+        Rate limit: free without a session; with an `lk_session` cookie
+        `RATE_LIMIT_TOKEN` (default 20/min, own bucket), since a silent
+        sign-in mints a code.
+      security: []
+      parameters:
+        - {name: client_id, in: query, required: true, schema: {type: string}}
+        - {name: redirect_uri, in: query, required: true, schema: {type: string}}
+        - {name: response_type, in: query, required: true, schema: {type: string, enum: [code]}}
+        - {name: state, in: query, schema: {type: string}}
+        - {name: scope, in: query, schema: {type: string}, example: openid profile email}
+        - {name: nonce, in: query, schema: {type: string}}
+        - {name: code_challenge, in: query, description: 'Required for public clients.', schema: {type: string}}
+        - {name: code_challenge_method, in: query, schema: {type: string, enum: [S256]}}
+        - {name: prompt, in: query, schema: {type: string, enum: [login, none]}}
+        - {name: max_age, in: query, schema: {type: integer, minimum: 0}}
+      responses:
+        '200':
+          description: The hosted login form.
+          content:
+            text/html:
+              schema: {type: string}
+        '302':
+          description: |
+            Redirect to `redirect_uri` with `code` and `state` (session sign-in),
+            or with `error` (`login_required`, `invalid_request`, `server_error`) and `state`.
+          headers:
+            Location: {$ref: '#/components/headers/Location'}
+        '400':
+          description: Invalid client, redirect_uri, response_type or PKCE. HTML error page for browsers, JSON `invalid_request` for API callers.
+          content:
+            text/html:
+              schema: {type: string}
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '429': {$ref: '#/components/responses/TooManyRequestsHtml'}
+        '500':
+          description: Client lookup failed (logged).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+    post:
+      operationId: authorizeSubmit
+      tags: [auth]
+      summary: Submit the hosted login form
+      description: |
+        On success starts the SSO session (`lk_session`) and redirects to
+        `redirect_uri` with `?code=...&state=...`. Writes `login_success` (no
+        detail) or, for a wrong email or password, `login_failed`. Unknown
+        email and wrong password yield byte-identical 401 pages.
+
+        The hidden `csrf_token` must match the `lk_login_csrf` cookie, the
+        cookie must carry this server's signature, and a browser's
+        `Sec-Fetch-Site` must not be `same-site` or `cross-site`. A post that
+        fails any check creates no session and no code. The signature rejects
+        made-up values but not a real token an attacker fetched and planted; a
+        sibling subdomain can plant such a cookie and `SameSite=Lax` sends it,
+        which the `Sec-Fetch-Site` check stops. Browsers send that header only
+        to HTTPS and `localhost` origins; without it the token check stands
+        alone. A sibling subdomain can still plant an `lk_session` cookie of
+        its own account; only `__Host-` cookies would stop that, which
+        `DISABLE_SECURE_COOKIE` rules out.
+
+        A request counts as a browser form when its `Content-Type` is
+        urlencoded or its `Accept` contains `text/html`. Credentials are read
+        from the body only, never the query. Bodies over 64 KB are rejected
+        before any password check.
+
+        Rate limit `RATE_LIMIT_LOGIN` (default 10/min) per IP and per account
+        (shared with `POST /login`).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [email, password, csrf_token, client_id, redirect_uri, response_type]
+              properties:
+                email: {type: string}
+                password: {type: string}
+                csrf_token: {type: string, description: 'Hidden field of the form; must match the lk_login_csrf cookie.'}
+                client_id: {type: string}
+                redirect_uri: {type: string}
+                response_type: {type: string, enum: [code]}
+                state: {type: string}
+                scope: {type: string}
+                nonce: {type: string}
+                code_challenge: {type: string}
+                code_challenge_method: {type: string, enum: [S256]}
+                prompt: {type: string}
+                max_age: {type: string}
+      responses:
+        '302':
+          description: Signed in; redirect to `redirect_uri?code=...&state=...`. A failed auth code insert redirects with `error=server_error&state=...` (logged).
+          headers:
+            Location: {$ref: '#/components/headers/Location'}
+        '400':
+          description: |
+            Browser: message page "Dieser Anmeldelink ist ungültig. Bitte starte die Anmeldung in der App neu."
+            API caller: `invalid_request` (`unknown client_id`, `invalid redirect_uri` or `PKCE required for public clients`).
+          content:
+            text/html:
+              schema: {type: string}
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401':
+          description: Login form again with "E-Mail oder Passwort ist falsch.", a "Passwort vergessen?" link, the email prefilled and the hidden OIDC fields kept.
+          content:
+            text/html:
+              schema: {type: string}
+        '403':
+          description: Login form again with "Die Anmeldung ist abgelaufen. Bitte versuche es erneut." — CSRF token missing, not matching, unsigned, or `Sec-Fetch-Site` `same-site`/`cross-site`. No password check.
+          content:
+            text/html:
+              schema: {type: string}
+        '413':
+          description: Message page "Die Anfrage ist zu groß. Bitte starte die Anmeldung in der App neu." — body over 64 KB.
+          content:
+            text/html:
+              schema: {type: string}
+        '429':
+          description: Browser message page "Zu viele Versuche. Bitte in einer Minute erneut versuchen.", JSON `too_many_requests` otherwise.
+          headers:
+            Retry-After: {$ref: '#/components/headers/RetryAfter'}
+          content:
+            text/html:
+              schema: {type: string}
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '500':
+          description: JSON `server_error` when the client lookup failed (logged); message page "Anmeldung fehlgeschlagen" when the SSO session could not be started.
+          content:
+            text/html:
+              schema: {type: string}
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+
+  /t/{slug}/auth/logout:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: logout
+      tags: [auth]
+      summary: Sign out of every app of the tenant
+      description: &logoutDescription |
+        OIDC RP-Initiated Logout 1.0, listed as `end_session_endpoint` in
+        discovery. Parameters come from the query (GET) or the form body
+        (POST); all are optional.
+
+        **`id_token_hint`** must be an ID token of this tenant: RS256 with the
+        tenant key, `iss` and `tid` of the tenant, `token_use=id`. Expired
+        hints are accepted. Its `aud` names the client; with several
+        audiences `client_id` must pick one, and a sent `client_id` must be in
+        `aud`. Access tokens, tokens of another tenant, a `client_id` outside
+        `aud` and an unknown `client_id` give the 400 page "Abmelden nicht
+        möglich": no logout, no redirect.
+
+        **Confirmation.** Logout happens at once only when the hint's `sub` is
+        the user of the browser's session. Otherwise the page "Abmelden?" asks
+        first. Its form posts back with a hidden `csrf_token` that must match
+        `lk_login_csrf` (same signature and `Sec-Fetch-Site` checks as `POST
+        /authorize`). A POST without the field shows the page again (200); one
+        whose check fails gets 403 "Die Abmeldung ist abgelaufen …".
+
+        **Logout** deletes the session row, clears `lk_session` and revokes
+        every refresh token issued under the session. Refresh tokens of the
+        user's other browsers and of the password grant stay valid; access
+        tokens expire within 1 hour. A browser without a session skips the
+        logout and goes to the redirect.
+
+        **Redirect.** To `post_logout_redirect_uri` with `state` appended, only
+        when the URI exactly matches an entry of the client's
+        `post_logout_redirect_uris` (client named by the hint or `client_id`).
+        Otherwise the result page "Abgemeldet" (200).
+
+        **Cross-site POST.** `lk_session` is SameSite=Lax, so a POST from
+        another site carries no session cookie and logs nothing out. Apps on
+        other sites must use GET (top-level navigation).
+
+        Rate limit `RATE_LIMIT_TOKEN` (default 20/min, own bucket).
+      security: []
+      parameters:
+        - {name: id_token_hint, in: query, schema: {type: string}}
+        - {name: client_id, in: query, schema: {type: string}}
+        - {name: post_logout_redirect_uri, in: query, schema: {type: string}}
+        - {name: state, in: query, schema: {type: string}}
+      responses: &logoutResponses
+        '200':
+          description: Page "Abmelden?" (confirmation) or "Abgemeldet" (result).
+          content:
+            text/html:
+              schema: {type: string}
+        '302':
+          description: Logged out; `Location` is `{post_logout_redirect_uri}?state=...`.
+          headers:
+            Location: {$ref: '#/components/headers/Location'}
+        '400':
+          description: Page "Abmelden nicht möglich" — invalid hint, unknown client, or a body that does not parse.
+          content:
+            text/html:
+              schema: {type: string}
+        '403':
+          description: Page "Abmelden?" with an error — the confirmation POST failed the CSRF check.
+          content:
+            text/html:
+              schema: {type: string}
+        '429': {$ref: '#/components/responses/TooManyRequestsHtml'}
+        '500':
+          description: Page "Abmelden fehlgeschlagen" — store failure.
+          content:
+            text/html:
+              schema: {type: string}
+    post:
+      operationId: logoutSubmit
+      tags: [auth]
+      summary: Sign out (form post or confirmation)
+      description: *logoutDescription
+      security: []
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                id_token_hint: {type: string}
+                client_id: {type: string}
+                post_logout_redirect_uri: {type: string}
+                state: {type: string}
+                csrf_token: {type: string, description: 'Hidden field of the "Abmelden?" form.'}
+      responses: *logoutResponses
+
+  /t/{slug}/auth/token:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: token
+      tags: [auth]
+      summary: Exchange a code, refresh token or client credentials for tokens
+      description: |
+        Form-encoded. `client_id` and `client_secret` may come as form fields
+        or as HTTP Basic auth. Responses carry `Cache-Control: no-store`.
+
+        **authorization_code** — `code`, `redirect_uri` (must match the
+        original request), `code_verifier` (required when the code was issued
+        with a `code_challenge`, always for public clients). A sent
+        `client_id` must match the code's client (else 400 `invalid_grant`).
+        Every confidential client must send `client_secret`, also with PKCE
+        (else 401 `invalid_client`).
+
+        **refresh_token** — `refresh_token` and `client_id` (the client it was
+        issued to; missing or different gives 400 `invalid_grant` "client
+        mismatch"); confidential clients add `client_secret`. Each refresh
+        rotates the token; a reused one gets 400 `invalid_grant`. A code or
+        refresh token issued under an SSO session is redeemable only while the
+        session lives: after logout, `SSO_SESSION_TTL` expiry or a new sign-in
+        in that browser, `/token` answers 400 `invalid_grant` ("sign-in
+        session ended") and burns the refresh token. Password-grant tokens
+        carry no session and keep their 30 days.
+
+        **client_credentials** — confidential clients only; public clients
+        (`token_endpoint_auth_method=none`) get 400 `unauthorized_client`. The
+        response has only `access_token`, `token_type`, `expires_in`. When a
+        client of the platform tenant has `can_create_tenants`, the token
+        carries `caps: ["tenant:create"]`: it may `POST
+        /platform/admin/tenants` and the imports, never list, read, export or
+        delete tenants.
+
+        Rate limit `RATE_LIMIT_TOKEN` (default 20/min, own bucket).
+      security:
+        - clientBasic: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type]
+              properties:
+                grant_type: {type: string, enum: [authorization_code, refresh_token, client_credentials]}
+                code: {type: string, description: 'authorization_code grant.'}
+                redirect_uri: {type: string, description: 'authorization_code grant.'}
+                code_verifier: {type: string, description: 'authorization_code grant with PKCE (S256).'}
+                refresh_token: {type: string, description: 'refresh_token grant.'}
+                client_id: {type: string}
+                client_secret: {type: string, description: 'Confidential clients; or HTTP Basic.'}
+      responses:
+        '200':
+          description: Tokens. The client_credentials grant returns no `refresh_token` and no `id_token`.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/CacheControlNoStore'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TokenResponse'}
+        '400':
+          description: |
+            `invalid_grant` — invalid, expired or reused code or refresh token, PKCE or redirect_uri mismatch, client mismatch, session ended.
+            `invalid_request` — missing parameter or a form that does not parse.
+            `unsupported_grant_type` — not one of the three grants.
+            `unauthorized_client` — public client tried client_credentials.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401':
+          description: Missing or invalid client credentials (`invalid_client`); in the client_credentials grant also an unknown client or a failed client lookup.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500':
+          description: Store, key or token-creation failure in the code and refresh grants, a failed refresh token lookup (logged), or a refresh for a deleted user. An unknown, revoked or expired token stays 400 `invalid_grant`.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+
+  /t/{slug}/auth/userinfo:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: userinfo
+      tags: [auth]
+      summary: Profile of the token's user
+      description: Takes any access token of the tenant; the audience is not checked, so apps call it with their own tokens. An ID token gets 401.
+      security:
+        - userToken: []
+      responses:
+        '200':
+          description: The user's claims.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserInfo'}
+        '401':
+          description: Missing, invalid or expired bearer token, or an ID token (`invalid_token`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '404':
+          description: The token's user no longer exists (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /t/{slug}/auth/jwks:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: jwks
+      tags: [auth]
+      summary: Public keys of the tenant
+      description: JSON Web Key Set with the tenant's RS256 signing keys. A token from tenant A fails signature validation on tenant B.
+      security: []
+      responses:
+        '200':
+          description: The key set.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/JWKS'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /t/{slug}/auth/.well-known/openid-configuration:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: discovery
+      tags: [auth]
+      summary: OIDC discovery document
+      description: The source for OAuth metadata. The issuer is `{base}/t/{slug}`; the endpoints live under `{base}/t/{slug}/auth`.
+      security: []
+      responses:
+        '200':
+          description: The discovery document.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Discovery'}
+
+  /t/{slug}/auth/revoke:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: revoke
+      tags: [auth]
+      summary: Revoke a refresh token (RFC 7009)
+      description: |
+        If the token is bound to a client, the caller must authenticate with
+        `client_id` + `client_secret` (form or HTTP Basic). An unknown or
+        already revoked token answers 200, as does an authenticated client
+        revoking another client's token (nothing is revoked then).
+        CSRF-exempt, like `/token`.
+
+        Rate limit `RATE_LIMIT_TOKEN` (default 20/min, own bucket).
+      security:
+        - clientBasic: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: {type: string, description: 'The refresh token.'}
+                client_id: {type: string}
+                client_secret: {type: string}
+      responses:
+        '200':
+          description: Revoked, unknown, already revoked, or another client's token.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StatusOk'}
+        '400':
+          description: Missing `token` or a form that does not parse (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401':
+          description: Client authentication required, unknown client or invalid credentials (`invalid_client`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500':
+          description: Store failure while looking up or revoking the token (logged).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+
+  /t/{slug}/auth/clients:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: createClient
+      tags: [admin-clients]
+      summary: Register an OAuth client
+      description: |
+        Listed as `registration_endpoint` in discovery. Admin user token of
+        the tenant (or a platform admin); service tokens get 403.
+
+        `name` and at least one `redirect_uris` entry are required.
+        `public: true` registers a client without secret
+        (`token_endpoint_auth_method=none`, PKCE mandatory).
+        `post_logout_redirect_uris` lists the exact URIs `/logout` may redirect
+        to. Every URI of both lists must follow this rule, else 400
+        (`invalid redirect_uri: <uri>` / `invalid post_logout_redirect_uri: <uri>`):
+
+        - no fragment; no `javascript:`, `data:`, `vbscript:`, `file:`,
+          `blob:`, `filesystem:`, `about:`, `intent:`, `ftp:`, `ws:`, `wss:`,
+          `chrome:`, `edge:`, `brave:`, `opera:` or `chrome-extension:` scheme;
+        - `https://` with a host;
+        - `http://` only to `localhost`, `127.0.0.1` or `[::1]` (any port);
+        - any other scheme with a host (`myapp://callback`), or for native apps
+          a reverse-domain scheme followed by `:/` and a path, without host
+          (`com.example.app:/oauth2redirect`, RFC 8252).
+
+        `can_create_tenants: true` is accepted only for a confidential client
+        in the platform tenant.
+
+        `client_secret` is shown only in this response; a public client gets
+        none. `public` appears only when `true`.
+      security:
+        - userToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ClientCreate'}
+      responses:
+        '201':
+          description: The client with its secret.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ClientCreated'}
+        '400':
+          description: Missing `name`, no `redirect_uris`, an invalid URI, `can_create_tenants` not allowed, or invalid JSON (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /t/{slug}/auth/password:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: changePassword
+      tags: [auth]
+      summary: Change the signed-in user's password
+      description: |
+        Takes any access token of the user (audience not checked). On success
+        all refresh tokens of the user are revoked and all SSO sessions end:
+        the user signs in again on every device. Revocation failures are
+        logged but do not fail the request.
+
+        Rate limit `RATE_LIMIT_LOGIN` (default 10/min) per IP, and a second
+        bucket per tenant and user, charged only after the token is verified.
+      security:
+        - userToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: {type: string}
+                new_password: {type: string, minLength: 8, description: '8 to 72 bytes (UTF-8, so umlauts count twice).'}
+      responses:
+        '200':
+          description: Changed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, const: password_changed}
+        '400':
+          description: New password under 8 or over 72 bytes, or invalid JSON (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401':
+          description: |
+            `invalid_token` — missing, invalid or expired bearer token, an ID token, or the token's user no longer exists.
+            `invalid_grant` — current password incorrect.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '403':
+          description: 'Service token (`insufficient_scope`): it has no user.'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  # ---------------------------------------------------------------- admin users
+  /t/{slug}/auth/admin/users:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: listUsers
+      tags: [admin-users]
+      summary: List the tenant's users
+      description: Admin user token (`aud` = tenant issuer) or a platform admin; service tokens get 403.
+      security:
+        - userToken: []
+      responses:
+        '200':
+          description: All users.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/User'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /t/{slug}/auth/admin/users/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getUser
+      tags: [admin-users]
+      summary: Get a user
+      description: An id that is no UUID answers 400, an unknown user 404.
+      security:
+        - userToken: []
+      responses:
+        '200':
+          description: The user.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/ServerError'}
+    put:
+      operationId: updateUser
+      tags: [admin-users]
+      summary: Change a user's name or role
+      description: An omitted or empty `name` or `role` keeps the stored value. `role` must be `user` or `admin`.
+      security:
+        - userToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string}
+                role: {type: string, enum: [user, admin, ""]}
+            example: {name: New Name, role: admin}
+      responses:
+        '200':
+          description: The updated user.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/ServerError'}
+    delete:
+      operationId: deleteUser
+      tags: [admin-users]
+      summary: Delete a user
+      description: Deleting yourself answers 400 `invalid_request`. Ends all SSO sessions of the user and revokes the refresh tokens issued under them.
+      security:
+        - userToken: []
+      responses:
+        '200': {$ref: '#/components/responses/Deleted'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  # ---------------------------------------------------------------- admin clients
+  /t/{slug}/auth/admin/clients:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: listClients
+      tags: [admin-clients]
+      summary: List the tenant's OAuth clients
+      description: Admin user token or a platform admin; service tokens get 403. Never contains secrets.
+      security:
+        - userToken: []
+      responses:
+        '200':
+          description: All clients.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Client'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /t/{slug}/auth/admin/clients/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getClient
+      tags: [admin-clients]
+      summary: Get a client
+      description: Shaped like a list entry; never contains the secret. An id that is no UUID answers 400, an unknown client 404.
+      security:
+        - userToken: []
+      responses:
+        '200':
+          description: The client.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Client'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/ServerError'}
+    put:
+      operationId: updateClient
+      tags: [admin-clients]
+      summary: Update a client
+      description: |
+        Every field is optional; an omitted field stays unchanged.
+        `"post_logout_redirect_uris": []` clears the list, `"redirect_uris": []`
+        is rejected. The URI rule of `POST /clients` applies. Everything is
+        validated before the single write: a rejected PUT changes nothing.
+
+        `public` and `can_create_tenants` change the client type and
+        capability; the `client_id` stays and sending the stored value changes
+        nothing.
+
+        - `public: false` on a public client makes it confidential and mints a
+          secret: the response adds `client_secret`, shown once
+          (`Cache-Control: no-store`), stored only as a bcrypt hash.
+        - `public: true` on a confidential client deletes its secret: it stops
+          working at once and the app must use PKCE. Issued tokens stay valid
+          until they expire.
+        - `can_create_tenants: true` needs a client that is confidential after
+          the change and lives in the platform tenant.
+
+        400 `invalid_request` cases: `can_create_tenants: true` on a client
+        that is public after the change, or `public: true` on a client that
+        keeps `can_create_tenants` (send `"can_create_tenants": false` in the
+        same request) — both "can_create_tenants requires a confidential
+        client"; `can_create_tenants: true` outside the platform tenant —
+        "can_create_tenants is only allowed in the platform tenant".
+
+        409 `conflict`: the client's type, capability or secret changed
+        between the read and the write of this request (a concurrent rotation
+        or type change); reload and retry. A change of name or URIs alone never
+        conflicts and never touches the secret. 404 also when the client was
+        deleted between read and write.
+
+        The audit log records `client_type_change` (detail `public ->
+        confidential`) and `client_capability_change` (detail
+        `can_create_tenants false -> true`), each naming only its own
+        request's change, never the secret. Tenant export and import carry
+        `post_logout_redirect_uris`.
+      security:
+        - userToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ClientUpdate'}
+      responses:
+        '200':
+          description: 'The client; plus `client_secret` after `public: false` turned a public client confidential.'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ClientWithSecret'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/ServerError'}
+    delete:
+      operationId: deleteClient
+      tags: [admin-clients]
+      summary: Delete a client
+      description: 'Admin user token; service tokens get 403. The client''s secret stops working at once. An id that is no UUID answers 400, an unknown client 404.'
+      security:
+        - userToken: []
+      responses:
+        '200': {$ref: '#/components/responses/Deleted'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /t/{slug}/auth/admin/clients/{id}/secret:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: rotateClientSecret
+      tags: [admin-clients]
+      summary: Rotate a confidential client's secret
+      description: |
+        The client keeps its `client_id`; the old secret stops working at
+        once, with no grace period. Issued tokens stay valid until they
+        expire; refreshing them needs the new secret. The new secret is
+        returned once (`Cache-Control: no-store`) and stored only as a bcrypt
+        hash. The audit log records `client_secret_rotate`, never the secret.
+        A public client answers 400 and stays unchanged.
+      security:
+        - userToken: []
+      responses:
+        '200':
+          description: The new secret.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/CacheControlNoStore'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ClientSecret'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  # ---------------------------------------------------------------- account pages
+  /t/{slug}/auth/activate/{token}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/PathToken'
+    get:
+      operationId: activatePage
+      tags: [auth]
+      summary: Invite activation form
+      description: 'Hosted page (German) with a password form for an invited contact. `Cache-Control: no-store`, `Referrer-Policy` no-referrer via `<meta>`.'
+      security: []
+      responses:
+        '200':
+          description: The password form.
+          content:
+            text/html:
+              schema: {type: string}
+        '404':
+          description: Page "Ungültiger oder abgelaufener Einladungslink." — unknown or used token.
+          content:
+            text/html:
+              schema: {type: string}
+    post:
+      operationId: activate
+      tags: [auth]
+      summary: Set the password and create the account
+      description: |
+        Creates the user from the invited contact. JSON takes `password`; the
+        HTML form takes `password` and `confirm`. A form post answers HTML
+        pages, JSON answers JSON. An accepted invite marks the email verified.
+        An empty token (`/activate/`) answers 400 `invalid_request` (JSON).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PasswordJson'}
+          application/x-www-form-urlencoded:
+            schema: {$ref: '#/components/schemas/PasswordForm'}
+      responses:
+        '200':
+          description: Activated. JSON `{"status":"activated","user_id":"..."}`, or the page "Konto aktiviert".
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, const: activated}
+                  user_id: {type: string, format: uuid}
+            text/html:
+              schema: {type: string}
+        '400':
+          description: Password under 8 or over 72 bytes, invalid JSON or form, or (form) the two passwords differ. JSON `invalid_request` or an HTML page with a retry link.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+            text/html:
+              schema: {type: string}
+        '404':
+          description: Invalid or used token. JSON `not_found` or the HTML page.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+            text/html:
+              schema: {type: string}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+
+  /t/{slug}/auth/forgot-password:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: forgotPasswordPage
+      tags: [auth]
+      summary: Forgot-password form
+      description: |
+        Hosted page "Passwort vergessen" (German) with an email form. The
+        login form links here with its authorize query (`client_id`,
+        `redirect_uri`, `state`, `scope`, `nonce`, `code_challenge`,
+        `code_challenge_method`, `response_type`). The form has no `action`,
+        so it posts back to the page URL and keeps that query. Not rate
+        limited.
+      security: []
+      responses:
+        '200':
+          description: The form.
+          content:
+            text/html:
+              schema: {type: string}
+    post:
+      operationId: forgotPassword
+      tags: [auth]
+      summary: Request a password reset mail
+      description: |
+        Never reveals whether the email exists: same status and body for every
+        email, padded to at least 200 ms plus jitter.
+
+        - urlencoded (the HTML form): reads `email` from the body only (first
+          value wins, the URL query is ignored) and answers the page "Falls ein
+          Konto existiert, ist eine E-Mail unterwegs." A body that does not
+          parse counts as no email.
+        - anything else: JSON; answers `{"status":"ok"}`, invalid JSON 400.
+
+        If the email matches a user (and no reset token was created recently),
+        an HTML mail with a reset link ("Reset password", valid 1 hour) is sent
+        asynchronously. The link carries the request's authorize query
+        (`/reset-password/{token}?client_id=…&redirect_uri=…`) only if
+        `client_id` is a client of this tenant and `redirect_uri` is
+        registered for it. Without SMTP no mail goes out, still 200.
+
+        Rate limit `RATE_LIMIT_FORGOT_PASSWORD` (default 3/min) per IP and per
+        account; urlencoded posts over it get the page "Bitte kurz warten".
+      security: []
+      parameters:
+        - {name: client_id, in: query, schema: {type: string}}
+        - {name: redirect_uri, in: query, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: {type: string}
+            example: {email: user@example.com}
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                email: {type: string}
+      responses:
+        '200':
+          description: Always, for any email.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StatusOk'}
+            text/html:
+              schema: {type: string}
+        '400':
+          description: Invalid JSON (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/TooManyRequestsHtml'}
+
+  /t/{slug}/auth/verify-email/{token}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/PathToken'
+    get:
+      operationId: verifyEmailPage
+      tags: [auth]
+      summary: Set-password form of a hosted sign-up
+      description: |
+        The link of the sign-up mail. Hosted page "Passwort festlegen"
+        (German) showing the email and the name from the sign-up form in an
+        editable field. Does not spend the token, since mail
+        scanners prefetch links. `Cache-Control: no-store`. Needs
+        `registration_enabled` (else 403 page). An empty token answers 400
+        `invalid_request` (JSON).
+      security: []
+      responses:
+        '200':
+          description: The form.
+          content:
+            text/html:
+              schema: {type: string}
+        '403':
+          description: Page "Registrierung nicht möglich".
+          content:
+            text/html:
+              schema: {type: string}
+        '404':
+          description: Page "Ungültiger oder abgelaufener Bestätigungslink." (unknown, used or expired token).
+          content:
+            text/html:
+              schema: {type: string}
+    post:
+      operationId: verifyEmail
+      tags: [auth]
+      summary: Create the verified account of a hosted sign-up
+      description: |
+        Urlencoded only (`password`, `confirm`, 8 to 72 bytes, optional
+        `name`), body at most 64 KB; posts back to the mail link, so it keeps
+        the authorize query. Creates the user with role `user`,
+        `email_verified` true and the submitted `name` (trimmed, 1 to 200
+        bytes), or the name from the sign-up form when the field is absent;
+        spends every pending sign-up of the email, and writes the audit entry
+        `register`. With a valid authorize query it starts the SSO session
+        (`lk_session`) and redirects to `redirect_uri` with `code` and `state`
+        (audit `login_success`, detail `signup`), so the app finishes its
+        code flow unchanged. Without one it shows the page "Konto erstellt".
+        Needs `registration_enabled` at this point too. Since it signs the
+        browser in, it checks the login CSRF token like `POST /authorize`:
+        the hidden `csrf_token` of the GET form must match the
+        `lk_login_csrf` cookie, and a `Sec-Fetch-Site` of `same-site` or
+        `cross-site` is refused.
+
+        The mail link opens a new tab, so the app's callback runs there. An
+        app that keeps its PKCE `state` and `code_verifier` in
+        `sessionStorage` finds none: on a missing `state` it should discard
+        the code and restart the login once, silently. The SSO session
+        answers at once with a fresh code.
+      security: []
+      parameters:
+        - {name: client_id, in: query, schema: {type: string}}
+        - {name: redirect_uri, in: query, schema: {type: string}}
+        - {name: state, in: query, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: '#/components/schemas/PasswordForm'}
+      responses:
+        '200':
+          description: Page "Konto erstellt" (no valid authorize query).
+          content:
+            text/html:
+              schema: {type: string}
+        '302':
+          description: Redirect to `redirect_uri` with `code` and `state`.
+        '400':
+          description: Not a form, password under 8 or over 72 bytes, the passwords differ, or `name` is empty or over 200 bytes. The token stays valid.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+            text/html:
+              schema: {type: string}
+        '403':
+          description: Page "Registrierung nicht möglich", or "Sitzung abgelaufen" when the login CSRF check fails (the token stays valid).
+          content:
+            text/html:
+              schema: {type: string}
+        '404':
+          description: Page "Ungültiger oder abgelaufener Bestätigungslink."
+          content:
+            text/html:
+              schema: {type: string}
+        '409':
+          description: Page "Konto existiert bereits"; the email got an account meanwhile, in any capitalisation. The token is spent.
+          content:
+            text/html:
+              schema: {type: string}
+        '413':
+          description: Page "Registrierung nicht möglich"; the body exceeds 64 KB. The token stays valid.
+          content:
+            text/html:
+              schema: {type: string}
+
+  /t/{slug}/auth/reset-password/{token}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/PathToken'
+    get:
+      operationId: resetPasswordPage
+      tags: [auth]
+      summary: Password reset form
+      description: 'Hosted page (German) with a new-password form. `Cache-Control: no-store`; hosted pages set `<meta name="referrer" content="no-referrer">` so token URLs never leak via Referer.'
+      security: []
+      responses:
+        '200':
+          description: The form.
+          content:
+            text/html:
+              schema: {type: string}
+        '404':
+          description: Page "Ungültiger oder abgelaufener Link zum Zurücksetzen."
+          content:
+            text/html:
+              schema: {type: string}
+    post:
+      operationId: resetPassword
+      tags: [auth]
+      summary: Set a new password
+      description: |
+        Completes the flow of `POST /forgot-password`. JSON takes `password`;
+        the HTML form takes `password` and `confirm` and posts back to the mail
+        link, so it keeps the authorize query (the 400 page's retry link does
+        too). The success page never redirects; it links "Zurück zur
+        Anmeldung" to `/authorize?<authorize query>` only if `client_id` is a
+        client of this tenant and `redirect_uri` is registered for it. That
+        link runs in the mail's tab too, so the same rule as for
+        `/verify-email/{token}` applies to the app's callback.
+
+        A completed reset marks the email verified. If the account was
+        unverified until then, it also removes the account's Google identity
+        links, so only the email's owner can link Google afterwards. It ends
+        all SSO sessions of the user and revokes their refresh tokens. Audit
+        entry `password_reset`. An empty token (`/reset-password/`) answers
+        400 `invalid_request` (JSON).
+      security: []
+      parameters:
+        - {name: client_id, in: query, schema: {type: string}}
+        - {name: redirect_uri, in: query, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PasswordJson'}
+          application/x-www-form-urlencoded:
+            schema: {$ref: '#/components/schemas/PasswordForm'}
+      responses:
+        '200':
+          description: Reset. JSON `{"status":"password_reset"}` or the page "Passwort zurückgesetzt".
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, const: password_reset}
+            text/html:
+              schema: {type: string}
+        '400':
+          description: Password under 8 or over 72 bytes, invalid body, or (form) the passwords differ.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+            text/html:
+              schema: {type: string}
+        '404':
+          description: Invalid or expired reset link. JSON `not_found` or the HTML page.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+            text/html:
+              schema: {type: string}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+
+  # ---------------------------------------------------------------- branding
+  /t/{slug}/auth/admin/branding:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: getBranding
+      tags: [branding]
+      summary: Get the tenant's branding
+      description: &brandingAccess Admins of the tenant, platform admins, and service tokens of a same-tenant client with `can_use_admin_api`. The hosted pages render this branding (logo, app name, theme, legal links).
+      security: &adminOrService
+        - userToken: []
+        - serviceToken: []
+      responses:
+        '200':
+          description: The branding. `logo_url` is empty without a logo; `version` grows with every change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Branding'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      operationId: updateBranding
+      tags: [branding]
+      summary: Replace the tenant's branding
+      description: |
+        Replaces all fields. Answers the GET shape plus `warnings` (e.g. a
+        replaced font). Invalid settings answer 400 with `fields`. Audit entry
+        `branding_update`.
+      security: *adminOrService
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BrandingSettings'}
+      responses:
+        '200':
+          description: The stored branding.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Branding'}
+        '400':
+          description: Invalid settings or JSON (`invalid_request`, with `fields`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorWithFields'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /t/{slug}/auth/admin/branding/logo:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    put:
+      operationId: setLogo
+      tags: [branding]
+      summary: Upload the logo
+      description: |
+        The raw image is the body, with its `Content-Type`: `image/png`,
+        `image/jpeg`, `image/webp` or `image/svg+xml`, at most 200 KB. SVGs
+        with scripts, event handlers or external references are rejected.
+        Audit entry `branding_logo_set`.
+      security: *adminOrService
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema: {type: string, contentMediaType: image/png}
+          image/jpeg:
+            schema: {type: string, contentMediaType: image/jpeg}
+          image/webp:
+            schema: {type: string, contentMediaType: image/webp}
+          image/svg+xml:
+            schema: {type: string}
+      responses:
+        '200':
+          description: The new logo URL and branding version.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  logo_url: {type: string, examples: ['/t/my-app/auth/logo?v=4']}
+                  version: {type: integer}
+        '400':
+          description: Unsupported type, unsafe SVG or unreadable body (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413':
+          description: Logo over 200 KB (`invalid_request`, "Logo ist größer als 200 KB").
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '500': {$ref: '#/components/responses/ServerError'}
+    delete:
+      operationId: deleteLogo
+      tags: [branding]
+      summary: Remove the logo
+      description: Audit entry `branding_logo_delete`.
+      security: *adminOrService
+      responses:
+        '200': {$ref: '#/components/responses/Deleted'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /t/{slug}/auth/admin/branding/parse-theme:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: parseTheme
+      tags: [branding]
+      summary: Map a pasted theme block onto the branding roles
+      description: |
+        Body `{"text": "<pasted @theme block>"}` (at most 8 KB). Maps the CSS
+        variables onto the roles via synonyms (`accent` → `primary`, `paper` →
+        `bg`, `panel` → `surface`, `ink` → `text`, `brand-600` → `primary`, …).
+        Stores nothing.
+      security: *adminOrService
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: {type: string, maxLength: 8192}
+      responses:
+        '200':
+          description: The mapped roles.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  roles: {$ref: '#/components/schemas/Theme'}
+                  unmapped: {type: array, items: {type: string}}
+                  warnings: {type: array, items: {type: string}}
+              example: {roles: {primary: '#0f6b5c'}, unmapped: [--font-mono], warnings: []}
+        '400':
+          description: Text over 8 KB, unparseable, or invalid JSON (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+
+  /t/{slug}/auth/admin/branding/preview:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: previewBranding
+      tags: [branding]
+      summary: Render the login page with unsaved branding
+      description: |
+        Body: the same settings as `PUT /admin/branding`. Returns the hosted
+        login page rendered with them, the theme CSS inlined and the saved
+        logo, sample client "Beispiel-App". Stores nothing. The admin UI shows
+        it in a sandboxed `<iframe srcdoc>`.
+      security: *adminOrService
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BrandingSettings'}
+      responses:
+        '200':
+          description: 'The page (`Cache-Control: no-store`).'
+          content:
+            text/html:
+              schema: {type: string}
+        '400':
+          description: Invalid settings (`invalid_request`, with `fields`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorWithFields'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+
+  /t/{slug}/auth/theme.css:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: themeCss
+      tags: [branding]
+      summary: The tenant theme as CSS
+      description: CSS custom properties of the theme roles, empty without a theme. The hosted pages add `?v={version}`; answers `Cache-Control public, max-age=31536000, immutable`.
+      security: []
+      parameters:
+        - {name: v, in: query, description: 'Branding version (cache buster).', schema: {type: integer}}
+      responses:
+        '200':
+          description: The stylesheet.
+          content:
+            text/css:
+              schema: {type: string}
+        '500':
+          description: Branding lookup failed (`text/plain`).
+          content:
+            text/plain:
+              schema: {type: string}
+
+  /t/{slug}/auth/logo:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: logo
+      tags: [branding]
+      summary: The tenant logo
+      description: Served with its stored `Content-Type`, `X-Content-Type-Options nosniff` and immutable caching. An SVG gets a CSP that blocks scripts and any load.
+      security: []
+      parameters:
+        - {name: v, in: query, description: 'Branding version (cache buster).', schema: {type: integer}}
+      responses:
+        '200':
+          description: The image.
+          content:
+            image/*:
+              schema: {type: string}
+        '404':
+          description: No logo.
+          content:
+            text/plain:
+              schema: {type: string}
+
+  # ---------------------------------------------------------------- google
+  /t/{slug}/auth/google/start:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: googleStart
+      tags: [auth]
+      summary: Start a Google sign-in
+      description: |
+        Registered only when `GOOGLE_OAUTH_CLIENT_ID` is set; otherwise 404.
+        Validates the parameters like `GET /authorize` (client, registered
+        `redirect_uri`, PKCE for public clients, `prompt`/`max_age`;
+        `prompt=none` cannot start a Google sign-in) and answers JSON 400
+        without redirect or cookie when they fail (a failed client lookup: 500,
+        logged).
+
+        Then the tenant slug and the query go into a signed `state`, and the
+        browser is redirected to Google. The state's nonce is also set as the
+        cookie `lk_google_nonce_<first 8 nonce chars>` (HttpOnly,
+        SameSite=Lax, Path=`/auth/google/callback`, 10 minutes), binding the
+        login to this browser; each login has its own cookie, so sign-ins in
+        two tabs both complete. If the browser presents `lk_session`, the state
+        carries its SHA-256 so the callback can delete that session.
+
+        Google knows no `prompt=login`, so it becomes `max_age=0` plus
+        `prompt=select_account`; `max_age=N` passes as is. Every request adds
+        `claims={"id_token":{"auth_time":{"essential":true}}}`. Google returns
+        `auth_time` only when the Google client has it enabled in its security
+        settings; without it a re-authentication demand cannot be checked (the
+        callback logs `auth_time absent or in the future`).
+      security: []
+      parameters:
+        - {name: client_id, in: query, required: true, schema: {type: string}}
+        - {name: redirect_uri, in: query, required: true, schema: {type: string}}
+        - {name: state, in: query, schema: {type: string}}
+        - {name: scope, in: query, schema: {type: string}}
+        - {name: nonce, in: query, schema: {type: string}}
+        - {name: code_challenge, in: query, schema: {type: string}}
+        - {name: code_challenge_method, in: query, schema: {type: string, enum: [S256]}}
+        - {name: prompt, in: query, schema: {type: string, enum: [login]}}
+        - {name: max_age, in: query, schema: {type: integer, minimum: 0}}
+      responses:
+        '302':
+          description: Redirect to Google.
+          headers:
+            Location: {$ref: '#/components/headers/Location'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404':
+          description: Google login is not configured.
+          content:
+            text/plain:
+              schema: {type: string}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /auth/google/callback:
+    get:
+      operationId: googleCallback
+      tags: [auth]
+      summary: Google redirect target
+      description: |
+        Fixed root path, not under `/t/{slug}/`, because Google redirect URIs
+        must be static; the tenant rides in the signed state. Registered only
+        when `GOOGLE_OAUTH_CLIENT_ID` is set.
+
+        Rejects a state whose nonce does not match the browser's
+        `lk_google_nonce_…` cookie (400, before any call to Google); the cookie
+        is cleared after use, also when Google answers `?error=...`. Repeats
+        the checks of `/google/start` on the parameters in the state, also
+        before any call to Google: an invalid one answers 400 and creates
+        nothing; a failed client lookup 500 (logged).
+
+        Then it exchanges the code, verifies the ID token and resolves or
+        creates the user. An already linked Google identity signs in. A
+        verified Google email links to the tenant user with that email,
+        regardless of the registration setting, but only if that user's email
+        is verified too (seeded admin, accepted invite, completed password
+        reset, or created from a Google-verified email); a self-registered
+        password account is unverified, so the callback answers 409, links
+        nothing and records `login_failed` (`reason=unverified_account_conflict`).
+        A new account is created only when tenant registration is enabled;
+        otherwise 403, nothing created, `login_failed` recorded.
+
+        It issues a Launch Kit auth code, redirects to the original
+        `redirect_uri` with `?code=...&state=...` and starts the tenant's SSO
+        session (`lk_session`, Path=`/t/{slug}/auth`). The session the browser
+        presented to `/google/start` is deleted once the new one stands; a
+        refused sign-in keeps it; if the new session cannot be stored the
+        cookie is cleared and the old row expires. Session and code carry
+        Google's `auth_time` when the ID token has one not in the future (else
+        the callback time). If that sign-in is older than the app demanded
+        (`prompt=login`/`max_age=0`: before `/google/start`, 60 s tolerance;
+        `max_age=N`: more than `N` seconds ago), the callback redirects with
+        `error=login_required&state=...`, touches no account or session and
+        records `login_failed` (`reason=stale_auth_time`).
+      security: []
+      parameters:
+        - {name: code, in: query, schema: {type: string}}
+        - {name: state, in: query, required: true, schema: {type: string}}
+        - {name: error, in: query, description: 'Set by Google when the user declined.', schema: {type: string}}
+      responses:
+        '302':
+          description: Redirect to the app's `redirect_uri` with `code` and `state`, or with `error=login_required` / `error=server_error` (failed auth code insert) and `state`.
+          headers:
+            Location: {$ref: '#/components/headers/Location'}
+        '400':
+          description: |
+            `access_denied` — Google returned `?error=...`.
+            `invalid_request` — missing code, invalid or expired state, state not started in this browser, unknown tenant, unknown `client_id`, invalid `redirect_uri`.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401':
+          description: Google token exchange or ID-token verification failed (`invalid_grant`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '403':
+          description: The login would create an account but registration is disabled; also an unverified Google email that matches an existing user while registration is disabled (`registration_disabled`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '404':
+          description: Google login is not configured.
+          content:
+            text/plain:
+              schema: {type: string}
+        '409':
+          description: A verified Google email matches a user whose email is unverified (any registration setting; the message asks for a password reset), or an unverified Google email matches an existing user (registration enabled) (`account_conflict`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '500':
+          description: Tenant lookup, registration setting lookup, user store, client lookup or session start failed (logged).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+
+  # ---------------------------------------------------------------- contacts
+  /t/{slug}/marketing/admin/contacts:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: listContacts
+      tags: [contacts]
+      summary: List contacts with their segments
+      description: No pagination. Admin user token or a service token of a tenant client with `can_use_admin_api`.
+      security: *adminOrService
+      responses:
+        '200':
+          description: All contacts.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Contact'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/ServerError'}
+    post:
+      operationId: createContact
+      tags: [contacts]
+      summary: Create a contact
+      description: |
+        Creates a contact with `consent_source` `api`. The response carries an
+        `invite_token` for the activation flow (`/auth/activate/{token}`); list
+        and detail responses never show it.
+      security: *adminOrService
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: {type: string, format: email, maxLength: 254}
+                name: {type: string}
+            example: {email: alice@example.com, name: Alice}
+      responses:
+        '201':
+          description: The contact with its invite token.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContactCreated'}
+        '400':
+          description: Invalid email or JSON (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409':
+          description: The tenant already has this email (`conflict`, "email already exists").
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /t/{slug}/marketing/admin/contacts/import:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: importContacts
+      tags: [contacts]
+      summary: Bulk import contacts
+      description: |
+        Takes a wrapped object `{"contacts": [...], "segment_ids": [...],
+        "trigger_flows": false}` or a bare array of contacts (legacy).
+        Per-contact `segments` and wrapper `segment_ids` both carry segment
+        UUIDs, not names; wrapper ids apply to every contact and are
+        deduplicated with the per-contact ones. Unknown segment ids are skipped
+        silently; segments are also assigned to contacts that already existed.
+
+        `trigger_flows: true` fires `segment_added` flow triggers for each
+        assignment; the default assigns silently. `skipped` counts emails the
+        tenant already has. Emails are not validated on import. Audit entry
+        `contact_import`.
+      security: *adminOrService
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required: [contacts]
+                  properties:
+                    contacts:
+                      type: array
+                      items: {$ref: '#/components/schemas/ContactImport'}
+                    segment_ids:
+                      type: array
+                      items: {type: string, format: uuid}
+                    trigger_flows: {type: boolean, default: false}
+                - type: array
+                  items: {$ref: '#/components/schemas/ContactImport'}
+            example:
+              contacts:
+                - {email: alice@example.com, name: Alice, segments: [5f0c6c38-3c56-4a8e-9d6f-1b2a3c4d5e6f]}
+                - {email: bob@example.com, name: Bob}
+              segment_ids: [7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d]
+              trigger_flows: false
+      responses:
+        '201':
+          description: Counts.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  imported: {type: integer}
+                  skipped: {type: integer}
+              example: {imported: 2, skipped: 0}
+        '400':
+          description: Body is neither form of JSON, or unreadable (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /t/{slug}/marketing/admin/contacts/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getContact
+      tags: [contacts]
+      summary: Get a contact with its segments
+      description: An id that is no UUID answers 400, an unknown contact 404.
+      security: *adminOrService
+      responses:
+        '200':
+          description: The contact.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Contact'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      operationId: updateContact
+      tags: [contacts]
+      summary: Change a contact's name or email
+      description: An omitted or empty field keeps its stored value, so a name cannot be cleared. The email format is not checked here.
+      security: *adminOrService
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string}
+                email: {type: string}
+            example: {name: Alice Cooper, email: alice@example.com}
+      responses:
+        '200':
+          description: The contact.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Contact'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The email belongs to another contact (`conflict`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+    delete:
+      operationId: deleteContact
+      tags: [contacts]
+      summary: Delete a contact
+      description: 'An id that is no UUID answers 400, an unknown contact 404.'
+      security: *adminOrService
+      responses:
+        '200': {$ref: '#/components/responses/Deleted'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  # ---------------------------------------------------------------- segments
+  /t/{slug}/marketing/admin/segments:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: listSegments
+      tags: [segments]
+      summary: List segments
+      description: '`contact_count` is omitted when the segment has no contacts.'
+      security: *adminOrService
+      responses:
+        '200':
+          description: All segments.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Segment'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/ServerError'}
+    post:
+      operationId: createSegment
+      tags: [segments]
+      summary: Create a segment
+      description: |
+        `confirm_mail_slug`, `confirm_locale` and `confirm_page_url` turn on
+        double opt-in for public lead capture (see the field descriptions and
+        `POST /public/lead-capture`). An invalid value answers 400 and creates
+        nothing.
+      security: *adminOrService
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SegmentWrite'}
+            example: {name: newsletter, description: Newsletter subscribers, confirm_mail_slug: confirm-de, confirm_locale: de}
+      responses:
+        '201':
+          description: The segment.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Segment'}
+        '400':
+          description: Missing `name`, invalid double opt-in settings, or invalid JSON (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409':
+          description: Name taken (`conflict`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /t/{slug}/marketing/admin/segments/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getSegment
+      tags: [segments]
+      summary: Get a segment with its contacts
+      description: 'The segment with all its member contacts. An id that is no UUID answers 400, an unknown segment 404.'
+      security: *adminOrService
+      responses:
+        '200':
+          description: The segment and its contacts.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  segment: {$ref: '#/components/schemas/Segment'}
+                  contacts:
+                    type: array
+                    items: {$ref: '#/components/schemas/Contact'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/ServerError'}
+    put:
+      operationId: updateSegment
+      tags: [segments]
+      summary: Update a segment
+      description: |
+        PATCH-style merge: only fields present in the body change.
+        `"confirm_mail_slug": ""` turns double opt-in off;
+        `"confirm_page_url": ""` returns to the hosted pages. The create
+        validation applies to the merged result, so clearing
+        `confirm_mail_slug` while a `confirm_page_url` stays stored answers
+        400. On 400 nothing changes.
+      security: *adminOrService
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SegmentWrite'}
+            example: {name: premium, description: Premium subscribers, confirm_mail_slug: confirm-en, confirm_locale: en}
+      responses:
+        '200':
+          description: The segment.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Segment'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: Name taken (`conflict`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/ServerError'}
+    delete:
+      operationId: deleteSegment
+      tags: [segments]
+      summary: Delete a segment
+      description: 'The contacts stay; their memberships and the campaign targets on this segment are dropped. Audit entry `segment_delete` with both counts. An id that is no UUID answers 400, an unknown segment 404.'
+      security: *adminOrService
+      responses:
+        '200': {$ref: '#/components/responses/Deleted'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /t/{slug}/marketing/admin/segments/{id}/contacts:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: addSegmentContact
+      tags: [segments]
+      summary: Add a contact to a segment
+      description: |
+        Fires the segment's `segment.added` flow trigger. Adding a member
+        again answers 201 again and fires the trigger again. An unknown
+        segment answers 404, an unknown `contact_id` 400.
+      security: *adminOrService
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [contact_id]
+              properties:
+                contact_id: {type: string, format: uuid}
+      responses:
+        '201':
+          description: Added.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, const: added}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /t/{slug}/marketing/admin/segments/{id}/contacts/{contactId}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id'
+      - {name: contactId, in: path, required: true, schema: {type: string, format: uuid}}
+    delete:
+      operationId: removeSegmentContact
+      tags: [segments]
+      summary: Remove a contact from a segment
+      description: 'Audit entry `segment_contact_remove`. Both ids must be UUIDs (else 400). A contact that is no member, or an unknown segment, answers 404 "contact or segment not found".'
+      security: *adminOrService
+      responses:
+        '200':
+          description: Removed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, const: removed}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  # ---------------------------------------------------------------- campaigns
+  /t/{slug}/marketing/admin/campaigns:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: listCampaigns
+      tags: [campaigns]
+      summary: List campaigns with stats
+      description: |
+        `subject`, `from_name` and `from_email` are copied from the campaign's
+        mail. On the open rate see `tracking_consented` in the schema.
+      security: *adminOrService
+      responses:
+        '200':
+          description: All campaigns.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/CampaignSummary'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/ServerError'}
+    post:
+      operationId: createCampaign
+      tags: [campaigns]
+      summary: Create a draft campaign
+      description: A campaign sends a mail to segments; the content lives on the mail, not on the campaign.
+      security: *adminOrService
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mail_id]
+              properties:
+                mail_id: {type: string, format: uuid}
+                segment_ids:
+                  type: array
+                  items: {type: string, format: uuid}
+      responses:
+        '201':
+          description: The campaign (status `draft`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Campaign'}
+        '400':
+          description: '`mail_id` missing or naming no mail, or a `segment_ids` entry naming no segment (`invalid_request`).'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /t/{slug}/marketing/admin/campaigns/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getCampaign
+      tags: [campaigns]
+      summary: Get a campaign with stats
+      description: Embeds the current `mail` (live content) and, after sending, `mail_snapshot` (the content delivered, captured at send time).
+      security: *adminOrService
+      responses:
+        '200':
+          description: The campaign and its stats.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  campaign: {$ref: '#/components/schemas/Campaign'}
+                  stats: {$ref: '#/components/schemas/CampaignStats'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      operationId: updateCampaign
+      tags: [campaigns]
+      summary: Replace a draft campaign's segments
+      description: The segment list is replaced as a whole. To change the content, edit the mail.
+      security: *adminOrService
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                segment_ids:
+                  type: array
+                  items: {type: string, format: uuid}
+      responses:
+        '200':
+          description: The campaign.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Campaign'}
+        '400':
+          description: A `segment_ids` entry names no segment, or invalid JSON (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The campaign is not a draft (`conflict`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+    delete:
+      operationId: deleteCampaign
+      tags: [campaigns]
+      summary: Delete a draft campaign
+      description: 'Only drafts can be deleted; any other status answers 409, an unknown campaign 404.'
+      security: *adminOrService
+      responses:
+        '200': {$ref: '#/components/responses/Deleted'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The campaign is not a draft (`conflict`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+
+  /t/{slug}/marketing/admin/campaigns/{id}/send:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: sendCampaign
+      tags: [campaigns]
+      summary: Send a draft campaign
+      description: Snapshots the current mail into `mail_snapshot` and queues delivery in the background.
+      security: *adminOrService
+      responses:
+        '202':
+          description: Queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, const: sending}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The campaign is not a draft (`conflict`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '500':
+          description: Sender not configured or the snapshot failed (`server_error`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+
+  /t/{slug}/marketing/admin/campaigns/{id}/stats:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getCampaignStats
+      tags: [campaigns]
+      summary: Delivery statistics of a campaign
+      description: An unknown campaign id answers 200 with all counts 0, not 404; 404 only when the store query fails.
+      security: *adminOrService
+      responses:
+        '200':
+          description: The counts.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CampaignStats'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  # ---------------------------------------------------------------- attachments
+  /t/{slug}/marketing/admin/attachments:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: listAttachments
+      tags: [attachments]
+      summary: List registered attachments
+      description: 'Admin user token or a service token of a tenant client with `can_use_admin_api`.'
+      security: *adminOrService
+      responses:
+        '200':
+          description: All attachments.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Attachment'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/ServerError'}
+    post:
+      operationId: createAttachment
+      tags: [attachments]
+      summary: Register an S3 object as an attachment
+      description: |
+        The bytes must already be in the configured S3 bucket. `s3_key` must
+        start with `tenants/<tenant-id>/`, contain no `..` and be at most 1024
+        characters; keys of other tenants are rejected. `content_type`
+        defaults to `application/octet-stream`.
+      security: *adminOrService
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [s3_key, filename]
+              properties:
+                s3_key: {type: string, maxLength: 1024, examples: [tenants/0b9e7a52-6f1d-4c3e-9a8b-2d4f6e8a0c1b/welcome.pdf]}
+                filename: {type: string, examples: [welcome.pdf]}
+                content_type: {type: string, default: application/octet-stream}
+                size_bytes: {type: integer, format: int64}
+      responses:
+        '201':
+          description: The attachment.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Attachment'}
+        '400':
+          description: Missing `s3_key` or `filename`, or `s3_key` outside `tenants/<tenant-id>/` (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /t/{slug}/marketing/admin/attachments/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id'
+    delete:
+      operationId: deleteAttachment
+      tags: [attachments]
+      summary: Delete an attachment record
+      description: The S3 object itself stays.
+      security: *adminOrService
+      responses:
+        '200': {$ref: '#/components/responses/Deleted'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  # ---------------------------------------------------------------- mails
+  /t/{slug}/marketing/admin/mails:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: listMails
+      tags: [mails]
+      summary: List mail templates
+      description: Mails are the content unit (subject, HTML body, sender, attachments) that campaigns and flow `send` steps reference. Template variables are listed in docs/api.md.
+      security: *adminOrService
+      responses:
+        '200':
+          description: All mails.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Mail'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/ServerError'}
+    post:
+      operationId: createMail
+      tags: [mails]
+      summary: Create a mail template
+      description: '`slug`, `subject` and `html_body` are required; the slug is unique per tenant.'
+      security: *adminOrService
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/MailWrite'
+                - required: [slug, subject, html_body]
+            example: {slug: welcome, subject: Welcome!, html_body: '<h1>Hello {{.Name}}</h1>', from_name: Example, from_email: hello@example.com}
+      responses:
+        '201':
+          description: The mail.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Mail'}
+        '400':
+          description: Missing or invalid `slug`, `subject` or `html_body` (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409':
+          description: Slug taken in this tenant (`conflict`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /t/{slug}/marketing/admin/mails/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getMail
+      tags: [mails]
+      summary: Get a mail
+      description: 'An id that is no UUID answers 400, an unknown mail 404.'
+      security: *adminOrService
+      responses:
+        '200':
+          description: The mail.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Mail'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      operationId: updateMail
+      tags: [mails]
+      summary: Update a mail template
+      description: |
+        PATCH-style merge: only fields present in the body change. Unlike
+        POST, an empty `subject` or `html_body` is accepted and stored. For a
+        mail a segment sends as its confirmation mail, a new `slug` or an
+        `html_body` without `{{.ConfirmURL}}` answers 409 with the `segments`
+        that use it.
+      security: *adminOrService
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MailWrite'}
+            example: {subject: New subject, attachment_ids: []}
+      responses:
+        '200':
+          description: The mail.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Mail'}
+        '400':
+          description: Invalid or empty `slug`, or invalid JSON (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: Slug taken by another mail, or the change would break a segment's confirmation mail (`conflict`; then the body adds `segments`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorWithSegments'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/ServerError'}
+    delete:
+      operationId: deleteMail
+      tags: [mails]
+      summary: Delete a mail
+      description: Rejected with 409 when an active or paused flow sends it (body adds the referring `flow_ids`) or a segment sends it as its confirmation mail (body adds `segments`).
+      security: *adminOrService
+      responses:
+        '200': {$ref: '#/components/responses/Deleted'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The mail is in use (`conflict`).
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ErrorWithFlowIds'
+                  - $ref: '#/components/schemas/ErrorWithSegments'
+              example: {error: conflict, error_description: mail referenced by active flows, flow_ids: [3c9d2e1f-5a6b-4c7d-8e9f-0a1b2c3d4e5f]}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  # ---------------------------------------------------------------- flows
+  /t/{slug}/marketing/admin/flows:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: listFlows
+      tags: [flows]
+      summary: List flows
+      description: 'Admin user token or a service token of a tenant client with `can_use_admin_api`.'
+      security: *adminOrService
+      responses:
+        '200':
+          description: All flows.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Flow'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/ServerError'}
+    post:
+      operationId: createFlow
+      tags: [flows]
+      summary: Create a flow from YAML
+      description: |
+        The YAML follows the flow grammar in docs/api.md. Every `send` step
+        must name an existing mail slug, else 400 "unknown mail slugs" with
+        the missing `slugs`. A grammar error answers 400 with the step number
+        in the description. The flow starts as `draft`.
+      security: *adminOrService
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FlowWrite'}
+            example:
+              yaml_definition: "flow: welcome-series\ntrigger: segment.added(newsletter)\nsteps:\n  - send: welcome-mail\n  - wait: 3d\n  - send: tips-mail\n"
+              description: 3-day onboarding
+      responses:
+        '201':
+          description: The flow.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Flow'}
+        '400':
+          description: Missing `yaml_definition`, YAML that breaks the grammar, or a `send` step naming an unknown mail (`invalid_request`; then the body adds `slugs`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorWithSlugs'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409':
+          description: Another flow uses this name (`conflict`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /t/{slug}/marketing/admin/flows/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getFlow
+      tags: [flows]
+      summary: Get a flow with its enrollments
+      description: 'The flow with all its enrollments (`[]` when none). An id that is no UUID answers 400, an unknown flow 404.'
+      security: *adminOrService
+      responses:
+        '200':
+          description: The flow and its enrollments.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  flow: {$ref: '#/components/schemas/Flow'}
+                  enrollments:
+                    type: array
+                    items: {$ref: '#/components/schemas/FlowEnrollment'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      operationId: updateFlow
+      tags: [flows]
+      summary: Replace a flow's YAML and description
+      description: |
+        A full replace: an omitted `description` is cleared. Same validation
+        and errors as POST. Keeps the current `status`. When the steps change
+        structurally while the flow has active enrollments, the update is
+        refused with 409 ("flow has active enrollments; pause and drain before
+        editing steps"), because those enrollments would land on the wrong
+        step. Edits that keep the step structure (whitespace, comments,
+        description) pass.
+      security: *adminOrService
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FlowWrite'}
+            example:
+              yaml_definition: "flow: purchase-followup\ntrigger: event(purchase)\nsteps:\n  - wait: 1d\n  - if: user.opened(welcome-mail)\n    then:\n      - set: tag.engaged\n    else:\n      - send: reminder-mail\n  - webhook: https://example.com/hooks/purchase\n    method: POST\n    body:\n      email: \"{{user.email}}\"\n      score: \"{{user.attr(score)}}\"\n  - stop\n"
+              description: Follow-up after a purchase
+      responses:
+        '200':
+          description: The flow.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Flow'}
+        '400':
+          description: As on POST (`invalid_request`, maybe with `slugs`); also an id that is no UUID.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorWithSlugs'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: Name taken, or a structural change while enrollments are active (`conflict`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/ServerError'}
+    delete:
+      operationId: deleteFlow
+      tags: [flows]
+      summary: Delete a flow
+      description: 'An `active` flow answers 409; pause it first. An id that is no UUID answers 400, an unknown flow 404.'
+      security: *adminOrService
+      responses:
+        '200': {$ref: '#/components/responses/Deleted'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The flow is `active` (`conflict`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+
+  /t/{slug}/marketing/admin/flows/{id}/activate:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: activateFlow
+      tags: [flows]
+      summary: Activate a flow
+      description: Moves a `draft` or `paused` flow to `active`. Re-validates the YAML and its mail slugs (400 with `slugs`, as on create).
+      security: *adminOrService
+      responses:
+        '200':
+          description: Active.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, const: active}
+        '400':
+          description: Invalid id, invalid YAML, or unknown mail slugs (`invalid_request`, maybe with `slugs`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorWithSlugs'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /t/{slug}/marketing/admin/flows/{id}/pause:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: pauseFlow
+      tags: [flows]
+      summary: Pause a flow
+      description: Existing enrollments are frozen until the flow is activated again.
+      security: *adminOrService
+      responses:
+        '200':
+          description: Paused.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, const: paused}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /t/{slug}/marketing/admin/flows/{id}/enrollments:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: listFlowEnrollments
+      tags: [flows]
+      summary: List a flow's enrollments
+      description: An unknown flow answers `[]`.
+      security: *adminOrService
+      responses:
+        '200':
+          description: The enrollments.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/FlowEnrollment'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /t/{slug}/marketing/admin/notifications:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: listNotifications
+      tags: [flows]
+      summary: List a team's notifications
+      description: Entries created by `notify` flow steps.
+      security: *adminOrService
+      parameters:
+        - {name: team, in: query, required: true, description: 'Lowercase slug, at most 64 characters.', schema: {type: string, maxLength: 64}}
+      responses:
+        '200':
+          description: The notifications.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Notification'}
+        '400':
+          description: Missing `team` (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /t/{slug}/marketing/events:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: fireEvent
+      tags: [events]
+      summary: Fire an event for a contact
+      description: |
+        Enrolls the contact in every flow whose trigger is `event(<event>)`
+        (`signup`, `purchase`, `win_back` or any custom name; see the flow
+        grammar). Admin user token or a service token of a tenant client with `can_use_admin_api`; the token
+        is checked before the method.
+      security: *adminOrService
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [contact_id, event]
+              properties:
+                contact_id: {type: string, format: uuid}
+                event: {type: string, pattern: '^\w[\w-]*$', examples: [purchase]}
+      responses:
+        '200':
+          description: Accepted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StatusOk'}
+        '400':
+          description: Missing `contact_id` or `event`, unknown `contact_id`, or invalid JSON (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+
+  # ---------------------------------------------------------------- tracking
+  /t/{slug}/marketing/track/{recipientId}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - {name: recipientId, in: path, required: true, description: 'Campaign recipient id.', schema: {type: string}}
+    get:
+      operationId: trackOpen
+      tags: [tracking]
+      summary: Campaign open pixel (legacy)
+      description: |
+        The pixel the campaign sender puts in mails (`{{.TrackingPixelURL}}`).
+        Records an open on the recipient row only when the id is a UUID and
+        the contact has the property `tracking_consent=true`. Prefer `/px/...`
+        for flow mails.
+      security: []
+      responses:
+        '200':
+          description: 'A 1x1 transparent GIF, always (`Cache-Control: no-store`).'
+          content:
+            image/gif:
+              schema: {type: string, contentMediaType: image/gif}
+
+  /t/{slug}/marketing/px/{contactId}/{mailSlug}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/ContactId'
+      - $ref: '#/components/parameters/MailSlug'
+    get:
+      operationId: trackPixel
+      tags: [tracking]
+      summary: Flow mail open pixel
+      description: Records an `open` event for the contact and mail only when the contact has the property `tracking_consent=true`. Flow mails get it appended automatically.
+      security: []
+      responses:
+        '200':
+          description: 'A 1x1 transparent GIF, always (`Cache-Control: no-store`).'
+          content:
+            image/gif:
+              schema: {type: string, contentMediaType: image/gif}
+
+  /t/{slug}/marketing/click/{contactId}/{mailSlug}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/ContactId'
+      - $ref: '#/components/parameters/MailSlug'
+    get:
+      operationId: trackClick
+      tags: [tracking]
+      summary: Click-tracking redirect
+      description: |
+        Flow mails rewrite every link (except `mailto:` and `#`) to this
+        path. When `SMTP_ENCRYPTION_KEY` is set, `sig` must be the
+        HMAC-SHA256 over contact id, mail slug and `url`; a tampered or
+        unsigned link is rejected before any redirect. Records a `click` event
+        when the contact has tracking consent, then redirects.
+      security: []
+      parameters:
+        - {name: url, in: query, required: true, description: 'Target, http or https.', schema: {type: string, format: uri}}
+        - {name: sig, in: query, description: 'Hex HMAC; required when signing is on.', schema: {type: string}}
+      responses:
+        '302':
+          description: Redirect to `url`.
+          headers:
+            Location: {$ref: '#/components/headers/Location'}
+        '400':
+          description: '`text/plain`: "missing url parameter", "invalid redirect url" (not http/https) or "invalid signature".'
+          content:
+            text/plain:
+              schema: {type: string}
+
+  # ---------------------------------------------------------------- public
+  /t/{slug}/marketing/unsubscribe/{token}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/PathToken'
+    get:
+      operationId: unsubscribePage
+      tags: [public]
+      summary: Unsubscribe confirmation page
+      description: The `{{.UnsubscribeURL}}` of every mail. Shows a confirm button and changes nothing.
+      security: []
+      responses:
+        '200':
+          description: The confirmation page.
+          content:
+            text/html:
+              schema: {type: string}
+        '404': &unsubscribe404
+          description: Page "Ungültiger Abmeldelink" — unknown token.
+          content:
+            text/html:
+              schema: {type: string}
+    post:
+      operationId: unsubscribe
+      tags: [public]
+      summary: Unsubscribe
+      description: The page's button posts here. Marks the contact unsubscribed; lead capture never re-segments it afterwards. On both methods an empty token (`/unsubscribe/`) answers 400 `invalid_request` (JSON).
+      security: []
+      responses:
+        '200':
+          description: Page "Abbestellt".
+          content:
+            text/html:
+              schema: {type: string}
+        '404': *unsubscribe404
+
+  /t/{slug}/marketing/confirm/{token}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/PathToken'
+    get:
+      operationId: confirmLeadPage
+      tags: [public]
+      summary: Double opt-in confirmation page
+      description: |
+        The `{{.ConfirmURL}}` of a segment's confirmation mail. One confirm
+        button, in the segment's `confirm_locale`. Changes nothing, since mail
+        scanners open links. Sends `Referrer-Policy: no-referrer` and
+        `Cache-Control: no-store`. Rate limit `RATE_LIMIT_LEAD_CONFIRM`
+        (default 10/min per IP), shared with `POST /public/confirm`.
+      security: []
+      responses:
+        '200':
+          description: The confirmation page.
+          content:
+            text/html:
+              schema: {type: string}
+        '404': &confirm404
+          description: German and English page "Link ungültig · Invalid link" — unknown, used, expired or another tenant's token.
+          content:
+            text/html:
+              schema: {type: string}
+        '429': {$ref: '#/components/responses/TooManyRequestsHtml'}
+    post:
+      operationId: confirmLead
+      tags: [public]
+      summary: Confirm a double opt-in subscription
+      description: |
+        The page's button posts here. The token is the only authorization:
+        CSRF-exempt, rate-limited per IP, only its SHA-256 is stored. In one
+        transaction it deletes the pending confirmation (concurrent POSTs
+        confirm once), creates the contact with `consent_source`
+        `lead_capture_double_opt_in` and `consent_at` = confirmation time (or
+        reuses an existing contact unchanged, matched in any letter case) and
+        adds it to the segment. Then the segment's `segment.added` flows start
+        (audit `lead_capture_confirmed`). A contact that unsubscribed meanwhile
+        is not re-segmented; the page says nothing changed (audit
+        `lead_capture_skipped`).
+
+        Hosted links keep working for a segment that later gets a
+        `confirm_page_url` (7 days). A token confirms once, on either path.
+        Sends `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
+      security: []
+      responses:
+        '200':
+          description: Page "Bestätigt" / "Confirmed", or "Keine Änderung" / "No change" for an unsubscribed address.
+          content:
+            text/html:
+              schema: {type: string}
+        '404': *confirm404
+        '429': {$ref: '#/components/responses/TooManyRequestsHtml'}
+        '500':
+          description: Database error; page "Fehler · Error".
+          content:
+            text/html:
+              schema: {type: string}
+
+  /t/{slug}/marketing/public/lead-capture:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: leadCapture
+      tags: [public]
+      summary: Capture a lead from a landing page
+      description: |
+        Records a new (or existing) contact into a segment by name. Made for
+        forms on other domains: CORS `*`, CSRF-exempt, no credentials.
+
+        **Validation.** `hp` is a honeypot: a filled value gets `200 ok` and
+        is dropped silently. `email` must validate (at most 254 characters);
+        `segment` is required (at most 100 characters); `name` is truncated
+        to 200 bytes and follows the public link rule.
+
+        **Attributes** (optional) are a flat object of string values (JSON
+        strings only: send `"72"`, not `72`), stored on the contact and usable
+        as `{{.Attr.<key>}}`. They are written only when the request creates
+        the contact; for an existing contact they are ignored, so an
+        unauthenticated caller cannot change what the tenant mails to a known
+        address. Omitted, `null` or `{}` gives an empty set. At most 20 keys;
+        keys match `^[a-z0-9_]{1,40}$`; values at most 500 characters.
+
+        **Public link rule.** A name or attribute value is rejected when it
+        contains a control or invisible character (tab, CR, LF, C1 controls,
+        soft hyphen, zero-width space, word joiner, bidi embeddings, overrides
+        and isolates), starts with `http:`/`https:` (any case, after spaces),
+        `//` or `\\`, or contains `://`, `www.` or a domain anywhere
+        (`example.com`, `user@evil.example`, `пример.рф`, `evil．com` —
+        letters of any script around a dot or a full-stop look-alike, with
+        combining marks, joiners and direction marks ignored; mail clients
+        turn these into links). ZWJ, ZWNJ and LRM/RLM are allowed, so emoji
+        sequences and Persian names pass; tag characters are rejected, so
+        regional flags such as Scotland's do not. Abbreviations need a space
+        after the dot ("Dr. Müller", not "Dr.Müller"). Build links in the
+        template from an ID instead, e.g.
+        `<a href="https://example.com/r/{{.Attr.result_id}}">`. Every violation
+        answers 400 with an `error_description` naming the key and the rule.
+        Tenant import applies the limits but not the link rule.
+
+        **Outcome.** Every accepted request answers `200 {"status":"ok"}`:
+        success, honeypot, unknown segment (no enumeration), unsubscribed
+        contact (never re-segmented). Without double opt-in a new contact
+        (`consent_source` `lead_capture`) enters the segment's flows at once,
+        and an existing subscribed contact re-enters a flow it has finished on
+        every submission.
+
+        **Double opt-in.** A segment with `confirm_mail_slug` adds nobody at
+        once. A contact already in the segment or unsubscribed (any letter
+        case): nothing happens. Otherwise the submission is stored as a
+        pending confirmation (name and attributes, no contact row) and the
+        confirmation mail goes out with `{{.ConfirmURL}}`, `{{.Name}}`,
+        `{{.Email}}` and `{{.Attr.*}}`; the link works 7 days. Within 10
+        minutes of the last confirmation mail to an address (any segment of
+        the tenant) a repeat changes nothing; after that a new link replaces
+        the old one. All of this runs after the response. Pending
+        confirmations older than 7 days are deleted hourly. Audit
+        `lead_capture_pending` (actor `public`) on submit.
+
+        **Limits.** `RATE_LIMIT_LEAD_CAPTURE` (default 5/min per IP) and a
+        per-tenant cap `LEAD_CAPTURE_TENANT_HOURLY` (default 100 per hour,
+        fixed window, in memory) counting every request that passes
+        validation; over it nothing is stored or mailed and the first refusal
+        per window writes the audit entry `lead_capture_capped`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, segment]
+              properties:
+                email: {type: string, format: email, maxLength: 254}
+                name: {type: string, description: 'Truncated to 200 bytes.'}
+                segment: {type: string, maxLength: 100, description: 'Segment name.'}
+                hp: {type: string, description: 'Honeypot; leave empty.'}
+                attributes:
+                  type: [object, 'null']
+                  maxProperties: 20
+                  propertyNames: {pattern: '^[a-z0-9_]{1,40}$'}
+                  additionalProperties: {type: string, maxLength: 500}
+            example:
+              email: prospect@example.com
+              name: Prospect
+              segment: landing-page-2025
+              hp: ""
+              attributes: {score: "72", risk_level: high, result_id: abc}
+      responses:
+        '200':
+          description: Accepted (or silently dropped).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StatusOk'}
+        '400':
+          description: Invalid email, missing or oversize segment, a name or attribute that breaks a rule, or invalid JSON (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500':
+          description: Contact create or segment assignment failed (`server_error`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+    options:
+      operationId: leadCapturePreflight
+      tags: [public]
+      summary: CORS preflight
+      description: Answered by the CORS middleware with `Access-Control-Allow-Origin *`.
+      security: []
+      responses:
+        '204': {$ref: '#/components/responses/Preflight'}
+
+  /t/{slug}/marketing/public/confirm:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: publicConfirmLead
+      tags: [public]
+      summary: Confirm a double opt-in from the tenant's own page
+      description: |
+        For a segment with `confirm_page_url`: the mail links to
+        `{confirm_page_url}#t={token}`, the page reads the token from the
+        fragment and posts it here; it is never sent in a query string.
+        CORS `*`, CSRF-exempt, no credentials: the token is the only
+        authorization. Confirms exactly like `POST /confirm/{token}` (contact
+        created or reused, segment joined, `segment.added` flows started,
+        audit `lead_capture_confirmed`). Every response carries
+        `Cache-Control: no-store`. Rate limit shared with `/confirm/{token}`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: {type: string}
+      responses:
+        '200':
+          description: '`confirmed`, or `unsubscribed` when the address unsubscribed meanwhile (nothing changes, audit `lead_capture_skipped`).'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, enum: [confirmed, unsubscribed]}
+        '404':
+          description: Unknown, used, expired or another tenant's token, and also a malformed body or a missing or empty token. One body for all (`not_found`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413':
+          description: Body over 4096 bytes (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/ServerError'}
+    options:
+      operationId: publicConfirmPreflight
+      tags: [public]
+      summary: CORS preflight
+      description: Answered by the CORS middleware with `Access-Control-Allow-Origin *`.
+      security: []
+      responses:
+        '204': {$ref: '#/components/responses/Preflight'}
+
+  # ---------------------------------------------------------------- debug
+  /t/{slug}/marketing/admin/debug/sent-mails:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: listCapturedMails
+      tags: [debug]
+      summary: List captured mails
+      description: |
+        Only with `MAILER_MODE=capture`. Never set it on a reachable
+        deployment: the captured mails contain password-reset and invitation
+        links, so every tenant admin could read the tokens of its own users.
+        Scope: the tenant in the path; the platform tenant's path returns all
+        tenants' mails.
+      security: *adminOrService
+      responses:
+        '200':
+          description: The captured mails.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/CapturedMail'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    delete:
+      operationId: clearCapturedMails
+      tags: [debug]
+      summary: Clear captured mails
+      description: Only with `MAILER_MODE=capture`. Same scope as GET.
+      security: *adminOrService
+      responses:
+        '200':
+          description: Cleared.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, const: cleared}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /t/{slug}/marketing/admin/debug/flow-tick:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: flowTick
+      tags: [debug]
+      summary: Run one flow executor tick now
+      description: Only with `MAILER_MODE=capture`. Runs one flow executor tick now instead of waiting for the timer.
+      security: *adminOrService
+      responses:
+        '200':
+          description: Done.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StatusOk'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  # ---------------------------------------------------------------- platform
+  /platform/health:
+    get:
+      operationId: health
+      tags: [platform]
+      summary: Health check
+      description: '`commit` is the git commit the backend was built from (`dev` without the `COMMIT` build argument).'
+      security: []
+      responses:
+        '200':
+          description: Up.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, const: ok}
+                  commit: {type: string, examples: [4695f1a]}
+
+  /platform/openapi.yaml:
+    get:
+      operationId: openapi
+      tags: [platform]
+      summary: This OpenAPI document
+      description: Embedded in the binary from `backend/openapi.yaml`. GET and HEAD only, else 405 `text/plain`.
+      security: []
+      responses:
+        '200':
+          description: The spec.
+          content:
+            application/yaml:
+              schema: {type: string}
+
+  /platform/assets/auth.css:
+    get:
+      operationId: authCss
+      tags: [platform]
+      summary: Shared stylesheet of the hosted pages
+      description: '`?v=` is ignored. Immutable caching (`public, max-age=31536000, immutable`). GET and HEAD only, else 405.'
+      security: []
+      responses:
+        '200':
+          description: The stylesheet.
+          content:
+            text/css:
+              schema: {type: string}
+
+  /platform/assets/auth.js:
+    get:
+      operationId: authJs
+      tags: [platform]
+      summary: Shared script of the hosted pages
+      description: '`?v=` is ignored. Immutable caching. GET and HEAD only, else 405.'
+      security: []
+      responses:
+        '200':
+          description: The script.
+          content:
+            text/javascript:
+              schema: {type: string}
+
+  /platform/assets/fonts/{file}:
+    parameters:
+      - {name: file, in: path, required: true, schema: {type: string, examples: [inter.woff2]}}
+    get:
+      operationId: font
+      tags: [platform]
+      summary: Self-hosted font of the branding font list
+      description: Sends `Access-Control-Allow-Origin *` (the admin preview iframe has an opaque origin) and immutable caching.
+      security: []
+      responses:
+        '200':
+          description: The font.
+          content:
+            font/woff2:
+              schema: {type: string, contentMediaType: font/woff2}
+        '404':
+          description: Not a listed font file.
+          content:
+            text/plain:
+              schema: {type: string}
+
+  /platform/admin/tenants:
+    get:
+      operationId: listTenants
+      tags: [platform-tenants]
+      summary: List tenants
+      description: |
+        Platform admin only (admin of the default tenant, `aud` = its issuer:
+        `POST /t/{default}/auth/login` without `client_id`). A `tenant:create`
+        service token gets 403. SMTP passwords are never shown.
+      security:
+        - userToken: []
+      responses:
+        '200':
+          description: All tenants.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Tenant'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/ServerError'}
+    post:
+      operationId: createTenant
+      tags: [platform-tenants]
+      summary: Create a tenant
+      description: A platform admin or a `tenant:create` service token. `name` defaults to the slug.
+      security: &platformAdminOrCreator
+        - userToken: []
+        - serviceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slug]
+              properties:
+                slug: {$ref: '#/components/schemas/TenantSlug'}
+                name: {type: string}
+            example: {slug: my-app, name: My App}
+      responses:
+        '201':
+          description: The tenant.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Tenant'}
+        '400':
+          description: Missing or invalid slug, or invalid JSON (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409':
+          description: Slug taken (`conflict`, "tenant slug already exists").
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /platform/admin/tenants/import:
+    post:
+      operationId: importTenant
+      tags: [platform-tenants]
+      summary: Import a full tenant configuration
+      description: |
+        A platform admin or a `tenant:create` service token. Creates the
+        tenant with users, clients, segments, contacts, mails, campaigns and
+        branding in one go (the shape `GET .../export` writes).
+
+        - `users[].email_verified` restores whether the user proved the email;
+          only verified users take a Google sign-in by email. Without it
+          (exports from before #430) `admin` users import as verified, others
+          as unverified.
+        - Campaigns name their mail by `mail_slug`. The legacy
+          `subject`/`html_body`/`from_name`/`from_email` fields are still
+          accepted for older exports.
+        - `"public": true` imports a public client (PKCE, no secret, none
+          minted); a public client that carries `secret` or `secret_hash` is
+          rejected. Exports from before 2026-10-21 lack `public`: re-export
+          instead of importing them.
+        - An imported tenant is never the platform tenant: every client is
+          stored with `can_create_tenants` false and each dropped flag is named
+          in `warnings`, as are skipped contacts (invalid attributes; import
+          applies the attribute limits of lead capture but not the link rule).
+          `warnings` is omitted when empty.
+        - `migration` exports carry sealed secrets; an instance with the same
+          instance key restores them.
+
+        Audit entry `tenant_import`.
+      security: *platformAdminOrCreator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TenantImport'}
+      responses:
+        '201':
+          description: The new tenant and its clients (with secrets, shown once).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TenantImportResult'}
+        '400':
+          description: Missing or invalid slug, invalid users, invalid branding, or invalid JSON (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409':
+          description: Slug taken (`conflict`, "tenant slug already exists").
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /platform/admin/tenants/import-batch:
+    post:
+      operationId: importTenantBatch
+      tags: [platform-tenants]
+      summary: Import several tenants
+      description: |
+        The body is an array of import configurations. Each entry is imported
+        on its own: one failure does not stop the others. Every failed entry
+        reads `"error": "import failed"`; the reason is not returned. The batch
+        skips the user and branding validation of a single import. An existing
+        slug is skipped; its `tenant_id` is shown only to a platform admin, a
+        `tenant:create` service token gets `slug` and `skipped` without it.
+      security: *platformAdminOrCreator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items: {$ref: '#/components/schemas/TenantImport'}
+      responses:
+        '201':
+          description: One result per entry, in order.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/BatchImportEntry'}
+              example:
+                - {tenant_id: 1d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a, slug: app-1, clients: []}
+                - {slug: app-2, skipped: true, tenant_id: 2e3f4a5b-6c7d-4e8f-9a0b-1c2d3e4f5a6b}
+                - {slug: app-3, error: import failed}
+        '400':
+          description: Body is not a JSON array (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+
+  /platform/admin/tenants/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getTenant
+      tags: [platform-tenants]
+      summary: Get a tenant
+      description: Platform admin only; service tokens get 403. The SMTP password is redacted.
+      security:
+        - userToken: []
+      responses:
+        '200':
+          description: The tenant.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Tenant'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      operationId: updateTenant
+      tags: [platform-tenants]
+      summary: Update a tenant's name, registration and SMTP settings
+      description: |
+        Platform admin only. Every field is optional; an omitted field keeps
+        its stored value. The `smtp` keys are the ones GET and import use.
+        Inside `smtp`, `""` clears a field, except `smtp_password`: an empty
+        or omitted password keeps the stored one. `smtp_rate_ms` 0 keeps the
+        stored rate. An unknown key inside `smtp` (such as the unprefixed
+        `host` of older clients) and an `smtp` block that fails validation
+        (port `25` with a host set) answer 400 before anything is written.
+      security:
+        - userToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string}
+                registration_enabled: {type: boolean}
+                smtp: {$ref: '#/components/schemas/SMTPSettings'}
+            example:
+              name: My App
+              registration_enabled: true
+              smtp: {smtp_host: smtp.example.com, smtp_port: "587", smtp_user: user, smtp_password: new-pass, smtp_from: hello@example.com, smtp_from_name: My App, smtp_transactional_from: no-reply@example.com, smtp_transactional_from_name: My App, smtp_rate_ms: 1000}
+      responses:
+        '200':
+          description: The tenant, SMTP password redacted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Tenant'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/ServerError'}
+    delete:
+      operationId: deleteTenant
+      tags: [platform-tenants]
+      summary: Delete a tenant and all its data
+      description: Platform admin only. Cascades to every row of the tenant, its sessions and its attachment objects in S3. The platform tenant cannot be deleted (409).
+      security:
+        - userToken: []
+      responses:
+        '200': {$ref: '#/components/responses/Deleted'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The platform tenant (`conflict`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /platform/admin/tenants/{id}/export:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: exportTenant
+      tags: [platform-tenants]
+      summary: Export a tenant's configuration
+      description: |
+        Platform admin only; service tokens never extract tenant data.
+        `mode=seed` (default) leaves out the SMTP password, user password
+        hashes, client secrets, sent campaigns and contact history.
+        `mode=migration` includes them, the secrets sealed with the instance
+        key, so an import on an instance with the same key restores them. SSO
+        sessions are never exported. Audit entry `tenant_export`.
+      security:
+        - userToken: []
+      parameters:
+        - {name: mode, in: query, schema: {type: string, enum: [seed, migration], default: seed}}
+      responses:
+        '200':
+          description: The configuration, in the import shape.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TenantImport'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+# -------------------------------------------------------------------- webhooks
+webhooks:
+  flowWebhook:
+    post: &flowWebhookOperation
+      operationId: flowWebhookPost
+      tags: [flows]
+      summary: Outbound call of a flow `webhook` step
+      description: |
+        A flow step `webhook: <url>` makes Launch Kit call `<url>` for each
+        enrolled contact. Optional step keys: `method` (`POST` default, `PUT`,
+        `PATCH`) and `body`, a map of scalar values whose placeholders
+        (`{{user.email}}`, `{{user.name}}`, `{{user.property(<key>)}}`,
+        `{{user.<key>}}`, `{{user.attr(<key>)}}`) render per contact; a
+        missing value renders empty, values are inserted verbatim and
+        JSON-encoded. See the flow grammar in docs/api.md.
+
+        The request carries `Content-Type: application/json` and the rendered
+        body as a JSON object of strings (`{}` without `body`). Private and
+        internal addresses are refused, also after DNS resolution and
+        redirects. Timeout 10 s per attempt.
+
+        Any 2xx counts as success. Otherwise up to 4 attempts in total, on
+        later executor ticks with backoff 1 s, 2 s, 4 s (capped at 5 min);
+        other enrollments are not held up. After the last failed attempt the
+        step still advances, so the following steps run. Every attempt is
+        logged (host, status, attempt, error) in `flow_webhook_log`.
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WebhookBody'}
+            example: {email: alice@example.com, score: "72"}
+      responses:
+        '2XX':
+          description: Success; the enrollment moves to the next step. The response body is ignored.
+        default:
+          description: Failure; retried as described above.
+    put:
+      <<: *flowWebhookOperation
+      operationId: flowWebhookPut
+      summary: Outbound call of a flow `webhook` step with `method PUT`
+    patch:
+      <<: *flowWebhookOperation
+      operationId: flowWebhookPatch
+      summary: Outbound call of a flow `webhook` step with `method PATCH`
+
+# -------------------------------------------------------------------- components
+components:
+  securitySchemes:
+    userToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        RS256 access token of a user, from `POST /login`, the authorization
+        code flow or a refresh. Admin endpoints accept only an admin's token
+        whose only audience is the tenant issuer (`aud` = `iss`, from `POST
+        /login` without `client_id`); an app token (`aud` = client id) gets 401
+        `invalid_token`. Platform admins (admins of the default tenant) may
+        call every tenant's admin endpoints. ID tokens are refused everywhere
+        with 401.
+    serviceToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Access token from the `client_credentials` grant (`type:
+        client_credentials`, no user). It acts only on its own tenant: the
+        marketing admin APIs, branding and `/events`. It gets 403
+        `insufficient_scope` on user endpoints and the IAM admin APIs. A
+        platform-tenant client with `can_create_tenants` gets `caps:
+        ["tenant:create"]`, which allows creating and importing tenants.
+    clientBasic:
+      type: http
+      scheme: basic
+      description: '`client_id` and `client_secret` of a confidential client as HTTP Basic credentials (client_secret_basic). The same values may come as form fields instead (client_secret_post).'
+
+  parameters:
+    Slug:
+      name: slug
+      in: path
+      required: true
+      description: Tenant slug.
+      schema: {$ref: '#/components/schemas/TenantSlug'}
+    Id:
+      name: id
+      in: path
+      required: true
+      description: Resource id, a lowercase UUID. Anything else answers 400 `invalid_request`.
+      schema: {type: string, format: uuid}
+    PathToken:
+      name: token
+      in: path
+      required: true
+      description: One-time token from a mail link.
+      schema: {type: string}
+    ContactId:
+      name: contactId
+      in: path
+      required: true
+      schema: {type: string}
+    MailSlug:
+      name: mailSlug
+      in: path
+      required: true
+      description: Slug of the mail the link or pixel sits in.
+      schema: {type: string}
+
+  headers:
+    RetryAfter:
+      description: Seconds until the bucket refills.
+      schema: {type: integer}
+    Location:
+      description: Redirect target.
+      schema: {type: string}
+    CacheControlNoStore:
+      description: '`no-store`'
+      schema: {type: string, const: no-store}
+
+  responses:
+    BadRequest:
+      description: Bad input — a malformed id in the path, an invalid body, or a body field naming a resource that does not exist (`invalid_request`).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {error: invalid_request, error_description: invalid contact id format}
+    Unauthorized:
+      description: Missing, invalid or expired token, an ID token, or an app token on an admin API (`invalid_token`).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {error: invalid_token, error_description: invalid or expired token}
+    Forbidden:
+      description: Valid token without the right — wrong role, service token on a user-only endpoint, token of another tenant (`insufficient_scope`).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {error: insufficient_scope, error_description: admin role required}
+    NotFound:
+      description: The resource named in the path does not exist (`not_found`).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {error: not_found, error_description: contact not found}
+    MethodNotAllowed:
+      description: Method not supported on the path (`method_not_allowed` on admin endpoints, `invalid_request` elsewhere).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {error: method_not_allowed, error_description: method not allowed}
+    Conflict:
+      description: Duplicate name, slug or email, or a resource blocked by its state (`conflict`).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {error: conflict, error_description: client changed concurrently}
+    PayloadTooLarge:
+      description: Body over the limit, 1 MB for JSON (`invalid_request`).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {error: invalid_request, error_description: request body too large}
+    ServerError:
+      description: Store or internal failure (`server_error`).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {error: server_error, error_description: failed to load tenant keys}
+    TooManyRequests:
+      description: Over the rate limit (`too_many_requests`). Limits per path are in docs/api.md.
+      headers:
+        Retry-After: {$ref: '#/components/headers/RetryAfter'}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {error: too_many_requests, error_description: rate limit exceeded}
+    TooManyRequestsHtml:
+      description: Over the rate limit. Browser requests (`Accept text/html` or a urlencoded form) get the German page "Bitte kurz warten", others JSON `too_many_requests`.
+      headers:
+        Retry-After: {$ref: '#/components/headers/RetryAfter'}
+      content:
+        text/html:
+          schema: {type: string}
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Deleted:
+      description: Deleted.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              status: {type: string, const: deleted}
+    Preflight:
+      description: No content; CORS headers set.
+      headers:
+        Access-Control-Allow-Origin:
+          schema: {type: string, const: '*'}
+        Access-Control-Allow-Methods:
+          schema: {type: string}
+
+  schemas:
+    # ---- errors and small shapes
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: snake_case code, e.g. `invalid_request`, `invalid_token`, `insufficient_scope`, `not_found`, `method_not_allowed`, `conflict`, `server_error`, `too_many_requests`, or an RFC 6749 / OIDC code on the OAuth endpoints.
+        error_description:
+          type: string
+          description: Human-readable sentence.
+    ErrorWithFields:
+      allOf:
+        - $ref: '#/components/schemas/Error'
+        - type: object
+          properties:
+            fields:
+              type: array
+              items:
+                type: object
+                properties:
+                  field: {type: string, examples: [theme.primary]}
+                  message: {type: string}
+    ErrorWithSlugs:
+      allOf:
+        - $ref: '#/components/schemas/Error'
+        - type: object
+          properties:
+            slugs:
+              type: array
+              description: Mail slugs named by `send` steps that the tenant lacks.
+              items: {type: string}
+    ErrorWithFlowIds:
+      allOf:
+        - $ref: '#/components/schemas/Error'
+        - type: object
+          properties:
+            flow_ids:
+              type: array
+              description: Active or paused flows that send the mail.
+              items: {type: string, format: uuid}
+    ErrorWithSegments:
+      allOf:
+        - $ref: '#/components/schemas/Error'
+        - type: object
+          properties:
+            segments:
+              type: array
+              description: Segments that send the mail as their confirmation mail.
+              items: {type: string}
+    StatusOk:
+      type: object
+      properties:
+        status: {type: string, const: ok}
+    PasswordJson:
+      type: object
+      required: [password]
+      properties:
+        password: {type: string, minLength: 8, description: '8 to 72 bytes.'}
+    PasswordForm:
+      type: object
+      required: [password, confirm]
+      properties:
+        password: {type: string, minLength: 8, description: '8 to 72 bytes.'}
+        confirm: {type: string, description: 'Must equal `password`.'}
+        name: {type: string, description: 'Sign-up only (`/verify-email/{token}`): the account name, 1 to 200 bytes after trimming.'}
+
+    # ---- IAM
+    User:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        email: {type: string, format: email}
+        name: {type: string}
+        role: {type: string, enum: [user, admin]}
+        created_at: {type: string, format: date-time}
+      example: {id: 8a3f1c2e-4b5d-4e6f-9a0b-1c2d3e4f5a6b, tenant_id: 0b9e7a52-6f1d-4c3e-9a8b-2d4f6e8a0c1b, email: user@example.com, name: Jane Doe, role: user, created_at: '2025-01-15T10:00:00Z'}
+    UserInfo:
+      type: object
+      properties:
+        sub: {type: string, format: uuid}
+        email: {type: string}
+        email_verified: {type: boolean, description: 'True once the user proved they own `email` (hosted sign-up, password reset, Google sign-in with a verified address). Read at request time.'}
+        name: {type: string}
+        role: {type: string}
+    TokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token: {type: string, description: 'RS256 JWT; claims in docs/api.md.'}
+        token_type: {type: string, const: Bearer}
+        expires_in: {type: integer, const: 3600}
+        refresh_token: {type: string, description: 'Opaque; 30 days unless bound to an SSO session.'}
+        id_token: {type: string, description: 'RS256 JWT with `nonce`, `auth_time`, `email_verified` and `token_use=id`.'}
+    Discovery:
+      type: object
+      properties:
+        issuer: {type: string, examples: ['http://localhost:8080/t/my-app']}
+        authorization_endpoint: {type: string}
+        token_endpoint: {type: string}
+        userinfo_endpoint: {type: string}
+        jwks_uri: {type: string}
+        revocation_endpoint: {type: string}
+        end_session_endpoint: {type: string}
+        registration_endpoint: {type: string}
+        scopes_supported: {type: array, items: {type: string}, examples: [[openid, profile, email]]}
+        response_types_supported: {type: array, items: {type: string}, examples: [[code]]}
+        grant_types_supported: {type: array, items: {type: string}, examples: [[authorization_code, refresh_token, client_credentials]]}
+        subject_types_supported: {type: array, items: {type: string}, examples: [[public]]}
+        id_token_signing_alg_values_supported: {type: array, items: {type: string}, examples: [[RS256]]}
+        token_endpoint_auth_methods_supported: {type: array, items: {type: string}, examples: [[client_secret_post, client_secret_basic, none]]}
+        code_challenge_methods_supported: {type: array, items: {type: string}, examples: [[S256]]}
+        claims_supported: {type: array, items: {type: string}, examples: [[sub, email, email_verified, name, role]]}
+    JWKS:
+      type: object
+      properties:
+        keys:
+          type: array
+          items:
+            type: object
+            properties:
+              kty: {type: string, const: RSA}
+              kid: {type: string}
+              use: {type: string}
+              alg: {type: string}
+              n: {type: string}
+              e: {type: string}
+    RedirectURIs:
+      type: array
+      description: Exact URIs; each must follow the URI rule of `POST /clients`.
+      items: {type: string}
+    Client:
+      type: object
+      properties:
+        client_id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        name: {type: string}
+        redirect_uris: {$ref: '#/components/schemas/RedirectURIs'}
+        public: {type: boolean, description: 'No secret; PKCE mandatory.'}
+        can_create_tenants: {type: boolean}
+        can_use_admin_api: {type: boolean, description: 'Service tokens of this client may call the tenant''s marketing and branding admin API.'}
+        post_logout_redirect_uris: {$ref: '#/components/schemas/RedirectURIs'}
+        created_at: {type: string, format: date-time}
+    ClientWithSecret:
+      allOf:
+        - $ref: '#/components/schemas/Client'
+        - type: object
+          properties:
+            client_secret: {type: string, description: 'Only after a public client turned confidential; shown once.'}
+    ClientCreate:
+      type: object
+      required: [name, redirect_uris]
+      properties:
+        name: {type: string, minLength: 1}
+        redirect_uris:
+          allOf:
+            - $ref: '#/components/schemas/RedirectURIs'
+            - minItems: 1
+        post_logout_redirect_uris: {$ref: '#/components/schemas/RedirectURIs'}
+        public: {type: boolean, default: false}
+        can_create_tenants: {type: boolean, default: false, description: 'Confidential clients in the platform tenant only.'}
+        can_use_admin_api: {type: boolean, default: false, description: 'Confidential clients only. Lets the client''s service tokens call the tenant''s marketing and branding admin API. Checked on every request, so turning it off stops tokens already issued.'}
+      example: {name: My SPA, redirect_uris: ['http://localhost:4000/callback'], post_logout_redirect_uris: ['http://localhost:4000/logged-out'], public: false, can_create_tenants: false}
+    ClientCreated:
+      type: object
+      properties:
+        client_id: {type: string, format: uuid}
+        client_secret: {type: string, description: 'Shown only here; absent for public clients.'}
+        name: {type: string}
+        redirect_uris: {$ref: '#/components/schemas/RedirectURIs'}
+        public: {type: boolean, description: 'Present only when true.'}
+        can_create_tenants: {type: boolean}
+        can_use_admin_api: {type: boolean}
+        post_logout_redirect_uris: {$ref: '#/components/schemas/RedirectURIs'}
+    ClientUpdate:
+      type: object
+      description: Every field optional; omitted fields stay unchanged.
+      properties:
+        name: {type: string}
+        redirect_uris:
+          allOf:
+            - $ref: '#/components/schemas/RedirectURIs'
+            - minItems: 1
+        post_logout_redirect_uris: {$ref: '#/components/schemas/RedirectURIs'}
+        public: {type: boolean}
+        can_create_tenants: {type: boolean}
+        can_use_admin_api: {type: boolean, description: 'Confidential clients only; turning a client public drops it (audit `client_capability_change`).'}
+    ClientSecret:
+      type: object
+      properties:
+        client_id: {type: string, format: uuid}
+        client_secret: {type: string}
+
+    # ---- branding
+    Theme:
+      type: object
+      description: |
+        Role → value. Colors (`primary`, `primary-hover`, `bg`, `surface`,
+        `text`, `muted`, `border`, `danger`) as hex, `rgb()`, `hsl()` or
+        `oklch()`; `radius` in `px` or `rem`; `font-sans`, `font-display` one
+        of `Inter`, `Nunito`, `Space Grotesk`, `IBM Plex Sans`, `Barlow`,
+        `Barlow Condensed` (headings only), else `system-ui`.
+      propertyNames:
+        enum: [primary, primary-hover, bg, surface, text, muted, border, danger, radius, font-sans, font-display]
+      additionalProperties: {type: string}
+      example: {primary: '#0f6b5c', font-sans: Inter}
+    BrandingSettings:
+      type: object
+      properties:
+        app_name: {type: string, maxLength: 60, description: 'Empty means the tenant name.'}
+        theme: {$ref: '#/components/schemas/Theme'}
+        imprint_url: {type: string, description: '`https://` or empty.'}
+        privacy_url: {type: string, description: '`https://` or empty.'}
+    Branding:
+      allOf:
+        - $ref: '#/components/schemas/BrandingSettings'
+        - type: object
+          properties:
+            logo_url: {type: string, description: 'Empty without a logo.'}
+            version: {type: integer, description: 'Grows with every change.'}
+            warnings: {type: array, items: {type: string}, description: 'Only after PUT.'}
+      example: {app_name: Kanban, theme: {primary: '#0f6b5c', font-sans: Inter}, imprint_url: 'https://example.com/impressum', privacy_url: '', logo_url: '/t/kanban/auth/logo?v=3', version: 3}
+
+    # ---- marketing
+    Attributes:
+      type: object
+      description: Contact attributes, readable as `{{.Attr.<key>}}` and `user.attr(<key>)`.
+      additionalProperties: {type: string}
+    Contact:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        email: {type: string}
+        name: {type: string}
+        user_id: {type: [string, 'null'], description: 'The IAM user created from the invite.'}
+        unsubscribed: {type: boolean}
+        consent_source: {type: string, examples: [api, lead_capture, lead_capture_double_opt_in, import]}
+        consent_at: {type: string, format: date-time}
+        created_at: {type: string, format: date-time}
+        attributes: {$ref: '#/components/schemas/Attributes'}
+        segments:
+          type: array
+          items: {$ref: '#/components/schemas/Segment'}
+      example: {id: 9b8c7d6e-5f4a-4b3c-8d2e-1f0a9b8c7d6e, tenant_id: 0b9e7a52-6f1d-4c3e-9a8b-2d4f6e8a0c1b, email: alice@example.com, name: Alice, unsubscribed: false, consent_source: api, consent_at: '2025-01-15T10:00:00Z', created_at: '2025-01-15T10:00:00Z', attributes: {score: "72"}, segments: [{id: 5f0c6c38-3c56-4a8e-9d6f-1b2a3c4d5e6f, name: newsletter}]}
+    ContactCreated:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        email: {type: string}
+        name: {type: string}
+        unsubscribed: {type: boolean}
+        invite_token: {type: string, description: 'For `/auth/activate/{token}`.'}
+        consent_source: {type: string, const: api}
+        consent_at: {type: string, format: date-time}
+        created_at: {type: string, format: date-time}
+    ContactImport:
+      type: object
+      required: [email]
+      properties:
+        email: {type: string}
+        name: {type: string}
+        segments:
+          type: array
+          description: Segment UUIDs, not names.
+          items: {type: string, format: uuid}
+    Segment:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        name: {type: string}
+        description: {type: string}
+        confirm_mail_slug: {type: string}
+        confirm_locale: {type: string, enum: [de, en]}
+        confirm_page_url: {type: string}
+        contact_count: {type: integer, description: 'Omitted when 0.'}
+        created_at: {type: string, format: date-time}
+    SegmentWrite:
+      type: object
+      properties:
+        name: {type: string, description: 'Required on create; unique per tenant.'}
+        description: {type: string}
+        confirm_mail_slug:
+          type: string
+          description: Slug of the mail lead capture sends to confirm. Empty (default) turns double opt-in off. Must name a mail of the same tenant whose `html_body` contains `{{.ConfirmURL}}`.
+        confirm_locale:
+          type: string
+          enum: [de, en]
+          default: de
+          description: Language of the confirmation pages.
+        confirm_page_url:
+          type: string
+          maxLength: 2048
+          description: |
+            Optional: the tenant's own confirmation page. The mail then links to
+            `{confirm_page_url}#t={token}` instead of the hosted page, and the
+            page confirms via `POST /public/confirm`. Needs `confirm_mail_slug`.
+            Absolute `https` URL with a host, at most 2048 characters, a query
+            string allowed; no fragment, no user info, printable ASCII only
+            without `"'<>\`{}|^` (international hosts as punycode). Empty
+            (default) keeps the hosted pages.
+    Mail:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        slug: {type: string}
+        subject: {type: string}
+        html_body: {type: string, description: 'Go template; variables in docs/api.md.'}
+        from_name: {type: string}
+        from_email: {type: string}
+        attachment_ids: {type: array, items: {type: string, format: uuid}}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+      example: {id: 3c9d2e1f-5a6b-4c7d-8e9f-0a1b2c3d4e5f, tenant_id: 0b9e7a52-6f1d-4c3e-9a8b-2d4f6e8a0c1b, slug: welcome, subject: Welcome!, html_body: '<h1>Hello {{.Name}}</h1>', from_name: Example, from_email: hello@example.com, created_at: '2025-01-15T10:00:00Z', updated_at: '2025-01-15T10:00:00Z'}
+    MailWrite:
+      type: object
+      properties:
+        slug: {type: string, pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$', maxLength: 64, description: 'Unique per tenant.'}
+        subject: {type: string}
+        html_body: {type: string}
+        from_name: {type: string}
+        from_email: {type: string}
+        attachment_ids: {type: array, items: {type: string, format: uuid}}
+    CampaignStats:
+      type: object
+      properties:
+        total: {type: integer}
+        queued: {type: integer}
+        sent: {type: integer}
+        failed: {type: integer}
+        opened: {type: integer}
+        tracking_consented:
+          type: integer
+          description: |
+            Recipients with status `sent` whose contact holds the property
+            `tracking_consent=true` now. An open is recorded only when the
+            contact holds it when the pixel loads, so the admin UI shows the
+            open rate as `opened / tracking_consented` and no rate when it is 0.
+            The count uses the current value, so opens recorded before the
+            consent gate (#330) or before a withdrawal can make `opened`
+            exceed it.
+    CampaignSummary:
+      allOf:
+        - type: object
+          properties:
+            id: {type: string, format: uuid}
+            mail_id: {type: string, format: uuid}
+            subject: {type: string}
+            from_name: {type: string}
+            from_email: {type: string}
+            status: {type: string, enum: [draft, sending, sent]}
+            sent_at: {type: string, format: date-time}
+            created_at: {type: string, format: date-time}
+        - $ref: '#/components/schemas/CampaignStats'
+    Campaign:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        mail_id: {type: string, format: uuid}
+        mail: {$ref: '#/components/schemas/Mail'}
+        mail_snapshot:
+          $ref: '#/components/schemas/Mail'
+          description: The content delivered, captured at send time.
+        status: {type: string, enum: [draft, sending, sent]}
+        sent_at: {type: string, format: date-time}
+        created_at: {type: string, format: date-time}
+        segment_ids: {type: array, items: {type: string, format: uuid}}
+    Attachment:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        s3_key: {type: string}
+        filename: {type: string}
+        content_type: {type: string}
+        size_bytes: {type: integer, format: int64}
+        created_at: {type: string, format: date-time}
+    FlowWrite:
+      type: object
+      required: [yaml_definition]
+      properties:
+        yaml_definition: {type: string, description: 'Flow YAML (grammar in docs/api.md).'}
+        description: {type: string}
+    Flow:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        name: {type: string, description: 'The `flow` key of the YAML; unique per tenant.'}
+        description: {type: string}
+        trigger_event: {type: string, description: '`segment_added:<name>`, `signup`, `purchase`, `win_back` or `custom:<name>`.'}
+        trigger_segment_id: {type: string, format: uuid}
+        yaml_definition: {type: string}
+        status: {type: string, enum: [draft, active, paused]}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        enrollment_count: {type: integer}
+      example:
+        id: 4d5e6f7a-8b9c-4d0e-9f1a-2b3c4d5e6f7a
+        tenant_id: 0b9e7a52-6f1d-4c3e-9a8b-2d4f6e8a0c1b
+        name: welcome-series
+        description: 3-day onboarding
+        trigger_event: segment_added:newsletter
+        trigger_segment_id: 5f0c6c38-3c56-4a8e-9d6f-1b2a3c4d5e6f
+        yaml_definition: "flow: welcome-series\ntrigger: segment.added(newsletter)\nsteps:\n  - send: welcome-mail\n  - wait: 3d\n  - send: tips-mail\n"
+        status: draft
+        created_at: '2025-01-15T10:00:00Z'
+        updated_at: '2025-01-15T10:00:00Z'
+    FlowEnrollment:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        flow_id: {type: string, format: uuid}
+        contact_id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        current_step: {type: integer}
+        status: {type: string, enum: [active, completed, stopped, failed]}
+        enrolled_at: {type: string, format: date-time}
+        next_run_at: {type: string, format: date-time}
+        completed_at: {type: string, format: date-time}
+        journey_chain: {type: string, description: 'Comma-separated flow names, for `goto` cycle detection.'}
+        webhook_attempt: {type: integer}
+        step_attempt: {type: integer}
+    Notification:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        contact_id: {type: string, format: uuid}
+        team: {type: string}
+        message: {type: string}
+        created_at: {type: string, format: date-time}
+    CapturedMail:
+      type: object
+      properties:
+        tenant_id: {type: string}
+        to: {type: string}
+        subject: {type: string}
+        body: {type: string}
+        headers: {type: object, additionalProperties: {type: string}}
+        sent_at: {type: string, format: date-time}
+    WebhookBody:
+      type: object
+      description: The step's `body` map with placeholders rendered; `{}` without a body.
+      additionalProperties: {type: string}
+
+    # ---- platform
+    TenantSlug:
+      type: string
+      pattern: '^[a-z0-9][a-z0-9-]{0,62}$'
+      examples: [my-app]
+    SMTPSettings:
+      type: object
+      description: Inside PUT, `""` clears a field except `smtp_password` (empty keeps it) and `smtp_rate_ms` 0 keeps the rate. Unknown keys answer 400.
+      additionalProperties: false
+      properties:
+        smtp_host: {type: string}
+        smtp_port: {type: string, examples: ['587']}
+        smtp_user: {type: string}
+        smtp_password: {type: string, description: 'Write-only; never returned (except sealed in migration exports).'}
+        smtp_from: {type: string}
+        smtp_from_name: {type: string}
+        smtp_transactional_from: {type: string, description: 'Sender for password reset and activation mails; falls back to `smtp_from`.'}
+        smtp_transactional_from_name: {type: string}
+        smtp_rate_ms: {type: integer, description: 'Pause between campaign mails.'}
+    Tenant:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        slug: {$ref: '#/components/schemas/TenantSlug'}
+        name: {type: string}
+        registration_enabled: {type: boolean}
+        smtp: {$ref: '#/components/schemas/SMTPSettings'}
+        created_at: {type: string, format: date-time}
+      example: {id: 0b9e7a52-6f1d-4c3e-9a8b-2d4f6e8a0c1b, slug: my-app, name: My App, registration_enabled: true, smtp: {smtp_host: smtp.example.com, smtp_port: '587'}, created_at: '2025-01-15T10:00:00Z'}
+    TenantImport:
+      type: object
+      required: [slug]
+      properties:
+        slug: {$ref: '#/components/schemas/TenantSlug'}
+        name: {type: string}
+        registration_enabled: {type: boolean}
+        smtp: {$ref: '#/components/schemas/SMTPSettings'}
+        admin:
+          type: object
+          properties:
+            email: {type: string}
+            password: {type: string}
+        users:
+          type: array
+          items:
+            type: object
+            properties:
+              email: {type: string}
+              name: {type: string}
+              role: {type: string}
+              password: {type: string}
+              password_hash: {type: string, description: 'Sealed hash from a migration export.'}
+              email_verified: {type: boolean}
+        clients:
+          type: array
+          items:
+            type: object
+            properties:
+              client_id: {type: string}
+              secret: {type: string}
+              secret_hash: {type: string, description: 'Sealed hash from a migration export.'}
+              name: {type: string}
+              redirect_uris: {type: array, items: {type: string}}
+              public: {type: boolean}
+              can_create_tenants: {type: boolean, description: 'Always dropped on import (warning).'}
+              can_use_admin_api: {type: boolean, description: 'Kept; dropped with a warning on a public client.'}
+              post_logout_redirect_uris: {type: array, items: {type: string}}
+        segments:
+          type: array
+          items:
+            type: object
+            properties:
+              name: {type: string}
+              description: {type: string}
+              confirm_mail_slug: {type: string}
+              confirm_locale: {type: string}
+              confirm_page_url: {type: string}
+        contacts:
+          type: array
+          items:
+            type: object
+            properties:
+              email: {type: string}
+              name: {type: string}
+              segments: {type: array, items: {type: string}, description: 'Segment names.'}
+              consent_source: {type: string}
+              unsubscribed: {type: boolean}
+              consent_at: {type: string, format: date-time}
+              created_at: {type: string, format: date-time}
+              invite_token: {type: string}
+              attributes: {$ref: '#/components/schemas/Attributes'}
+        mails:
+          type: array
+          items:
+            type: object
+            properties:
+              slug: {type: string}
+              subject: {type: string}
+              html_body: {type: string}
+              from_name: {type: string}
+              from_email: {type: string}
+              attachment_ids: {type: array, items: {type: string}}
+              created_at: {type: string, format: date-time}
+        campaigns:
+          type: array
+          items:
+            type: object
+            properties:
+              mail_slug: {type: string}
+              segments: {type: array, items: {type: string}, description: 'Segment names.'}
+              status: {type: string}
+              sent_at: {type: string, format: date-time}
+              created_at: {type: string, format: date-time}
+              recipients:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    contact_email: {type: string}
+                    status: {type: string}
+                    error_message: {type: string}
+                    sent_at: {type: string, format: date-time}
+                    opened_at: {type: string, format: date-time}
+              subject: {type: string, description: 'Legacy.'}
+              html_body: {type: string, description: 'Legacy.'}
+              from_name: {type: string, description: 'Legacy.'}
+              from_email: {type: string, description: 'Legacy.'}
+        branding:
+          type: object
+          properties:
+            app_name: {type: string}
+            theme: {$ref: '#/components/schemas/Theme'}
+            imprint_url: {type: string}
+            privacy_url: {type: string}
+            logo_base64: {type: string}
+            logo_type: {type: string}
+      example:
+        slug: my-app
+        name: My App
+        registration_enabled: true
+        smtp: {smtp_host: smtp.example.com, smtp_port: '587', smtp_user: user, smtp_password: pass, smtp_from: hello@example.com, smtp_from_name: My App}
+        admin: {email: admin@example.com, password: change-me}
+        users:
+          - {email: alice@example.com, name: Alice, role: member, password: alice1234, email_verified: true}
+        clients:
+          - {name: My SPA, redirect_uris: ['https://app.example.com/callback'], public: true}
+          - {name: My Backend, redirect_uris: ['https://api.example.com/callback']}
+        segments:
+          - {name: newsletter, description: 'Subscribers'}
+          - {name: free-de, description: '', confirm_mail_slug: confirm-de, confirm_locale: de}
+        contacts:
+          - {email: bob@example.com, name: Bob, segments: [newsletter], consent_source: import, attributes: {score: '72'}}
+        mails:
+          - {slug: welcome, subject: Welcome!, html_body: '<h1>Hi {{.Name}}</h1>', from_name: My App, from_email: hello@example.com}
+        campaigns:
+          - {mail_slug: welcome, segments: [newsletter], status: draft}
+    ImportedClient:
+      type: object
+      properties:
+        name: {type: string}
+        client_id: {type: string}
+        client_secret: {type: string, description: 'Empty for public clients.'}
+        redirect_uris: {type: array, items: {type: string}}
+    TenantImportResult:
+      type: object
+      properties:
+        tenant_id: {type: string, format: uuid}
+        slug: {type: string}
+        clients:
+          type: array
+          items: {$ref: '#/components/schemas/ImportedClient'}
+        warnings:
+          type: array
+          items: {type: string}
+      example: {tenant_id: 1d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a, slug: my-app, clients: [{name: My SPA, client_id: 6e7f8a9b-0c1d-4e2f-8a3b-4c5d6e7f8a9b, client_secret: '', redirect_uris: ['https://app.example.com/callback']}], warnings: ['dropped can_create_tenants from client "Ops" (ops-m2m): imported tenants cannot create tenants']}
+    BatchImportEntry:
+      type: object
+      properties:
+        tenant_id: {type: string, format: uuid}
+        slug: {type: string}
+        clients:
+          type: array
+          items: {$ref: '#/components/schemas/ImportedClient'}
+        warnings: {type: array, items: {type: string}}
+        skipped: {type: boolean}
+        error: {type: string, const: import failed}

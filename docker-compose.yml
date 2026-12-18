@@ -1,0 +1,83 @@
+services:
+  launch-kit:
+    build:
+      context: ./backend
+      args:
+        COMMIT: "${COMMIT:-dev}"
+    image: ghcr.io/solytics/launch-kit:latest
+    volumes:
+      - launch-kit-data:/data
+    environment:
+      PORT: "${PORT}"
+      ISSUER_URL: "${ISSUER_URL}"
+      CORS_ORIGINS: "${CORS_ORIGINS}"
+      ADMIN_EMAIL: "${ADMIN_EMAIL}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD}"
+      SIGNING_KEY: "${SIGNING_KEY:-}"
+      DEV_MODE: "${DEV_MODE:-}"
+      DEFAULT_TENANT: "${DEFAULT_TENANT}"
+      DEFAULT_TENANT_REGISTRATION: "${DEFAULT_TENANT_REGISTRATION:-}"
+      TENANT_CONFIG: "${TENANT_CONFIG:-}"
+      SMTP_HOST: "${SMTP_HOST:-}"
+      SMTP_PORT: "${SMTP_PORT:-587}"
+      SMTP_USER: "${SMTP_USER:-}"
+      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+      SMTP_FROM: "${SMTP_FROM:-}"
+      SMTP_FROM_NAME: "${SMTP_FROM_NAME:-launch-kit}"
+      SMTP_ENCRYPTION_KEY: "${SMTP_ENCRYPTION_KEY:-}"
+      KEY_ENCRYPTION_KEY: "${KEY_ENCRYPTION_KEY:-}"
+      SMTP_RATE_MS: "${SMTP_RATE_MS:-100}"
+      GOOGLE_OAUTH_CLIENT_ID: "${GOOGLE_OAUTH_CLIENT_ID:-}"
+      GOOGLE_OAUTH_CLIENT_SECRET: "${GOOGLE_OAUTH_CLIENT_SECRET:-}"
+      S3_BUCKET: "${S3_BUCKET:-}"
+      S3_REGION: "${S3_REGION:-eu-central-1}"
+      S3_ENDPOINT: "${S3_ENDPOINT:-}"
+      AWS_ACCESS_KEY_ID: "${AWS_ACCESS_KEY_ID:-}"
+      AWS_SECRET_ACCESS_KEY: "${AWS_SECRET_ACCESS_KEY:-}"
+      RATE_LIMIT_LOGIN: "${RATE_LIMIT_LOGIN:-}"
+      RATE_LIMIT_REGISTER: "${RATE_LIMIT_REGISTER:-}"
+      RATE_LIMIT_FORGOT_PASSWORD: "${RATE_LIMIT_FORGOT_PASSWORD:-}"
+      RATE_LIMIT_TOKEN: "${RATE_LIMIT_TOKEN:-}"
+      RATE_LIMIT_LEAD_CAPTURE: "${RATE_LIMIT_LEAD_CAPTURE:-}"
+      RATE_LIMIT_LEAD_CONFIRM: "${RATE_LIMIT_LEAD_CONFIRM:-}"
+      LEAD_CAPTURE_TENANT_HOURLY: "${LEAD_CAPTURE_TENANT_HOURLY:-}"
+      SSO_SESSION_TTL: "${SSO_SESSION_TTL:-}"
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
+      MAILER_MODE: "${MAILER_MODE:-}"
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8080/platform/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    restart: unless-stopped
+    # Give the flow executor / campaign sender time to drain in-flight ticks on
+    # shutdown before Docker escalates to SIGKILL (issue #249). Must exceed the
+    # longest realistic in-flight step (webhook backoff, SMTP send under load).
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        COMMIT: "${COMMIT:-dev}"
+    image: ghcr.io/solytics/launch-kit-frontend:latest
+    ports:
+      - "${EXTERNAL_PORT}:3000"
+    depends_on:
+      launch-kit:
+        condition: service_healthy
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  launch-kit-data:
