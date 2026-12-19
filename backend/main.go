@@ -490,6 +490,8 @@ func main() {
 	warnIfProxyMisconfigured(issuer, os.Getenv("TRUSTED_PROXIES"))
 	rateLimiter := NewRateLimiter(rateLimits, 5*time.Minute)
 	wireRateLimiter(rateLimiter, iamHandler, tenantStore)
+	// The lead-capture per-IP share sees the same client IP as the limiter.
+	marketingHandler.ClientIP = rateLimiter.clientIP
 
 	// Wrap with rate limiter, CSRF, then CORS + security headers, and finally
 	// panic recovery as the outermost layer so a handler panic still yields a

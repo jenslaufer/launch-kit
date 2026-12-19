@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -122,6 +123,10 @@ type Handler struct {
 	LeadCap          *LeadCaptureCap
 	PlatformTenantID string
 	AuditLog         *audit.Log
+	// ClientIP names the client of a request for the lead-capture cap's
+	// per-IP share; main wires the rate limiter's proxy-aware lookup. nil
+	// uses RemoteAddr.
+	ClientIP func(*http.Request) string
 	// runAsync runs work after the response; nil uses the flow executor.
 	// Tests replace it to hold the work back.
 	runAsync func(func())
@@ -306,9 +311,12 @@ func (h *Handler) PublicLeadCapture(w http.ResponseWriter, r *http.Request) {
 	store := h.tenantStore(r)
 	tenantID := tenantctx.FromContext(r.Context())
 
-	// The cap runs before the segment lookup: unknown segments count too, so a
-	// 429 cannot tell known from unknown segments.
-	if ok, first := h.LeadCap.Check(tenantID); !ok {
+	seg, err := store.GetSegmentByName(req.Segment)
+	// Only submissions to a real segment spend the cap, so bogus segment names
+	// cannot use up a tenant's budget. Unknown segments are still refused once
+	// the tenant or this IP is over, so a 429 cannot tell known from unknown
+	// segments.
+	if ok, first := h.LeadCap.Check(tenantID, h.clientIP(r), err == nil); !ok {
 		if first {
 			log.Printf("lead capture: tenant %s reached its hourly cap; refusing submissions until the window ends", tenantID)
 			if h.AuditLog != nil {
@@ -325,7 +333,6 @@ func (h *Handler) PublicLeadCapture(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	seg, err := store.GetSegmentByName(req.Segment)
 	if err != nil {
 		// Unknown segment: respond identically to success (200 {"status":"ok"}) and
 		// create no contact, so this endpoint can't be used to enumerate segment
@@ -1684,4 +1691,15 @@ func (h *Handler) AdminNotifications(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	iam.WriteList(w, notifications)
+}
+
+func (h *Handler) clientIP(r *http.Request) string {
+	if h.ClientIP != nil {
+		return h.ClientIP(r)
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }
