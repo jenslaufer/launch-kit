@@ -83,7 +83,9 @@ test.describe('Tenants page', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password: 'testpass123', name: 'Reg User' }),
     })
-    expect(registerRes.status).toBe(201)
+    // The account waits for the mailed verify link.
+    expect(registerRes.status).toBe(202)
+    expect(await registerRes.json()).toEqual({ status: 'verification_sent' })
 
     // Cleanup
     await deleteTenant(BASE_URL, token, result.tenant_id)

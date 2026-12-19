@@ -16,7 +16,7 @@ import (
 
 func registerAndLogin(t *testing.T, env *testEnv, body string) *http.Response {
 	t.Helper()
-	postJSON(t, env, "/register", `{"email":"bind@example.com","password":"longpassword","name":"B"}`).Body.Close()
+	seedUser(t, env, "bind@example.com", "longpassword", "B")
 	return postJSON(t, env, "/login", body)
 }
 
@@ -45,7 +45,7 @@ func TestLogin_WithValidClientID_IssuesBoundRefreshToken(t *testing.T) {
 	clientID := c["client_id"].(string)
 	clientSecret := c["client_secret"].(string)
 
-	postJSON(t, env, "/register", `{"email":"bound@example.com","password":"longpassword","name":"B"}`).Body.Close()
+	seedUser(t, env, "bound@example.com", "longpassword", "B")
 	resp := postJSON(t, env, "/login",
 		`{"email":"bound@example.com","password":"longpassword","client_id":"`+clientID+`"}`)
 	defer resp.Body.Close()
@@ -77,7 +77,7 @@ func TestLogin_WithValidClientID_IssuesBoundRefreshToken(t *testing.T) {
 
 func TestLogin_InvalidClientID_Rejected(t *testing.T) {
 	env := newHandlerEnv(t)
-	postJSON(t, env, "/register", `{"email":"bad@example.com","password":"longpassword","name":"B"}`).Body.Close()
+	seedUser(t, env, "bad@example.com", "longpassword", "B")
 	resp := postJSON(t, env, "/login",
 		`{"email":"bad@example.com","password":"longpassword","client_id":"does-not-exist"}`)
 	defer resp.Body.Close()
@@ -96,7 +96,7 @@ func TestTokenRefresh_StolenTokenCannotBeRotatedByDifferentClient(t *testing.T) 
 	clientA := cA["client_id"].(string)
 	clientB := cB["client_id"].(string)
 
-	postJSON(t, env, "/register", `{"email":"victim@example.com","password":"longpassword","name":"V"}`).Body.Close()
+	seedUser(t, env, "victim@example.com", "longpassword", "V")
 	resp := postJSON(t, env, "/login",
 		`{"email":"victim@example.com","password":"longpassword","client_id":"`+clientA+`"}`)
 	defer resp.Body.Close()
@@ -126,7 +126,7 @@ func TestTokenRefresh_LegacyEmptyClientIDToken_Rejected(t *testing.T) {
 	// A refresh token already in the DB with empty client_id (from before
 	// the fix, or smuggled in by a downgrade attempt) must not be usable.
 	env := newHandlerEnv(t)
-	postJSON(t, env, "/register", `{"email":"legacy@example.com","password":"longpassword","name":"L"}`).Body.Close()
+	seedUser(t, env, "legacy@example.com", "longpassword", "L")
 	u, err := env.store.GetUserByEmail("legacy@example.com")
 	if err != nil {
 		t.Fatal(err)
@@ -158,7 +158,7 @@ func TestTokenRefresh_MissingClientID_Rejected(t *testing.T) {
 		`{"name":"App","redirect_uris":["http://localhost/cb"]}`))
 	clientID := c["client_id"].(string)
 
-	postJSON(t, env, "/register", `{"email":"miss@example.com","password":"longpassword","name":"M"}`).Body.Close()
+	seedUser(t, env, "miss@example.com", "longpassword", "M")
 	resp := postJSON(t, env, "/login",
 		`{"email":"miss@example.com","password":"longpassword","client_id":"`+clientID+`"}`)
 	rt, _ := readJSON(t, resp)["refresh_token"].(string)
@@ -199,7 +199,7 @@ func TestTokenRefresh_AuthCodeIssuedRefreshTokenRotates(t *testing.T) {
 	clientID := c["client_id"].(string)
 	secret := c["client_secret"].(string)
 
-	postJSON(t, env, "/register", `{"email":"flow@example.com","password":"longpassword","name":"F"}`).Body.Close()
+	seedUser(t, env, "flow@example.com", "longpassword", "F")
 	httpClient := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
@@ -262,8 +262,7 @@ func issueConfidentialClientRefreshToken(t *testing.T, env *testEnv, email strin
 	clientID := c["client_id"].(string)
 	secret := c["client_secret"].(string)
 
-	postJSON(t, env, "/register",
-		`{"email":"`+email+`","password":"longpassword","name":"F"}`).Body.Close()
+	seedUser(t, env, email, "longpassword", "F")
 	httpClient := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
@@ -364,8 +363,7 @@ func TestTokenRefresh_PublicClient_NoSecret_Succeeds(t *testing.T) {
 		t.Fatalf("setup: public client returned a secret: %q", s)
 	}
 
-	postJSON(t, env, "/register",
-		`{"email":"pub@example.com","password":"longpassword","name":"P"}`).Body.Close()
+	seedUser(t, env, "pub@example.com", "longpassword", "P")
 	httpClient := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}

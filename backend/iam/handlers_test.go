@@ -89,7 +89,7 @@ func newHandlerEnv(t *testing.T) *testEnv {
 	mux.HandleFunc("/reset-password/", h.ResetPassword)
 	mux.HandleFunc("/verify-email/", h.VerifyEmail)
 
-	srv :=httptest.NewServer(injectTenant(mux))
+	srv := httptest.NewServer(injectTenant(mux))
 	t.Cleanup(func() { srv.Close() })
 
 	// env.store is scoped to the same tenant the middleware injects, so test
@@ -107,6 +107,17 @@ func adminToken(t *testing.T, env *testEnv) string {
 	}
 	json.NewDecoder(resp.Body).Decode(&tok)
 	return tok.AccessToken
+}
+
+// seedUser creates an unverified account directly in the store, as JSON
+// /register did before it required a verified address.
+func seedUser(t *testing.T, env *testEnv, email, password, name string) *User {
+	t.Helper()
+	u, err := env.store.CreateUser(email, password, name)
+	if err != nil {
+		t.Fatalf("seed user %s: %v", email, err)
+	}
+	return u
 }
 
 func postJSON(t *testing.T, env *testEnv, path, body string) *http.Response {
@@ -162,41 +173,9 @@ func TestHealthEndpoint(t *testing.T) {
 
 // --- Register ---
 
-func TestRegister(t *testing.T) {
-	env := newHandlerEnv(t)
-	resp := postJSON(t, env, "/register", `{"email":"new@example.com","password":"secret12","name":"New"}`)
-	if resp.StatusCode != http.StatusCreated {
-		b, _ := io.ReadAll(resp.Body)
-		t.Fatalf("status = %d, body = %s", resp.StatusCode, b)
-	}
-	m := readJSON(t, resp)
-	if m["email"] != "new@example.com" {
-		t.Errorf("email = %v", m["email"])
-	}
-}
-
-func TestRegisterDuplicate(t *testing.T) {
-	env := newHandlerEnv(t)
-	postJSON(t, env, "/register", `{"email":"dup@example.com","password":"secret12","name":"Dup"}`).Body.Close()
-	resp := postJSON(t, env, "/register", `{"email":"dup@example.com","password":"secret12","name":"Dup2"}`)
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusConflict {
-		t.Errorf("status = %d, want 409", resp.StatusCode)
-	}
-}
-
 func TestRegisterInvalidEmail(t *testing.T) {
 	env := newHandlerEnv(t)
 	resp := postJSON(t, env, "/register", `{"email":"bad","password":"secret12","name":"Bad"}`)
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Errorf("status = %d", resp.StatusCode)
-	}
-}
-
-func TestRegisterNoPassword(t *testing.T) {
-	env := newHandlerEnv(t)
-	resp := postJSON(t, env, "/register", `{"email":"np@example.com","name":"NP"}`)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("status = %d", resp.StatusCode)
@@ -231,7 +210,7 @@ func TestLogin(t *testing.T) {
 		`{"name":"LoginApp","redirect_uris":["http://localhost/cb"]}`))
 	clientID := c["client_id"].(string)
 
-	postJSON(t, env, "/register", `{"email":"login@example.com","password":"secret12","name":"Login"}`).Body.Close()
+	seedUser(t, env, "login@example.com", "secret12", "Login")
 
 	// Bound login: with client_id, a refresh token is issued (#215).
 	resp := postJSON(t, env, "/login",
@@ -254,7 +233,7 @@ func TestLogin(t *testing.T) {
 
 func TestLoginWrongPassword(t *testing.T) {
 	env := newHandlerEnv(t)
-	postJSON(t, env, "/register", `{"email":"lw@example.com","password":"secret12","name":"LW"}`).Body.Close()
+	seedUser(t, env, "lw@example.com", "secret12", "LW")
 	resp := postJSON(t, env, "/login", `{"email":"lw@example.com","password":"wrong"}`)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
@@ -275,7 +254,7 @@ func TestLoginMethodNotAllowed(t *testing.T) {
 
 func TestUserInfo(t *testing.T) {
 	env := newHandlerEnv(t)
-	postJSON(t, env, "/register", `{"email":"ui@example.com","password":"secret12","name":"UI"}`).Body.Close()
+	seedUser(t, env, "ui@example.com", "secret12", "UI")
 	resp := postJSON(t, env, "/login", `{"email":"ui@example.com","password":"secret12"}`)
 	tok := readJSON(t, resp)["access_token"].(string)
 
@@ -348,7 +327,7 @@ func TestRevoke(t *testing.T) {
 	clientID := cli["client_id"].(string)
 	secret := cli["client_secret"].(string)
 
-	postJSON(t, env, "/register", `{"email":"rev@example.com","password":"secret12","name":"Rev"}`).Body.Close()
+	seedUser(t, env, "rev@example.com", "secret12", "Rev")
 	resp := postJSON(t, env, "/login",
 		`{"email":"rev@example.com","password":"secret12","client_id":"`+clientID+`"}`)
 	tok := readJSON(t, resp)
@@ -597,7 +576,7 @@ func TestTokenRefreshTokenGrant(t *testing.T) {
 	clientID := c["client_id"].(string)
 	clientSecret := c["client_secret"].(string)
 
-	postJSON(t, env, "/register", `{"email":"tok@example.com","password":"secret12","name":"Tok"}`).Body.Close()
+	seedUser(t, env, "tok@example.com", "secret12", "Tok")
 	resp := postJSON(t, env, "/login",
 		`{"email":"tok@example.com","password":"secret12","client_id":"`+clientID+`"}`)
 	tok := readJSON(t, resp)
@@ -698,7 +677,7 @@ func TestAuthorizePOST(t *testing.T) {
 	client := readJSON(t, resp)
 	clientID := client["client_id"].(string)
 
-	postJSON(t, env, "/register", `{"email":"auth@example.com","password":"secret12","name":"Auth"}`).Body.Close()
+	seedUser(t, env, "auth@example.com", "secret12", "Auth")
 
 	// POST authorize (don't follow redirects)
 	httpClient := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -737,7 +716,7 @@ func TestAuthorizePOSTWrongPassword(t *testing.T) {
 	client := readJSON(t, resp)
 	clientID := client["client_id"].(string)
 
-	postJSON(t, env, "/register", `{"email":"wp@example.com","password":"secret12","name":"WP"}`).Body.Close()
+	seedUser(t, env, "wp@example.com", "secret12", "WP")
 
 	form := url.Values{
 		"client_id":    {clientID},
@@ -780,7 +759,7 @@ func TestFullAuthCodeFlowWithPKCE(t *testing.T) {
 	clientID := client["client_id"].(string)
 
 	// Register user
-	postJSON(t, env, "/register", `{"email":"pkce@example.com","password":"secret12","name":"PKCE"}`).Body.Close()
+	seedUser(t, env, "pkce@example.com", "secret12", "PKCE")
 
 	// Generate PKCE
 	verifier := "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
@@ -859,7 +838,7 @@ func TestAdminListUsersUnauthorized(t *testing.T) {
 func TestAdminListUsersForbiddenForNonAdmin(t *testing.T) {
 	env := newHandlerEnv(t)
 
-	postJSON(t, env, "/register", `{"email":"regular@example.com","password":"secret12","name":"Regular"}`).Body.Close()
+	seedUser(t, env, "regular@example.com", "secret12", "Regular")
 	resp := postJSON(t, env, "/login", `{"email":"regular@example.com","password":"secret12"}`)
 	tok := readJSON(t, resp)["access_token"].(string)
 
@@ -874,12 +853,9 @@ func TestAdminGetUserByID(t *testing.T) {
 	env := newHandlerEnv(t)
 	tok := adminToken(t, env)
 
-	// Register a user
-	resp := postJSON(t, env, "/register", `{"email":"get@example.com","password":"secret12","name":"Get"}`)
-	created := readJSON(t, resp)
-	id := created["id"].(string)
+	id := seedUser(t, env, "get@example.com", "secret12", "Get").ID
 
-	resp = doReq(t, env, "GET", "/admin/users/"+id, tok, "")
+	resp := doReq(t, env, "GET", "/admin/users/"+id, tok, "")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
@@ -893,11 +869,9 @@ func TestAdminUpdateUser(t *testing.T) {
 	env := newHandlerEnv(t)
 	tok := adminToken(t, env)
 
-	resp := postJSON(t, env, "/register", `{"email":"upd@example.com","password":"secret12","name":"Old"}`)
-	created := readJSON(t, resp)
-	id := created["id"].(string)
+	id := seedUser(t, env, "upd@example.com", "secret12", "Old").ID
 
-	resp = doReq(t, env, "PUT", "/admin/users/"+id, tok, `{"name":"New","role":"admin"}`)
+	resp := doReq(t, env, "PUT", "/admin/users/"+id, tok, `{"name":"New","role":"admin"}`)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
@@ -914,11 +888,9 @@ func TestAdminUpdateUserInvalidRole(t *testing.T) {
 	env := newHandlerEnv(t)
 	tok := adminToken(t, env)
 
-	resp := postJSON(t, env, "/register", `{"email":"role@example.com","password":"secret12","name":"Role"}`)
-	created := readJSON(t, resp)
-	id := created["id"].(string)
+	id := seedUser(t, env, "role@example.com", "secret12", "Role").ID
 
-	resp = doReq(t, env, "PUT", "/admin/users/"+id, tok, `{"role":"superadmin"}`)
+	resp := doReq(t, env, "PUT", "/admin/users/"+id, tok, `{"role":"superadmin"}`)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("status = %d, want 400", resp.StatusCode)
@@ -929,11 +901,9 @@ func TestAdminDeleteUser(t *testing.T) {
 	env := newHandlerEnv(t)
 	tok := adminToken(t, env)
 
-	resp := postJSON(t, env, "/register", `{"email":"del@example.com","password":"secret12","name":"Del"}`)
-	created := readJSON(t, resp)
-	id := created["id"].(string)
+	id := seedUser(t, env, "del@example.com", "secret12", "Del").ID
 
-	resp = doReq(t, env, "DELETE", "/admin/users/"+id, tok, "")
+	resp := doReq(t, env, "DELETE", "/admin/users/"+id, tok, "")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
@@ -1140,7 +1110,7 @@ func TestUpdateClientRequiresAdmin(t *testing.T) {
 	}
 
 	// Non-admin token
-	postJSON(t, env, "/register", `{"email":"regular@example.com","password":"longpassword","name":"Reg"}`).Body.Close()
+	seedUser(t, env, "regular@example.com", "longpassword", "Reg")
 	loginResp := postJSON(t, env, "/login", `{"email":"regular@example.com","password":"longpassword"}`)
 	userTok := readJSON(t, loginResp)["access_token"].(string)
 
@@ -1225,7 +1195,7 @@ func TestRegisterShortPassword(t *testing.T) {
 
 func TestLoginResponseCacheHeaders(t *testing.T) {
 	env := newHandlerEnv(t)
-	postJSON(t, env, "/register", `{"email":"cache@example.com","password":"longpassword","name":"Cache"}`).Body.Close()
+	seedUser(t, env, "cache@example.com", "longpassword", "Cache")
 	resp := postJSON(t, env, "/login", `{"email":"cache@example.com","password":"longpassword"}`)
 	defer resp.Body.Close()
 	if resp.Header.Get("Cache-Control") != "no-store" {
@@ -1244,7 +1214,7 @@ func TestTokenResponseCacheHeaders(t *testing.T) {
 	clientID := cli["client_id"].(string)
 	clientSecret := cli["client_secret"].(string)
 
-	postJSON(t, env, "/register", `{"email":"tcache@example.com","password":"longpassword","name":"TC"}`).Body.Close()
+	seedUser(t, env, "tcache@example.com", "longpassword", "TC")
 	resp := postJSON(t, env, "/login",
 		`{"email":"tcache@example.com","password":"longpassword","client_id":"`+clientID+`"}`)
 	tok := readJSON(t, resp)
@@ -1290,7 +1260,7 @@ func TestTokenAuthCodeNoPKCENoSecret(t *testing.T) {
 	clientID := client["client_id"].(string)
 
 	// Register user
-	postJSON(t, env, "/register", `{"email":"nopkce@example.com","password":"longpassword","name":"NP"}`).Body.Close()
+	seedUser(t, env, "nopkce@example.com", "longpassword", "NP")
 
 	// Authorize WITHOUT code_challenge
 	httpClient := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -1412,7 +1382,7 @@ func TestRegisterDisabledByPolicy(t *testing.T) {
 
 func userToken(t *testing.T, env *testEnv, email, password string) string {
 	t.Helper()
-	postJSON(t, env, "/register", fmt.Sprintf(`{"email":"%s","password":"%s","name":"User"}`, email, password)).Body.Close()
+	seedUser(t, env, email, password, "User")
 	resp := postJSON(t, env, "/login", fmt.Sprintf(`{"email":"%s","password":"%s"}`, email, password))
 	tok := readJSON(t, resp)["access_token"].(string)
 	return tok
@@ -2065,8 +2035,7 @@ func TestChangePasswordRevokesExistingRefreshTokens(t *testing.T) {
 	env := newHandlerEnv(t)
 
 	const clientID = "client-296-change"
-	postJSON(t, env, "/register",
-		`{"email":"revoke-change@example.com","password":"oldpass12","name":"User"}`).Body.Close()
+	seedUser(t, env, "revoke-change@example.com", "oldpass12", "User")
 	loginResp := postJSON(t, env, "/login",
 		`{"email":"revoke-change@example.com","password":"oldpass12"}`)
 	loginBody := readJSON(t, loginResp)

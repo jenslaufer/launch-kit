@@ -490,6 +490,8 @@ func main() {
 	warnIfProxyMisconfigured(issuer, os.Getenv("TRUSTED_PROXIES"))
 	rateLimiter := NewRateLimiter(rateLimits, 5*time.Minute)
 	wireRateLimiter(rateLimiter, iamHandler, tenantStore)
+	// The lead-capture per-IP share sees the same client IP as the limiter.
+	marketingHandler.ClientIP = rateLimiter.clientIP
 
 	// Wrap with rate limiter, CSRF, then CORS + security headers, and finally
 	// panic recovery as the outermost layer so a handler panic still yields a
@@ -1252,6 +1254,11 @@ func migrate(db *sql.DB) error {
 	// (issue #269). Idempotent — rebuilds only when the FK is not already
 	// SET NULL.
 	if err := marketing.MigrateContactsUserIDFK(db); err != nil {
+		return err
+	}
+	// Lead capture and double opt-in match addresses in any letter case.
+	// After the rebuild above, which would drop the index.
+	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS idx_contacts_email_lower ON contacts(tenant_id, lower(email))"); err != nil {
 		return err
 	}
 

@@ -14,7 +14,7 @@ func TestLoginIDTokenAudience(t *testing.T) {
 	c := readJSON(t, doReq(t, env, "POST", "/clients", tok,
 		`{"name":"AudApp","redirect_uris":["http://localhost/cb"]}`))
 	clientID := c["client_id"].(string)
-	postJSON(t, env, "/register", `{"email":"aud@example.com","password":"secret12","name":"Aud"}`).Body.Close()
+	seedUser(t, env, "aud@example.com", "secret12", "Aud")
 
 	bound := readJSON(t, postJSON(t, env, "/login",
 		`{"email":"aud@example.com","password":"secret12","client_id":"`+clientID+`"}`))

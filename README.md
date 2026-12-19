@@ -124,7 +124,7 @@ Each tenant gets isolated users, RSA keys, contacts, segments, and campaigns.
 **Access control:**
 - **Platform admin** (default tenant) — manages all tenants
 - **Tenant admin** — sees only their own data
-- **Per-tenant registration** — `registration_enabled` flag controls `/register`, the hosted "Konto erstellen" page (email verified before the account exists) and new accounts via Google login
+- **Per-tenant registration** — `registration_enabled` flag controls `/register` (JSON API and the hosted "Konto erstellen" page; both verify the email before the account exists) and new accounts via Google login
 
 ## Using Launch Kit as OIDC Provider
 

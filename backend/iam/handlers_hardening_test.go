@@ -41,7 +41,7 @@ func boundRefreshToken(t *testing.T, env *testEnv) (clientID, clientSecret, refr
 	clientID = c["client_id"].(string)
 	clientSecret = c["client_secret"].(string)
 
-	postJSON(t, env, "/register", `{"email":"rot@example.com","password":"longpassword","name":"R"}`).Body.Close()
+	seedUser(t, env, "rot@example.com", "longpassword", "R")
 	resp := postJSON(t, env, "/login",
 		`{"email":"rot@example.com","password":"longpassword","client_id":"`+clientID+`"}`)
 	defer resp.Body.Close()
@@ -268,7 +268,7 @@ func timeForgotPassword(t *testing.T, env *testEnv, email string) time.Duration 
 
 func TestForgotPassword_SlowMailerDoesNotLeakExistenceViaTiming(t *testing.T) {
 	env := newHandlerEnv(t)
-	postJSON(t, env, "/register", `{"email":"exists@example.com","password":"longpassword","name":"E"}`).Body.Close()
+	seedUser(t, env, "exists@example.com", "longpassword", "E")
 
 	mailCalled := make(chan struct{}, 1)
 	env.h.Mailer = func(_, _, _, _ string) error {
@@ -307,7 +307,7 @@ func TestForgotPassword_SlowMailerDoesNotLeakExistenceViaTiming(t *testing.T) {
 
 func TestForgotPassword_MailerErrorDoesNotChangeResponse(t *testing.T) {
 	env := newHandlerEnv(t)
-	postJSON(t, env, "/register", `{"email":"err@example.com","password":"longpassword","name":"E"}`).Body.Close()
+	seedUser(t, env, "err@example.com", "longpassword", "E")
 
 	env.h.Mailer = func(_, _, _, _ string) error {
 		return fmt.Errorf("smtp: connection refused")

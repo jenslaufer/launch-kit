@@ -359,16 +359,6 @@ func TestSignupFormWithoutMailerStillConfirms(t *testing.T) {
 	}
 }
 
-// The JSON API keeps its contract: immediate account, 201.
-func TestRegisterJSONUnchanged(t *testing.T) {
-	env := newHandlerEnv(t)
-	resp := postJSON(t, env, "/register", `{"email":"api@example.com","password":"password1","name":"Api"}`)
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		t.Errorf("status = %d, want 201", resp.StatusCode)
-	}
-}
-
 // --- GET /verify-email/{token} ---
 
 func TestVerifyEmailPage(t *testing.T) {
