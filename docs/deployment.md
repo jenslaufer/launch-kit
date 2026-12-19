@@ -172,8 +172,8 @@ only needs read access to the bucket.
 ## Reverse Proxy (Nginx)
 
 For production, put Nginx in front for SSL termination. The frontend's Nginx
-then no longer is the edge: switch it to appending `X-Forwarded-For` (see
-[TRUSTED_PROXIES](#trusted_proxies)).
+then no longer is the edge: bind port 3000 to loopback, then switch it to
+appending `X-Forwarded-For` (see [TRUSTED_PROXIES](#trusted_proxies)).
 
 ```nginx
 server {
@@ -223,12 +223,17 @@ leftmost `X-Forwarded-For` values are ignored.
   bridge gateway, inside the trusted pool, and the limiter would take the
   client-written value.
 - **Your own proxy in front of the frontend's Nginx** (as in
-  [Reverse Proxy](#reverse-proxy-nginx)): switch `frontend/nginx.conf` to
-  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` and add your
-  proxy's address to `TRUSTED_PROXIES`. Otherwise every request counts as
-  your proxy's IP.
-- **Nginx / external proxy:** use the proxy's LAN IP or CIDR, e.g.
-  `TRUSTED_PROXIES=10.0.0.0/24` or `TRUSTED_PROXIES=127.0.0.1`.
+  [Reverse Proxy](#reverse-proxy-nginx)): first make port 3000 unreachable
+  from outside — publish it on loopback only
+  (`"127.0.0.1:${EXTERNAL_PORT}:3000"` in `docker-compose.yml`) or firewall it.
+  Then switch `frontend/nginx.conf` to
+  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. Keep
+  `TRUSTED_PROXIES=172.16.0.0/12`: a host proxy reaches Nginx through the
+  bridge gateway, which is already in that pool. If clients can still reach
+  port 3000 directly, they can spoof their IP again — Nginx must stay the
+  edge whenever port 3000 is reachable from outside.
+- **External proxy talking to the backend directly:** add the proxy's LAN IP
+  or CIDR, e.g. `TRUSTED_PROXIES=10.0.0.0/24`.
 
 **Leave it unset only when clients hit the backend directly** (no proxy in
 front). With an `https` `ISSUER_URL` and an empty `TRUSTED_PROXIES`, the backend

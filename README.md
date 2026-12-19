@@ -66,7 +66,8 @@ The frontend's Nginx serves the admin UI with security headers (CSP,
 client. The backend trusts that header only from `TRUSTED_PROXIES` (compose
 default `172.16.0.0/12`, Docker's bridge pool), so rate limits apply per
 client, not to one shared bucket. Nginx is the edge and overwrites the header;
-put your own proxy in front of it and you must switch it to appending (see
+put your own proxy in front of it and you must bind port 3000 to loopback and
+switch it to appending (see
 [TRUSTED_PROXIES](docs/deployment.md#trusted_proxies)).
 
 Without `SMTP_HOST`, mails are written to the log instead of being sent.
