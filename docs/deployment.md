@@ -211,9 +211,12 @@ trusts `X-Forwarded-For` only from those hops and derives the real client IP fro
 the rightmost untrusted entry, so buckets are per real client again. Spoofed
 leftmost `X-Forwarded-For` values are ignored.
 
-- **Docker Compose (this repo):** the Caddy proxy sits on the default compose
+- **Docker Compose (this repo):** the Caddy proxy (`deploy/`) and the
+  frontend's Nginx (root `docker-compose.yml`) sit on the default compose
   bridge network with no pinned subnet, so trust Docker's default address pool:
-  `TRUSTED_PROXIES=172.16.0.0/12`. This is the compose default.
+  `TRUSTED_PROXIES=172.16.0.0/12`. This is the default of both compose files.
+  The frontend's Nginx appends the client to `X-Forwarded-For` for `/t/` and
+  `/platform/`; a custom proxy in front of the backend must do the same.
 - **Nginx / external proxy:** use the proxy's LAN IP or CIDR, e.g.
   `TRUSTED_PROXIES=10.0.0.0/24` or `TRUSTED_PROXIES=127.0.0.1`.
 
