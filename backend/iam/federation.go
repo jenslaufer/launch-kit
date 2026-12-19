@@ -29,7 +29,7 @@ import (
 
 // federationStateKey signs the OAuth `state` round-trip. Google bounces back to
 // a fixed, non-tenant-prefixed callback, so the tenant slug must survive in a
-// tamper-proof state param. Derived once at boot from SMTP_ENCRYPTION_KEY with
+// tamper-proof state param. Derived once at boot from SIGNING_KEY with
 // domain separation (see SetFederationStateKey). A tampered or expired state is
 // rejected before any token exchange.
 var federationStateKey []byte

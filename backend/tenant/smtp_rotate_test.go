@@ -132,3 +132,19 @@ func TestUnsealExportSecret_AcceptsPreviousKey(t *testing.T) {
 		t.Fatalf("unseal with previous key = %q, %v", got, err)
 	}
 }
+
+func TestRotateSMTPPasswords_PreviousEqualToCurrentIsNoop(t *testing.T) {
+	key := GenerateEncryptionKey()
+	db := newCoverageDB(t)
+	withKey(t, key)
+	a, _ := EncryptSMTPPassword("pass-a")
+	insertTenantPassword(t, db, "a", a)
+	withPreviousKey(t, key)
+	r, err := RotateSMTPPasswords(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Rotated != 0 || r.Current != 1 || storedPasswords(t, db)["a"] != a {
+		t.Fatalf("report = %+v or value changed, want no-op", r)
+	}
+}

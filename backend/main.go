@@ -141,7 +141,10 @@ func main() {
 			if err != nil {
 				log.Fatalf("SMTP key rotation: %v", err)
 			}
-			log.Printf("SMTP key rotation: %d re-encrypted, %d already current, %d unreadable; remove SMTP_ENCRYPTION_KEY_PREVIOUS once unreadable is 0", rr.Rotated, rr.Current, rr.Unreadable)
+			if rr.Rotated == 0 && rr.Current == 0 && rr.Unreadable > 0 {
+				log.Fatalf("SMTP key rotation: neither SMTP_ENCRYPTION_KEY nor SMTP_ENCRYPTION_KEY_PREVIOUS opens any of the %d stored SMTP passwords; SMTP_ENCRYPTION_KEY_PREVIOUS is probably not the old key. Nothing was changed.", rr.Unreadable)
+			}
+			log.Printf("SMTP key rotation: %d re-encrypted, %d already current, %d unreadable; remove SMTP_ENCRYPTION_KEY_PREVIOUS once unreadable matches the count from before the rotation (normally 0)", rr.Rotated, rr.Current, rr.Unreadable)
 		}
 		// Runs here, not in migrate(): openDB migrates before the key is set.
 		r, err := tenant.EncryptLegacySMTPPasswords(db)
