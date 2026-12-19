@@ -60,6 +60,16 @@ docker compose up --build
 Open http://localhost:3000 and log in as `admin@launch-kit.local` with the
 `ADMIN_PASSWORD` from `.env` (`grep ADMIN_PASSWORD .env`).
 
+The frontend's Nginx serves the admin UI with security headers (CSP,
+`X-Frame-Options`, `nosniff`, `Referrer-Policy`) and proxies `/t/` and
+`/platform/` to the backend with `X-Forwarded-For` set to the connecting
+client. The backend trusts that header only from `TRUSTED_PROXIES` (compose
+default `172.16.0.0/12`, Docker's bridge pool), so rate limits apply per
+client, not to one shared bucket. Nginx is the edge and overwrites the header;
+put your own proxy in front of it and you must bind port 3000 to loopback and
+switch it to appending (see
+[TRUSTED_PROXIES](docs/deployment.md#trusted_proxies)).
+
 Without `SMTP_HOST`, mails are written to the log instead of being sent.
 Back up `SMTP_ENCRYPTION_KEY` and `KEY_ENCRYPTION_KEY`: without them, stored
 SMTP passwords and signing keys cannot be read.
@@ -75,7 +85,8 @@ cd example && cp .env.example .env && docker compose up
 ```
 
 The example `.env` runs with `DEV_MODE=1` and public demo passwords; it is for
-local use only.
+local use only. Its ports listen on `127.0.0.1` only, and the backend refuses
+the demo admin password once `DEV_MODE` is off.
 
 | Service | Port | Purpose |
 |---|---|---|
@@ -99,6 +110,7 @@ All environment variables are documented in [.env.example](.env.example). Key se
 | `KEY_ENCRYPTION_KEY` | — | Required unless `DEV_MODE=1`, at least 32 characters. Encrypts the RSA signing keys at rest; losing it makes them unreadable ([details](docs/deployment.md#key_encryption_key)) |
 | `GOOGLE_OAUTH_CLIENT_ID` | — | Enables Login with Google (unset = feature off). Apps that demand re-authentication need "Session age claims" enabled for the Google client (see docs/api.md) |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | — | Google OAuth client secret |
+| `TRUSTED_PROXIES` | `172.16.0.0/12` (compose) | Proxy IPs/CIDRs whose `X-Forwarded-For` the rate limiter trusts ([details](docs/deployment.md#trusted_proxies)) |
 | `SSO_SESSION_TTL` | `12h` | How long one sign-in covers every app of a tenant, and how long their refresh tokens live (Go duration, absolute) |
 
 ## Multi-Tenant

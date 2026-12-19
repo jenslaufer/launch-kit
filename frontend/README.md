@@ -110,13 +110,13 @@ All three attach `Authorization: Bearer <token>` from the auth store and clear
 the token + redirect to `/login` on a 401. The tenant slug is read from the
 tenant Pinia store on each request.
 
-In production, Nginx serves the SPA and proxies backend routes to the launch-kit
-container:
-
-```nginx
-location /t/       { proxy_pass http://launch-kit:8080; }
-location /platform { proxy_pass http://launch-kit:8080; }
-```
+In production, Nginx serves the SPA with security headers (CSP, frame and
+sniffing protection) and proxies `/t/` and `/platform/` to the launch-kit
+container with `X-Forwarded-For` set to the connecting address (overwritten, as
+Nginx is the edge), which the backend's rate limiter reads (see
+`TRUSTED_PROXIES` in the root README). The CSP allows only same-origin scripts,
+styles, fonts and requests, plus `data:` images: add no inline script or
+external resource without widening it here and in `deploy/Caddyfile`.
 
 ## Environment Variables
 

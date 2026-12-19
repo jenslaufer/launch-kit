@@ -42,7 +42,7 @@ func TestValidateStartupConfig_EmptyCORS(t *testing.T) {
 }
 
 func TestValidateStartupConfig_InsecureAdminPasswords(t *testing.T) {
-	for _, pw := range []string{"changeme", "ChangeMe", "CHANGEME", "admin", "password", "12345", "change-me-immediately"} {
+	for _, pw := range []string{"changeme", "ChangeMe", "CHANGEME", "admin", "password", "12345", "change-me-immediately", "demo-admin-password", "Demo-Admin-Password"} {
 		err := validateStartupConfig(startupConfig{AdminPassword: pw, DevMode: false})
 		if err == nil {
 			t.Errorf("expected error for ADMIN_PASSWORD=%q", pw)

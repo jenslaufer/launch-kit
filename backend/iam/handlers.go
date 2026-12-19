@@ -1395,11 +1395,25 @@ func CheckAdmin(registry *TokenRegistry, store *Store, platformTenantID string, 
 		return nil, false
 	}
 
+	return storedAdmin(store.ForTenant(tokenTenantID), claims, w)
+}
+
+// storedAdmin loads the token's user and checks the role stored now, not the
+// token's role claim: a demoted admin loses access before the token expires.
+func storedAdmin(store *Store, claims map[string]interface{}, w http.ResponseWriter) (*User, bool) {
 	sub, _ := claims["sub"].(string)
-	scopedStore := store.ForTenant(tokenTenantID)
-	user, err := scopedStore.GetUserByID(sub)
-	if err != nil {
+	user, err := store.GetUserByID(sub)
+	if errors.Is(err, sql.ErrNoRows) {
 		WriteError(w, http.StatusUnauthorized, "invalid_token", "user not found")
+		return nil, false
+	}
+	if err != nil {
+		log.Printf("[iam.check_admin] user lookup tenant=%q user=%q: %v", store.TenantID(), sub, err)
+		WriteError(w, http.StatusInternalServerError, "server_error", "failed to look up user")
+		return nil, false
+	}
+	if user.Role != "admin" {
+		WriteError(w, http.StatusForbidden, "insufficient_scope", "admin role required")
 		return nil, false
 	}
 	return user, true
@@ -1426,14 +1440,7 @@ func CheckAdminCrossTenant(registry *TokenRegistry, store *Store, platformTenant
 		return nil, false
 	}
 
-	sub, _ := claims["sub"].(string)
-	scopedStore := store.ForTenant(tid)
-	user, err := scopedStore.GetUserByID(sub)
-	if err != nil {
-		WriteError(w, http.StatusUnauthorized, "invalid_token", "user not found")
-		return nil, false
-	}
-	return user, true
+	return storedAdmin(store.ForTenant(tid), claims, w)
 }
 
 // CheckPlatformAdminOrTenantCreator authorizes either (a) a platform user-admin
@@ -1472,14 +1479,7 @@ func CheckPlatformAdminOrTenantCreator(registry *TokenRegistry, store *Store, pl
 		return nil, false
 	}
 
-	sub, _ := claims["sub"].(string)
-	scopedStore := store.ForTenant(tid)
-	user, err := scopedStore.GetUserByID(sub)
-	if err != nil {
-		WriteError(w, http.StatusUnauthorized, "invalid_token", "user not found")
-		return nil, false
-	}
-	return user, true
+	return storedAdmin(store.ForTenant(tid), claims, w)
 }
 
 // claimHasCap returns true when the "caps" JWT claim is a string array

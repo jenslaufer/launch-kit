@@ -171,7 +171,9 @@ only needs read access to the bucket.
 
 ## Reverse Proxy (Nginx)
 
-For production, put Nginx in front for SSL termination:
+For production, put Nginx in front for SSL termination. The frontend's Nginx
+then no longer is the edge: bind port 3000 to loopback, then switch it to
+appending `X-Forwarded-For` (see [TRUSTED_PROXIES](#trusted_proxies)).
 
 ```nginx
 server {
@@ -211,11 +213,27 @@ trusts `X-Forwarded-For` only from those hops and derives the real client IP fro
 the rightmost untrusted entry, so buckets are per real client again. Spoofed
 leftmost `X-Forwarded-For` values are ignored.
 
-- **Docker Compose (this repo):** the Caddy proxy sits on the default compose
+- **Docker Compose (this repo):** the Caddy proxy (`deploy/`) and the
+  frontend's Nginx (root `docker-compose.yml`) sit on the default compose
   bridge network with no pinned subnet, so trust Docker's default address pool:
-  `TRUSTED_PROXIES=172.16.0.0/12`. This is the compose default.
-- **Nginx / external proxy:** use the proxy's LAN IP or CIDR, e.g.
-  `TRUSTED_PROXIES=10.0.0.0/24` or `TRUSTED_PROXIES=127.0.0.1`.
+  `TRUSTED_PROXIES=172.16.0.0/12`. This is the default of both compose files.
+  The frontend's Nginx is the edge: for `/t/` and `/platform/` it overwrites
+  `X-Forwarded-For` with the connecting address. Appending would be unsafe
+  there: connections through docker-proxy (IPv6, hairpin) arrive from the
+  bridge gateway, inside the trusted pool, and the limiter would take the
+  client-written value.
+- **Your own proxy in front of the frontend's Nginx** (as in
+  [Reverse Proxy](#reverse-proxy-nginx)): first make port 3000 unreachable
+  from outside — publish it on loopback only
+  (`"127.0.0.1:${EXTERNAL_PORT}:3000"` in `docker-compose.yml`) or firewall it.
+  Then switch `frontend/nginx.conf` to
+  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. Keep
+  `TRUSTED_PROXIES=172.16.0.0/12`: a host proxy reaches Nginx through the
+  bridge gateway, which is already in that pool. If clients can still reach
+  port 3000 directly, they can spoof their IP again — Nginx must stay the
+  edge whenever port 3000 is reachable from outside.
+- **External proxy talking to the backend directly:** add the proxy's LAN IP
+  or CIDR, e.g. `TRUSTED_PROXIES=10.0.0.0/24`.
 
 **Leave it unset only when clients hit the backend directly** (no proxy in
 front). With an `https` `ISSUER_URL` and an empty `TRUSTED_PROXIES`, the backend

@@ -231,10 +231,11 @@ const dummyPasswordHash = "$2a$10$BMwqQm1kBivlfOcKwD4xIuRONxdQcCMMleNhY2e.ONS9pn
 
 func (s *Store) AuthenticateUser(email, password string) (*User, error) {
 	u, err := s.GetUserByEmail(email)
-	// Unknown users and federated users (empty hash, which bcrypt rejects at
-	// once) run a dummy bcrypt compare so they spend the same time as the
-	// wrong-password path — equalizing response timing.
-	if err != nil || u.PasswordHash == "" {
+	// Unknown users, federated users (empty hash, which bcrypt rejects at
+	// once) and empty passwords run a dummy bcrypt compare so they spend the
+	// same time as the wrong-password path — equalizing response timing. An
+	// empty password never matches, even a stored bcrypt("") from old imports.
+	if err != nil || u.PasswordHash == "" || password == "" {
 		bcrypt.CompareHashAndPassword([]byte(dummyPasswordHash), []byte(password))
 		return nil, fmt.Errorf("invalid credentials")
 	}
