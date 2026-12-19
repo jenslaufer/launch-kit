@@ -11,10 +11,8 @@ import (
 	"io"
 	"log"
 	"net"
-	"net/http"
 	"net/smtp"
 	"net/url"
-	"path"
 	"regexp"
 	"runtime/debug"
 	"strings"
@@ -381,10 +379,8 @@ type CampaignSender struct {
 	rateMS         int
 	queue          chan sendRequest
 	syncMode       bool
-	httpClient     *http.Client
-	allowedHosts   map[string]bool // hosts exempt from SSRF checks (for testing)
-	wg             sync.WaitGroup  // tracks the worker goroutine for graceful drain
-	stopOnce       sync.Once       // guards Stop so the queue is closed at most once
+	wg             sync.WaitGroup // tracks the worker goroutine for graceful drain
+	stopOnce       sync.Once      // guards Stop so the queue is closed at most once
 }
 
 func NewCampaignSender(store *Store, mailer Mailer, issuer string, rateMS int) *CampaignSender {
@@ -394,9 +390,6 @@ func NewCampaignSender(store *Store, mailer Mailer, issuer string, rateMS int) *
 		issuer: issuer,
 		rateMS: rateMS,
 		queue:  make(chan sendRequest, 100),
-		httpClient: &http.Client{
-			Timeout: 30 * time.Second,
-		},
 	}
 }
 
@@ -404,14 +397,6 @@ func NewCampaignSender(store *Store, mailer Mailer, issuer string, rateMS int) *
 func (cs *CampaignSender) SetS3(fetcher S3Fetcher, bucket string) {
 	cs.s3Fetcher = fetcher
 	cs.s3Bucket = bucket
-}
-
-// AllowHost exempts a host from SSRF checks (for testing with httptest servers).
-func (cs *CampaignSender) AllowHost(host string) {
-	if cs.allowedHosts == nil {
-		cs.allowedHosts = make(map[string]bool)
-	}
-	cs.allowedHosts[host] = true
 }
 
 // SetTenantProvider sets the tenant provider for per-tenant mailer selection and slug lookup.
@@ -497,90 +482,6 @@ func (cs *CampaignSender) Enqueue(campaignID string, tenantID string) {
 		return
 	}
 	cs.queue <- sendRequest{campaignID: campaignID, tenantID: tenantID}
-}
-
-// safeFilename strips everything except alphanumerics, dots, hyphens, and underscores.
-var safeFilenameRe = regexp.MustCompile(`[^a-zA-Z0-9._-]`)
-
-// isPrivateIP returns true if the IP is loopback, private, or link-local.
-func isPrivateIP(ip net.IP) bool {
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
-		return true
-	}
-	return false
-}
-
-// newSSRFSafeDialContext returns a DialContext that rejects connections to private/internal IPs.
-func newSSRFSafeDialContext(allowedHosts map[string]bool) func(context.Context, string, string) (net.Conn, error) {
-	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			return nil, fmt.Errorf("blocked: invalid address %s", addr)
-		}
-		if allowedHosts != nil && allowedHosts[host] {
-			var d net.Dialer
-			return d.DialContext(ctx, network, addr)
-		}
-		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-		if err != nil {
-			return nil, fmt.Errorf("blocked: DNS resolution failed for %s: %w", host, err)
-		}
-		for _, ip := range ips {
-			if isPrivateIP(ip.IP) {
-				return nil, fmt.Errorf("blocked: address %s resolves to internal IP %s", host, ip.IP)
-			}
-		}
-		var d net.Dialer
-		return d.DialContext(ctx, network, net.JoinHostPort(host, port))
-	}
-}
-
-// fetchAttachment downloads the PDF from the given URL and returns an Attachment.
-func (cs *CampaignSender) fetchAttachment(rawURL string) (*Attachment, error) {
-	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		return nil, fmt.Errorf("invalid attachment URL: %w", err)
-	}
-	if parsed.Scheme != "https" && parsed.Scheme != "http" {
-		return nil, fmt.Errorf("attachment URL must use http or https scheme")
-	}
-
-	// Use a dedicated client with SSRF-safe transport for attachment fetches
-	safeClient := &http.Client{
-		Timeout: cs.httpClient.Timeout,
-		Transport: &http.Transport{
-			DialContext: newSSRFSafeDialContext(cs.allowedHosts),
-		},
-	}
-
-	resp, err := safeClient.Get(rawURL)
-	if err != nil {
-		return nil, fmt.Errorf("download attachment: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("download attachment: status %d", resp.StatusCode)
-	}
-
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAttachmentSize+1))
-	if err != nil {
-		return nil, fmt.Errorf("read attachment: %w", err)
-	}
-	if len(data) > maxAttachmentSize {
-		return nil, fmt.Errorf("attachment exceeds maximum size of %d bytes", maxAttachmentSize)
-	}
-
-	filename := safeFilenameRe.ReplaceAllString(path.Base(parsed.Path), "_")
-	if filename == "" || filename == "." || filename == "/" {
-		filename = "document.pdf"
-	}
-
-	return &Attachment{
-		Filename:    filename,
-		ContentType: "application/pdf",
-		Data:        data,
-	}, nil
 }
 
 func (cs *CampaignSender) processCampaign(campaignID string, tenantID string) {
