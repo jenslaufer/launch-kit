@@ -90,8 +90,9 @@ refresh. ID tokens also carry `"token_use": "id"`; access tokens never do, so
 `/logout` and the Bearer check can tell an ID token from an access token.
 
 `email_verified` is `true` once the user proved they own the address, e.g. by
-hosted sign-up, a password reset, or Google sign-in with a verified address. Accounts
-from JSON `POST /register` start `false`. `/userinfo` returns the same field,
+hosted sign-up (form or JSON `POST /register`), a password reset, or Google
+sign-in with a verified address. Accounts created before JSON `/register`
+required the verify link may still be `false`. `/userinfo` returns the same field,
 read at request time, so it turns `true` right after a reset without a new
 token. Apps can skip their own confirmation mail when it is `true`. Access
 tokens never carry it.
@@ -281,8 +282,12 @@ forgot-password, unsubscribe and double-opt-in pages itself.
   Each address gets at most one of these mails per 5 minutes. Behind the link
   the user confirms the name and sets the password; only then the account exists, verified, and the browser
   goes on to the app's `redirect_uri` with a code. So nobody gets an account
-  for an address they cannot read. The JSON `POST /register` still creates
-  an unverified account at once.
+  for an address they cannot read. The JSON `POST /register` runs the same
+  flow: it answers `202 {"status":"verification_sent"}` for every valid
+  email and sends the same mails. **Breaking change:** it used to create an
+  unverified account at once (201, or 409 for a known email). An optional
+  `password` in the body is checked (8 to 72 bytes) but never stored; the
+  user sets the password behind the link.
 - Mail links open a new tab: the verify link of the sign-up, and the app
   login linked after a password reset. The app's callback then runs in that
   tab. An app that keeps its PKCE `state` and `code_verifier` in

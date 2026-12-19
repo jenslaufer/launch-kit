@@ -58,24 +58,17 @@ export async function loginAsTenantAdmin(page, tenantSlug, email, password) {
 }
 
 /**
- * Register a regular user via the public API.
+ * Create a ready regular user in the default tenant. JSON /register only
+ * mails a verify link now, so this goes through the admin invite flow.
  * @param {string} baseURL
  * @param {string} email
  * @param {string} password
  * @param {string} name
- * @returns {Promise<object>} Created user object
+ * @returns {Promise<{id: string, email: string, name: string}>}
  */
 export async function registerUser(baseURL, email, password, name) {
-  const res = await fetch(`${AUTH(baseURL)}/register`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password, name }),
-  })
-  if (!res.ok) {
-    const body = await res.text()
-    throw new Error(`registerUser failed (${res.status}): ${body}`)
-  }
-  return res.json()
+  const token = await getAdminToken(baseURL)
+  return createUserViaInvite(baseURL, token, email, password, name)
 }
 
 /**
