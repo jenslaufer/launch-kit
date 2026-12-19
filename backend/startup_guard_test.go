@@ -159,3 +159,38 @@ func TestValidateStartupConfig_EmptyKeyEncryptionKeyWithDevMode(t *testing.T) {
 		t.Fatalf("DEV_MODE must allow a missing KEY_ENCRYPTION_KEY, got %v", err)
 	}
 }
+
+func TestSharedKeyWarnings(t *testing.T) {
+	a, b, c := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	cases := []struct {
+		name string
+		cfg  startupConfig
+		want []string
+	}{
+		{"distinct", startupConfig{SigningKey: a, SMTPEncryptionKey: b, KeyEncryptionKey: c}, nil},
+		{"signing equals smtp", startupConfig{SigningKey: a, SMTPEncryptionKey: a, KeyEncryptionKey: c},
+			[]string{"SIGNING_KEY", "SMTP_ENCRYPTION_KEY"}},
+		{"all equal", startupConfig{SigningKey: a, SMTPEncryptionKey: a, KeyEncryptionKey: a},
+			[]string{"SIGNING_KEY", "SMTP_ENCRYPTION_KEY", "KEY_ENCRYPTION_KEY"}},
+		{"empty keys are not shared", startupConfig{}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := sharedKeyWarning(tc.cfg)
+			if tc.want == nil {
+				if got != "" {
+					t.Fatalf("want no warning, got %q", got)
+				}
+				return
+			}
+			for _, name := range tc.want {
+				if !strings.Contains(got, name) {
+					t.Fatalf("warning %q does not name %s", got, name)
+				}
+			}
+			if strings.Contains(got, a) {
+				t.Fatal("warning leaks the key value")
+			}
+		})
+	}
+}

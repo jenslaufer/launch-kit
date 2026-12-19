@@ -94,6 +94,9 @@ func main() {
 	}); err != nil {
 		log.Fatalf("startup config: %v", err)
 	}
+	if w := sharedKeyWarning(startupConfig{SigningKey: signingKeyHex, SMTPEncryptionKey: smtpKeyHex, KeyEncryptionKey: keyEncryptionKey}); w != "" {
+		log.Println(w)
+	}
 	rateLimits, err := authRateLimits()
 	if err != nil {
 		log.Fatalf("startup config: %v", err)
@@ -124,6 +127,22 @@ func main() {
 			log.Fatalf("SMTP_ENCRYPTION_KEY: %v", err)
 		}
 		log.Println("SMTP password encryption enabled")
+		// Key rotation: SMTP_ENCRYPTION_KEY_PREVIOUS holds the old key until
+		// every stored password is re-encrypted under the new one.
+		if prevHex := os.Getenv("SMTP_ENCRYPTION_KEY_PREVIOUS"); prevHex != "" {
+			prev, err := hex.DecodeString(prevHex)
+			if err != nil {
+				log.Fatalf("SMTP_ENCRYPTION_KEY_PREVIOUS: invalid hex: %v", err)
+			}
+			if err := tenant.SetPreviousEncryptionKey(prev); err != nil {
+				log.Fatalf("SMTP_ENCRYPTION_KEY_PREVIOUS: %v", err)
+			}
+			rr, err := tenant.RotateSMTPPasswords(db)
+			if err != nil {
+				log.Fatalf("SMTP key rotation: %v", err)
+			}
+			log.Printf("SMTP key rotation: %d re-encrypted, %d already current, %d unreadable; remove SMTP_ENCRYPTION_KEY_PREVIOUS once unreadable is 0", rr.Rotated, rr.Current, rr.Unreadable)
+		}
 		// Runs here, not in migrate(): openDB migrates before the key is set.
 		r, err := tenant.EncryptLegacySMTPPasswords(db)
 		if err != nil {

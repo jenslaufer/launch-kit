@@ -52,8 +52,8 @@ The backend refuses to start without `SMTP_ENCRYPTION_KEY` unless `DEV_MODE=1`
 is set. Generate it once with `openssl rand -hex 32` and keep a copy in a
 secret store separate from the database backups, so a leaked backup does not
 carry its own key: **losing the key makes every stored SMTP password
-unreadable** — the tenants must then re-enter their SMTP passwords. Key
-rotation is not supported.
+unreadable** — the tenants must then re-enter their SMTP passwords. To change
+the key, see [Rotating SMTP_ENCRYPTION_KEY](#rotating-smtp_encryption_key).
 
 On each start the backend checks the key against the stored SMTP passwords and
 encrypts those that predate the key (legacy plaintext or old unprefixed
@@ -127,6 +127,28 @@ docker run --rm -u 0 -v <volume>:/data -v /root/keep:/keep alpine sh -c \
 
 Then set the old key in `.env` and start with
 `docker compose -f docker-compose.prod.yml up -d launch-kit`.
+
+
+### Rotating SMTP_ENCRYPTION_KEY
+
+Each of `SIGNING_KEY`, `SMTP_ENCRYPTION_KEY` and `KEY_ENCRYPTION_KEY` should
+hold its own value; the backend logs a startup warning when two share one.
+Installations migrated from before `SIGNING_KEY` existed often reuse the SMTP
+key as `SIGNING_KEY` to keep old click links valid. Fix that by rotating
+`SMTP_ENCRYPTION_KEY`, not `SIGNING_KEY`: a new `SIGNING_KEY` breaks the click
+links in every mail already sent.
+
+1. Back up the database.
+2. Set `SMTP_ENCRYPTION_KEY_PREVIOUS` to the current value and
+   `SMTP_ENCRYPTION_KEY` to a new `openssl rand -hex 32`.
+3. Restart. The backend re-encrypts every stored SMTP password the old key
+   opens and logs `SMTP key rotation: N re-encrypted, M already current,
+   K unreadable`. The run is idempotent.
+4. Once `unreadable` is 0, remove `SMTP_ENCRYPTION_KEY_PREVIOUS` and restart.
+   Keep the old key with the backups taken before the rotation: they and
+   exports sealed before it need the old key. While
+   `SMTP_ENCRYPTION_KEY_PREVIOUS` is set, imports also accept exports sealed
+   with the old key.
 
 ### KEY_ENCRYPTION_KEY
 
