@@ -208,26 +208,37 @@ func (f *Federation) AuthCodeURL(state string, pol sessionPolicy) string {
 	return f.oauthConfig().AuthCodeURL(state, opts...)
 }
 
-// authTimeSkew tolerates clock drift between Google and this server when a
-// prompt=login sign-in must have happened after Start.
+// authTimeSkew tolerates clock drift between Google and this server: for a
+// prompt=login sign-in that must have happened after Start, and for an
+// auth_time slightly ahead of this server's clock.
 const authTimeSkew = 60
 
-// googleAuthTime returns the auth_time of a Google sign-in at now and whether
-// it meets the app's demand pol. Google's auth_time at counts when sent and
-// not in the future; prompt=login (or max_age=0) needs a sign-in after Start
-// (startedAt), max_age=N one at most N seconds old. Without at, now stands
-// in: Google sends auth_time only when the client enables it.
-func googleAuthTime(pol sessionPolicy, at, startedAt, now int64) (int64, bool) {
-	if at <= 0 || at > now {
-		return now, true
+// googleAuthTime returns the auth_time of a Google sign-in at now, and why it
+// fails the app's demand pol ("" when it meets it). An auth_time up to
+// authTimeSkew ahead counts as now. prompt=login (or max_age=0) needs a
+// sign-in after Start (startedAt), max_age=N one at most N seconds old.
+// A demand needs Google's proof: without auth_time, or with one further
+// ahead, it fails. Without a demand the sign-in time stays unknown (0), never
+// the callback time: a caller can strip the demand from the Start URL, and the
+// SSO session must not later pass a max_age check Google never proved.
+func googleAuthTime(pol sessionPolicy, at, startedAt, now int64) (int64, string) {
+	maxAge := pol.googleMaxAge()
+	switch {
+	case at > now && at <= now+authTimeSkew:
+		at = now
+	case maxAge < 0 && (at <= 0 || at > now):
+		return 0, ""
+	case at <= 0:
+		return 0, "missing_auth_time"
+	case at > now:
+		return 0, "invalid_auth_time"
 	}
-	switch maxAge := pol.googleMaxAge(); {
-	case maxAge == 0:
-		return at, at >= startedAt-authTimeSkew
-	case maxAge > 0:
-		return at, now-at <= maxAge
+	switch {
+	case maxAge == 0 && at < startedAt-authTimeSkew,
+		maxAge > 0 && now-at > maxAge:
+		return at, "stale_auth_time"
 	}
-	return at, true
+	return at, ""
 }
 
 // Exchange swaps an authorization code for tokens, then verifies the id_token
@@ -591,32 +602,29 @@ func (h *FederationHandler) stateStore(w http.ResponseWriter, st *federationStat
 }
 
 // freshAuthTime returns the auth_time of the Google sign-in (googleAuthTime).
-// An older sign-in than the app demanded must not pass as a fresh one (OIDC
-// Core 3.1.2.1): it redirects the app with login_required, audited, before any
-// account is touched, and returns false.
+// A sign-in that does not prove the freshness the app demanded must not pass
+// as a fresh one (OIDC Core 3.1.2.1): it redirects the app with
+// login_required, audited, before any account is touched, and returns false.
 func (h *FederationHandler) freshAuthTime(w http.ResponseWriter, r *http.Request, store *Store, rt url.Values, pol sessionPolicy, st *federationState, identity *GoogleIdentity) (int64, bool) {
 	startedAt := st.Exp - int64(FederationStateTTL.Seconds())
-	authTime, fresh := googleAuthTime(pol, identity.AuthTime, startedAt, time.Now().Unix())
-	if !fresh {
-		log.Printf("[iam.google_callback] stale google sign-in tenant=%s auth_time=%d started=%d max_age=%d",
-			store.TenantID(), authTime, startedAt, pol.googleMaxAge())
-		if h.AuditLog != nil {
-			h.AuditLog.Record(audit.Entry{
-				TenantID: store.TenantID(),
-				Actor:    identity.Email,
-				Action:   audit.ActionLoginFailed,
-				Target:   identity.Email,
-				Result:   audit.ResultFailure,
-				Detail:   "provider=google reason=stale_auth_time",
-			})
-		}
-		redirectToClient(w, r, rt.Get("redirect_uri"), "error", "login_required", rt.Get("state"))
-		return 0, false
+	authTime, reason := googleAuthTime(pol, identity.AuthTime, startedAt, time.Now().Unix())
+	if reason == "" {
+		return authTime, true
 	}
-	if authTime != identity.AuthTime && pol.googleMaxAge() >= 0 {
-		log.Printf("[iam.google_callback] auth_time absent or in the future despite prompt/max_age tenant=%s: enable auth_time for the Google client", store.TenantID())
+	log.Printf("[iam.google_callback] refused google sign-in tenant=%s reason=%s auth_time=%d started=%d max_age=%d",
+		store.TenantID(), reason, identity.AuthTime, startedAt, pol.googleMaxAge())
+	if h.AuditLog != nil {
+		h.AuditLog.Record(audit.Entry{
+			TenantID: store.TenantID(),
+			Actor:    identity.Email,
+			Action:   audit.ActionLoginFailed,
+			Target:   identity.Email,
+			Result:   audit.ResultFailure,
+			Detail:   "provider=google reason=" + reason,
+		})
 	}
-	return authTime, true
+	redirectToClient(w, r, rt.Get("redirect_uri"), "error", "login_required", rt.Get("state"))
+	return 0, false
 }
 
 // resolveUser resolves or creates the tenant user of a verified Google
