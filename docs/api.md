@@ -115,6 +115,10 @@ marketing) and every `/platform/admin/...` endpoint checks the token's `aud`:
   the admin API and an app is refused.
 - A service token (`client_credentials`) keeps `aud` = its own client id and
   its own-tenant and capability rules.
+- A user token passes only while the user exists (`401 invalid_token`
+  otherwise) and its stored role is `admin`. The server reads the role on
+  every request: a demoted admin gets `403 insufficient_scope` at once, even
+  with a token that still says `role: admin`.
 
 `/userinfo` and `/password` do not check the audience: apps call them with
 their own tokens.
