@@ -261,9 +261,11 @@ func ImportTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marke
 		}
 
 		for _, u := range users {
-			if u.PasswordHash != "" {
+			if u.PasswordHash != "" || u.Password == "" {
 				// Migration mode: insert with pre-hashed password. The export seals
-				// the hash, so unseal it before storing.
+				// the hash, so unseal it before storing. A user with neither
+				// (default export) gets an empty hash like a federated user: no
+				// password sign-in until a password reset sets one.
 				hash, err := unsealExportSecret(u.PasswordHash)
 				if err != nil {
 					return nil, fmt.Errorf("unseal password hash for %s: %w", u.Email, err)

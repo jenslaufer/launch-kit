@@ -36,9 +36,13 @@ const harnessTenantID = "default"
 
 // injectTenant mimics tenant.Middleware for the bare test mux: every request is
 // scoped to harnessTenantID so handlers mint and validate tokens with a real tid.
+// A tenant already on the context (set by a test's outer wrapper) wins.
 func injectTenant(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r.WithContext(tenantctx.WithID(r.Context(), harnessTenantID)))
+		if tenantctx.FromContext(r.Context()) == "" {
+			r = r.WithContext(tenantctx.WithID(r.Context(), harnessTenantID))
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 
