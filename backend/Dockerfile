@@ -27,6 +27,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
 
 # Runtime stage
 FROM alpine:3.24
+LABEL org.opencontainers.image.source="https://github.com/jenslaufer/launch-kit"
 
 RUN apk add --no-cache ca-certificates wget \
     && addgroup -S iam \
