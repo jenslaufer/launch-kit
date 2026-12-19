@@ -3091,10 +3091,12 @@ paths:
 
         **Outcome.** Every accepted request answers `200 {"status":"ok"}`:
         success, honeypot, unknown segment (no enumeration), unsubscribed
-        contact (never re-segmented). Without double opt-in a new contact
-        (`consent_source` `lead_capture`) enters the segment's flows at once,
-        and an existing subscribed contact re-enters a flow it has finished on
-        every submission.
+        contact (never re-segmented). Addresses match existing contacts in
+        any letter case. Without double opt-in a new contact
+        (`consent_source` `lead_capture`) enters the segment's flows at once;
+        an existing subscribed contact joins and enters them once. A contact
+        already in the segment, or unsubscribed in any letter case, gets
+        nothing: no segment, no flow, no mail.
 
         **Double opt-in.** A segment with `confirm_mail_slug` adds nobody at
         once. A contact already in the segment or unsubscribed (any letter
@@ -3111,8 +3113,12 @@ paths:
         **Limits.** `RATE_LIMIT_LEAD_CAPTURE` (default 5/min per IP) and a
         per-tenant cap `LEAD_CAPTURE_TENANT_HOURLY` (default 100 per hour,
         fixed window, in memory) counting every request that passes
-        validation; over it nothing is stored or mailed and the first refusal
-        per window writes the audit entry `lead_capture_capped`.
+        validation and names an existing segment; one IP (IPv6: one /64) may
+        send at most a tenth of it (at least 1), counting unknown segments
+        too, and at most 10000 IPs are tracked per tenant and hour. Over
+        either, known and unknown segments alike get 429, nothing is stored
+        or mailed, and the first refusal by
+        the tenant cap per window writes the audit entry `lead_capture_capped`.
       security: []
       requestBody:
         required: true

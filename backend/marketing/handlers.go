@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -122,6 +123,10 @@ type Handler struct {
 	LeadCap          *LeadCaptureCap
 	PlatformTenantID string
 	AuditLog         *audit.Log
+	// ClientIP names the client of a request for the lead-capture cap's
+	// per-IP share; main wires the rate limiter's proxy-aware lookup. nil
+	// uses RemoteAddr.
+	ClientIP func(*http.Request) string
 	// runAsync runs work after the response; nil uses the flow executor.
 	// Tests replace it to hold the work back.
 	runAsync func(func())
@@ -306,9 +311,11 @@ func (h *Handler) PublicLeadCapture(w http.ResponseWriter, r *http.Request) {
 	store := h.tenantStore(r)
 	tenantID := tenantctx.FromContext(r.Context())
 
-	// The cap runs before the segment lookup: unknown segments count too, so a
-	// 429 cannot tell known from unknown segments.
-	if ok, first := h.LeadCap.Check(tenantID); !ok {
+	seg, err := store.GetSegmentByName(req.Segment)
+	// Every submission spends this IP's share; only a real segment spends the
+	// tenant cap, so bogus segment names cannot use up a tenant's budget.
+	// Known and unknown segments get the same 429, so it reveals no segment.
+	if ok, first := h.LeadCap.Check(tenantID, h.clientIP(r), err == nil); !ok {
 		if first {
 			log.Printf("lead capture: tenant %s reached its hourly cap; refusing submissions until the window ends", tenantID)
 			if h.AuditLog != nil {
@@ -325,21 +332,12 @@ func (h *Handler) PublicLeadCapture(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	seg, err := store.GetSegmentByName(req.Segment)
 	if err != nil {
 		// Unknown segment: respond identically to success (200 {"status":"ok"}) and
 		// create no contact, so this endpoint can't be used to enumerate segment
 		// names. Record an audit entry (mirrors the unsubscribed-skip path) so
 		// operators can still debug a typo'd form server-side.
-		if h.AuditLog != nil {
-			h.AuditLog.Record(audit.Entry{
-				TenantID: tenantID,
-				Actor:    req.Email,
-				Action:   audit.ActionLeadCaptureSkipped,
-				Target:   req.Segment,
-				Result:   audit.ResultSuccess,
-			})
-		}
+		h.audit(tenantID, req.Email, audit.ActionLeadCaptureSkipped, req.Segment)
 		iam.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return
 	}
@@ -352,12 +350,17 @@ func (h *Handler) PublicLeadCapture(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// A member already got the segment's flow. Starting it again on every
-	// submit would let anyone mail one address over and over (#431).
-	if _, member, err := store.leadStatus(req.Email, seg.ID); err != nil {
+	// submit would let anyone mail one address over and over (#431). An
+	// address unsubscribed in any letter case gets nothing either, with the
+	// same response as a capture.
+	if unsubscribed, member, err := store.leadStatus(req.Email, seg.ID); err != nil {
 		log.Printf("lead capture: tenant %s: look up membership: %v", tenantID, err)
 		iam.WriteError(w, http.StatusInternalServerError, "server_error", "failed to create contact")
 		return
-	} else if member {
+	} else if unsubscribed || member {
+		if unsubscribed {
+			h.audit(tenantID, req.Email, audit.ActionLeadCaptureSkipped, req.Segment)
+		}
 		iam.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return
 	}
@@ -366,12 +369,12 @@ func (h *Handler) PublicLeadCapture(w http.ResponseWriter, r *http.Request) {
 	// same insert. This endpoint is unauthenticated, so an existing contact's
 	// attributes never change here. The autoresponder triggered below sees the
 	// contact's stored attributes: this request's only when it created the contact.
-	contact, err := store.GetContactByEmail(req.Email)
+	contact, err := store.leadContact(req.Email)
 	if errors.Is(err, sql.ErrNoRows) {
 		contact, err = store.CreateContactWithAttributes(req.Email, req.Name, "lead_capture", attrs)
 		if err != nil {
 			// Race: a concurrent submit may have just created it.
-			c2, e2 := store.GetContactByEmail(req.Email)
+			c2, e2 := store.leadContact(req.Email)
 			if e2 != nil {
 				log.Printf("lead capture: tenant %s: create contact: %v; re-read: %v", tenantID, err, e2)
 				iam.WriteError(w, http.StatusInternalServerError, "server_error", "failed to create contact")
@@ -388,15 +391,7 @@ func (h *Handler) PublicLeadCapture(w http.ResponseWriter, r *http.Request) {
 
 	// Honor the unsubscribe contract: never re-segment a contact who opted out.
 	if contact.Unsubscribed {
-		if h.AuditLog != nil {
-			h.AuditLog.Record(audit.Entry{
-				TenantID: tenantID,
-				Actor:    req.Email,
-				Action:   audit.ActionLeadCaptureSkipped,
-				Target:   req.Segment,
-				Result:   audit.ResultSuccess,
-			})
-		}
+		h.audit(tenantID, req.Email, audit.ActionLeadCaptureSkipped, req.Segment)
 		iam.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return
 	}
@@ -1679,4 +1674,15 @@ func (h *Handler) AdminNotifications(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	iam.WriteList(w, notifications)
+}
+
+func (h *Handler) clientIP(r *http.Request) string {
+	if h.ClientIP != nil {
+		return h.ClientIP(r)
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }
