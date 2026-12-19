@@ -218,14 +218,16 @@ const authTimeSkew = 60
 // authTimeSkew ahead counts as now. prompt=login (or max_age=0) needs a
 // sign-in after Start (startedAt), max_age=N one at most N seconds old.
 // A demand needs Google's proof: without auth_time, or with one further
-// ahead, it fails. Without a demand the callback time stands in.
+// ahead, it fails. Without a demand the sign-in time stays unknown (0), never
+// the callback time: a caller can strip the demand from the Start URL, and the
+// SSO session must not later pass a max_age check Google never proved.
 func googleAuthTime(pol sessionPolicy, at, startedAt, now int64) (int64, string) {
 	maxAge := pol.googleMaxAge()
 	switch {
 	case at > now && at <= now+authTimeSkew:
 		at = now
 	case maxAge < 0 && (at <= 0 || at > now):
-		return now, ""
+		return 0, ""
 	case at <= 0:
 		return 0, "missing_auth_time"
 	case at > now:

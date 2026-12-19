@@ -1676,9 +1676,10 @@ paths:
         Google knows no `prompt=login`, so it becomes `max_age=0` plus
         `prompt=select_account`; `max_age=N` passes as is. Every request adds
         `claims={"id_token":{"auth_time":{"essential":true}}}`. Google returns
-        `auth_time` only when the Google client has it enabled in its security
-        settings; without it a re-authentication demand cannot be checked (the
-        callback logs `auth_time absent or in the future`).
+        `auth_time` only when the Google client has "Session age claims"
+        enabled (Google Auth Platform, Advanced Settings); without it the
+        callback refuses a re-authentication demand with `login_required`
+        (`reason=missing_auth_time`).
       security: []
       parameters:
         - {name: client_id, in: query, required: true, schema: {type: string}}
@@ -1739,7 +1740,8 @@ paths:
         cookie is cleared and the old row expires. Session and code carry
         Google's `auth_time`; one up to 60 s ahead counts as the callback
         time. Without a re-authentication demand, a missing or further-ahead
-        `auth_time` falls back to the callback time.
+        `auth_time` leaves the sign-in time unknown: the ID token omits
+        `auth_time`, and the SSO session satisfies no later `max_age`.
 
         When the app demanded re-authentication (`prompt=login` or `max_age`),
         the callback redirects with `error=login_required&state=...`, touches
