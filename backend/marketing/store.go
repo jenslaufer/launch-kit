@@ -184,13 +184,25 @@ func (s *Store) RefreshInviteToken(contactID string) (string, error) {
 }
 
 func (s *Store) GetContactByEmail(email string) (*Contact, error) {
+	return s.contactByEmail(`email = ?1 AND tenant_id = ?2`, email)
+}
+
+// leadContact finds a contact by address in any letter case. Rows that differ
+// only in case may coexist: an unsubscribed one wins, then the exact spelling.
+func (s *Store) leadContact(email string) (*Contact, error) {
+	return s.contactByEmail(`tenant_id = ?2 AND lower(email) = lower(?1)
+		 ORDER BY unsubscribed DESC, email = ?1 DESC LIMIT 1`, email)
+}
+
+// contactByEmail reads one contact; where binds ?1 to email and ?2 to the tenant.
+func (s *Store) contactByEmail(where, email string) (*Contact, error) {
 	c := &Contact{}
 	var userID, inviteToken sql.NullString
 	var unsub int
 	var attrs string
 	err := s.db.QueryRow(
 		`SELECT id, tenant_id, email, name, user_id, unsubscribed, unsubscribe_token, invite_token, consent_source, consent_at, created_at, attributes
-		 FROM contacts WHERE email = ? AND tenant_id = ?`, email, s.tenantID,
+		 FROM contacts WHERE `+where, email, s.tenantID,
 	).Scan(&c.ID, &c.TenantID, &c.Email, &c.Name, &userID, &unsub, &c.UnsubscribeToken, &inviteToken, &c.ConsentSource, &c.ConsentAt, &c.CreatedAt, &attrs)
 	if err != nil {
 		return nil, err

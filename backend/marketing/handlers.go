@@ -352,12 +352,17 @@ func (h *Handler) PublicLeadCapture(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// A member already got the segment's flow. Starting it again on every
-	// submit would let anyone mail one address over and over (#431).
-	if _, member, err := store.leadStatus(req.Email, seg.ID); err != nil {
+	// submit would let anyone mail one address over and over (#431). An
+	// address unsubscribed in any letter case gets nothing either, with the
+	// same response as a capture.
+	if unsubscribed, member, err := store.leadStatus(req.Email, seg.ID); err != nil {
 		log.Printf("lead capture: tenant %s: look up membership: %v", tenantID, err)
 		iam.WriteError(w, http.StatusInternalServerError, "server_error", "failed to create contact")
 		return
-	} else if member {
+	} else if unsubscribed || member {
+		if unsubscribed {
+			h.audit(tenantID, req.Email, audit.ActionLeadCaptureSkipped, req.Segment)
+		}
 		iam.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return
 	}
@@ -366,12 +371,12 @@ func (h *Handler) PublicLeadCapture(w http.ResponseWriter, r *http.Request) {
 	// same insert. This endpoint is unauthenticated, so an existing contact's
 	// attributes never change here. The autoresponder triggered below sees the
 	// contact's stored attributes: this request's only when it created the contact.
-	contact, err := store.GetContactByEmail(req.Email)
+	contact, err := store.leadContact(req.Email)
 	if errors.Is(err, sql.ErrNoRows) {
 		contact, err = store.CreateContactWithAttributes(req.Email, req.Name, "lead_capture", attrs)
 		if err != nil {
 			// Race: a concurrent submit may have just created it.
-			c2, e2 := store.GetContactByEmail(req.Email)
+			c2, e2 := store.leadContact(req.Email)
 			if e2 != nil {
 				log.Printf("lead capture: tenant %s: create contact: %v; re-read: %v", tenantID, err, e2)
 				iam.WriteError(w, http.StatusInternalServerError, "server_error", "failed to create contact")

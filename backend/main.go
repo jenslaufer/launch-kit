@@ -1254,6 +1254,11 @@ func migrate(db *sql.DB) error {
 	if err := marketing.MigrateContactsUserIDFK(db); err != nil {
 		return err
 	}
+	// Lead capture and double opt-in match addresses in any letter case.
+	// After the rebuild above, which would drop the index.
+	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS idx_contacts_email_lower ON contacts(tenant_id, lower(email))"); err != nil {
+		return err
+	}
 
 	// Scope federated identity uniqueness to the tenant (issue #358).
 	// Idempotent — rebuilds only while the old global constraint exists.
