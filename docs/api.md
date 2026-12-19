@@ -242,6 +242,12 @@ silent check that finds no usable session gets `error=login_required`.
   from the session and every refresh-issued ID token keep the original time
   (OIDC Core §12.2); after a Google sign-in it is Google's `auth_time` when
   the ID token has one.
+- With Login with Google, an app's `prompt=login` or `max_age` needs Google's
+  `auth_time`. Enable it in the Google Auth Platform: Settings → Advanced
+  Settings → "Session age claims". Without it, such a sign-in answers
+  `error=login_required` (audited as `reason=missing_auth_time`). Sign-ins
+  without a re-authentication demand still succeed, but their ID tokens omit
+  `auth_time` and their SSO session satisfies no later `max_age`.
 
 ## Hosted Pages
 
