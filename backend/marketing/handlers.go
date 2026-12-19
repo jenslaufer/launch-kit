@@ -312,10 +312,9 @@ func (h *Handler) PublicLeadCapture(w http.ResponseWriter, r *http.Request) {
 	tenantID := tenantctx.FromContext(r.Context())
 
 	seg, err := store.GetSegmentByName(req.Segment)
-	// Only submissions to a real segment spend the cap, so bogus segment names
-	// cannot use up a tenant's budget. Unknown segments are still refused once
-	// the tenant or this IP is over, so a 429 cannot tell known from unknown
-	// segments.
+	// Every submission spends this IP's share; only a real segment spends the
+	// tenant cap, so bogus segment names cannot use up a tenant's budget.
+	// Known and unknown segments get the same 429, so it reveals no segment.
 	if ok, first := h.LeadCap.Check(tenantID, h.clientIP(r), err == nil); !ok {
 		if first {
 			log.Printf("lead capture: tenant %s reached its hourly cap; refusing submissions until the window ends", tenantID)
@@ -338,15 +337,7 @@ func (h *Handler) PublicLeadCapture(w http.ResponseWriter, r *http.Request) {
 		// create no contact, so this endpoint can't be used to enumerate segment
 		// names. Record an audit entry (mirrors the unsubscribed-skip path) so
 		// operators can still debug a typo'd form server-side.
-		if h.AuditLog != nil {
-			h.AuditLog.Record(audit.Entry{
-				TenantID: tenantID,
-				Actor:    req.Email,
-				Action:   audit.ActionLeadCaptureSkipped,
-				Target:   req.Segment,
-				Result:   audit.ResultSuccess,
-			})
-		}
+		h.audit(tenantID, req.Email, audit.ActionLeadCaptureSkipped, req.Segment)
 		iam.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return
 	}
@@ -400,15 +391,7 @@ func (h *Handler) PublicLeadCapture(w http.ResponseWriter, r *http.Request) {
 
 	// Honor the unsubscribe contract: never re-segment a contact who opted out.
 	if contact.Unsubscribed {
-		if h.AuditLog != nil {
-			h.AuditLog.Record(audit.Entry{
-				TenantID: tenantID,
-				Actor:    req.Email,
-				Action:   audit.ActionLeadCaptureSkipped,
-				Target:   req.Segment,
-				Result:   audit.ResultSuccess,
-			})
-		}
+		h.audit(tenantID, req.Email, audit.ActionLeadCaptureSkipped, req.Segment)
 		iam.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return
 	}

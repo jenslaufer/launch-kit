@@ -187,8 +187,10 @@ func (s *Store) GetContactByEmail(email string) (*Contact, error) {
 	return s.contactByEmail(`email = ?1 AND tenant_id = ?2`, email)
 }
 
-// leadContact finds a contact by address in any letter case. Rows that differ
-// only in case may coexist: an unsubscribed one wins, then the exact spelling.
+// leadContact finds a contact by address in any letter case, preferring the
+// exact spelling. Rows that differ only in case may coexist. Callers check
+// leadStatus first; ordering an unsubscribed row first guards the race where
+// one unsubscribes between that check and this lookup.
 func (s *Store) leadContact(email string) (*Contact, error) {
 	return s.contactByEmail(`tenant_id = ?2 AND lower(email) = lower(?1)
 		 ORDER BY unsubscribed DESC, email = ?1 DESC LIMIT 1`, email)

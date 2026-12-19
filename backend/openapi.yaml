@@ -3105,9 +3105,11 @@ paths:
         **Limits.** `RATE_LIMIT_LEAD_CAPTURE` (default 5/min per IP) and a
         per-tenant cap `LEAD_CAPTURE_TENANT_HOURLY` (default 100 per hour,
         fixed window, in memory) counting every request that passes
-        validation and names an existing segment; one IP may use at most a
-        tenth of it (at least 1). Over either, known and unknown segments
-        alike get 429, nothing is stored or mailed, and the first refusal by
+        validation and names an existing segment; one IP (IPv6: one /64) may
+        send at most a tenth of it (at least 1), counting unknown segments
+        too, and at most 10000 IPs are tracked per tenant and hour. Over
+        either, known and unknown segments alike get 429, nothing is stored
+        or mailed, and the first refusal by
         the tenant cap per window writes the audit entry `lead_capture_capped`.
       security: []
       requestBody:

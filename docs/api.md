@@ -205,11 +205,15 @@ JSON body.
 `LEAD_CAPTURE_TENANT_HOURLY` (default 100) submissions per hour (fixed window).
 Every request that passes validation and names an existing segment counts,
 including unsubscribed and existing contacts; unknown segments, honeypot hits
-and `400` rejects do not. One IP may use at most a tenth of the cap per hour
+and `400` rejects do not. One IP may send at most a tenth of the cap per hour
 and tenant, at least 1 (default: 10), so a single source cannot exhaust it
-for everyone. The IP is the one the rate limiter sees, so set
-`TRUSTED_PROXIES` behind a reverse proxy, or every visitor shares the proxy's
-share. Over the cap or the IP's share: `429` `{"error":"too_many_requests"}`
+for everyone. Every request that passes validation spends the IP's share,
+unknown segments included, so the share reveals no segment names. IPv6
+clients share one budget per /64. At most 10000 IPs are tracked per tenant
+and hour; beyond that new IPs get `429` until the window ends. The IP is the
+one the rate limiter sees, so set `TRUSTED_PROXIES` behind a reverse proxy,
+or every visitor shares the proxy's share. Over the cap or the IP's share:
+`429` `{"error":"too_many_requests"}`
 for known and unknown segments alike (no enumeration), nothing is stored or
 mailed, and the first refusal by the tenant cap per window writes a log line
 and a `lead_capture_capped` audit entry. Counts live in memory and reset on
