@@ -97,7 +97,7 @@ All environment variables are documented in [.env.example](.env.example). Key se
 | `SMTP_HOST` | — | SMTP server (empty = log-only) |
 | `SMTP_ENCRYPTION_KEY` | — | Required unless `DEV_MODE=1`. Encrypts stored tenant SMTP passwords; losing it makes them unreadable ([details](docs/deployment.md#smtp_encryption_key)) |
 | `KEY_ENCRYPTION_KEY` | — | Required unless `DEV_MODE=1`, at least 32 characters. Encrypts the RSA signing keys at rest; losing it makes them unreadable ([details](docs/deployment.md#key_encryption_key)) |
-| `GOOGLE_OAUTH_CLIENT_ID` | — | Enables Login with Google (unset = feature off) |
+| `GOOGLE_OAUTH_CLIENT_ID` | — | Enables Login with Google (unset = feature off). Apps that demand re-authentication need "Session age claims" enabled for the Google client (see docs/api.md) |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | — | Google OAuth client secret |
 | `SSO_SESSION_TTL` | `12h` | How long one sign-in covers every app of a tenant, and how long their refresh tokens live (Go duration, absolute) |
 

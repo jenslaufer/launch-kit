@@ -635,7 +635,7 @@ func TestCallbackRefusesStaleGoogleSignIn(t *testing.T) {
 			if n := auditCount(t, auditLog, e.tenantID, audit.ActionLoginSuccess); n != 0 {
 				t.Errorf("login_success entries = %d, want 0", n)
 			}
-			assertLogged(t, logs, "[iam.google_callback] stale google sign-in", "tenant="+e.tenantID)
+			assertLogged(t, logs, "[iam.google_callback] refused google sign-in", "tenant="+e.tenantID, "reason=stale_auth_time")
 		})
 	}
 }
@@ -658,23 +658,76 @@ func TestCallbackAcceptsFreshGoogleSignIn(t *testing.T) {
 	}
 }
 
-// Without auth_time (the Google client does not send it) the sign-in still
-// succeeds with the callback time, and the gap is logged.
-func TestCallbackLogsMissingAuthTimeOnReauth(t *testing.T) {
-	gs := newGoogleStub(t, validGoogleClaims())
+// A re-authentication demand needs Google's proof of the sign-in time. Without
+// auth_time (or with one too far in the future) the app gets login_required,
+// audited, and no account, session or code is touched.
+func TestCallbackRefusesUnprovenReauth(t *testing.T) {
+	for name, c := range map[string]struct {
+		extra    url.Values
+		authTime any
+		reason   string
+	}{
+		"prompt=login, no auth_time":        {url.Values{"prompt": {"login"}}, nil, "missing_auth_time"},
+		"max_age=300, no auth_time":         {url.Values{"max_age": {"300"}}, nil, "missing_auth_time"},
+		"max_age=300, auth_time 120s ahead": {url.Values{"max_age": {"300"}}, time.Now().Add(120 * time.Second).Unix(), "invalid_auth_time"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			claims := validGoogleClaims()
+			if c.authTime != nil {
+				claims["auth_time"] = c.authTime
+			}
+			gs := newGoogleStub(t, claims)
+			e := newFedEnv(t, gs)
+			e.h.Registration = allowRegistration{}
+			auditLog := e.withAuditLog(t)
+
+			cb := e.googleSignIn(t, c.extra)
+
+			if cb.Code != http.StatusFound {
+				t.Fatalf("status = %d, want 302; body=%s", cb.Code, cb.Body.String())
+			}
+			loc, _ := url.Parse(cb.Header().Get("Location"))
+			if loc.Scheme+"://"+loc.Host+loc.Path != e.redirect {
+				t.Errorf("redirected to %s, want the app", loc)
+			}
+			if q := loc.Query(); q.Get("error") != "login_required" || q.Get("state") != "app-state-xyz" || q.Get("code") != "" {
+				t.Errorf("redirect query = %v, want error=login_required with the app state", q)
+			}
+			if findRecorderCookie(cb, SessionCookie) != nil {
+				t.Error("session cookie set")
+			}
+			for _, table := range []string{"users", "sessions", "auth_codes"} {
+				if n := countRows(t, e.store, table); n != 0 {
+					t.Errorf("%s = %d, want 0", table, n)
+				}
+			}
+			failed, err := auditLog.Query(e.tenantID, string(audit.ActionLoginFailed), 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := "provider=google reason=" + c.reason; len(failed) != 1 || failed[0].Detail != want {
+				t.Errorf("login_failed entries = %+v, want one with %q", failed, want)
+			}
+		})
+	}
+}
+
+// An auth_time within the clock skew ahead counts, capped at the callback time.
+func TestCallbackCapsAuthTimeWithinSkew(t *testing.T) {
+	claims := validGoogleClaims()
+	claims["auth_time"] = time.Now().Add(30 * time.Second).Unix()
+	gs := newGoogleStub(t, claims)
 	e := newFedEnv(t, gs)
 	e.h.Registration = allowRegistration{}
-	logs := captureLog(t)
 	before := time.Now().Unix()
 
-	ac, err := e.store.ConsumeAuthCode(codeOf(t, e.googleSignIn(t, url.Values{"prompt": {"login"}})))
+	ac, err := e.store.ConsumeAuthCode(codeOf(t, e.googleSignIn(t, url.Values{"max_age": {"300"}})))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ac.AuthTime < before {
+	if ac.AuthTime < before || ac.AuthTime > time.Now().Unix() {
 		t.Errorf("code auth_time = %d, want the callback time", ac.AuthTime)
 	}
-	assertLogged(t, logs, "[iam.google_callback] auth_time absent", "tenant="+e.tenantID)
 }
 
 // A sign-in without a re-authentication demand does not need auth_time.
@@ -691,8 +744,9 @@ func TestCallbackSilentOnMissingAuthTimeWithoutReauth(t *testing.T) {
 	}
 }
 
-// An auth_time in the future must not make a session look fresh forever.
-func TestCallbackIgnoresFutureAuthTime(t *testing.T) {
+// Without a demand, an auth_time in the future must not make a session look
+// fresh forever: the callback time stands in.
+func TestCallbackIgnoresFutureAuthTimeWithoutReauth(t *testing.T) {
 	claims := validGoogleClaims()
 	claims["auth_time"] = time.Now().Add(time.Hour).Unix()
 	gs := newGoogleStub(t, claims)
@@ -700,16 +754,13 @@ func TestCallbackIgnoresFutureAuthTime(t *testing.T) {
 	e.h.Registration = allowRegistration{}
 	before := time.Now().Unix()
 
-	logs := captureLog(t)
-
-	ac, err := e.store.ConsumeAuthCode(codeOf(t, e.googleSignIn(t, url.Values{"max_age": {"60"}})))
+	ac, err := e.store.ConsumeAuthCode(codeOf(t, e.googleSignIn(t, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if ac.AuthTime < before || ac.AuthTime > time.Now().Unix() {
 		t.Errorf("code auth_time = %d, want the callback time", ac.AuthTime)
 	}
-	assertLogged(t, logs, "[iam.google_callback] auth_time absent or in the future", "tenant="+e.tenantID)
 }
 
 func TestGoogleAuthTime(t *testing.T) {
@@ -717,27 +768,30 @@ func TestGoogleAuthTime(t *testing.T) {
 	login := sessionPolicy{login: true, maxAge: -1}
 	maxAge := func(n int64) sessionPolicy { return sessionPolicy{maxAge: n} }
 	for name, c := range map[string]struct {
-		pol       sessionPolicy
-		at        int64
-		wantTime  int64
-		wantFresh bool
+		pol        sessionPolicy
+		at         int64
+		wantTime   int64
+		wantReason string
 	}{
-		"absent, no demand":            {maxAge(-1), 0, now, true},
-		"absent, prompt=login":         {login, 0, now, true},
-		"future":                       {login, now + 1, now, true},
-		"old, no demand":               {maxAge(-1), 1, 1, true},
-		"prompt=login, after Start":    {login, started + 1, started + 1, true},
-		"prompt=login, within skew":    {login, started - authTimeSkew, started - authTimeSkew, true},
-		"prompt=login, before Start":   {login, started - authTimeSkew - 1, started - authTimeSkew - 1, false},
-		"max_age=0 is prompt=login":    {maxAge(0), started - authTimeSkew - 1, started - authTimeSkew - 1, false},
-		"max_age=300, 300s old":        {maxAge(300), now - 300, now - 300, true},
-		"max_age=300, 301s old":        {maxAge(300), now - 301, now - 301, false},
-		"prompt=login wins on max_age": {sessionPolicy{login: true, maxAge: 3600}, started - 600, started - 600, false},
+		"absent, no demand":            {maxAge(-1), 0, now, ""},
+		"future, no demand":            {maxAge(-1), now + 3600, now, ""},
+		"absent, prompt=login":         {login, 0, 0, "missing_auth_time"},
+		"absent, max_age=300":          {maxAge(300), 0, 0, "missing_auth_time"},
+		"future within skew":           {login, now + authTimeSkew, now, ""},
+		"future beyond skew":           {maxAge(300), now + authTimeSkew + 1, 0, "invalid_auth_time"},
+		"old, no demand":               {maxAge(-1), 1, 1, ""},
+		"prompt=login, after Start":    {login, started + 1, started + 1, ""},
+		"prompt=login, within skew":    {login, started - authTimeSkew, started - authTimeSkew, ""},
+		"prompt=login, before Start":   {login, started - authTimeSkew - 1, started - authTimeSkew - 1, "stale_auth_time"},
+		"max_age=0 is prompt=login":    {maxAge(0), started - authTimeSkew - 1, started - authTimeSkew - 1, "stale_auth_time"},
+		"max_age=300, 300s old":        {maxAge(300), now - 300, now - 300, ""},
+		"max_age=300, 301s old":        {maxAge(300), now - 301, now - 301, "stale_auth_time"},
+		"prompt=login wins on max_age": {sessionPolicy{login: true, maxAge: 3600}, started - 600, started - 600, "stale_auth_time"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			gotTime, gotFresh := googleAuthTime(c.pol, c.at, started, now)
-			if gotTime != c.wantTime || gotFresh != c.wantFresh {
-				t.Errorf("googleAuthTime = (%d, %v), want (%d, %v)", gotTime, gotFresh, c.wantTime, c.wantFresh)
+			gotTime, gotReason := googleAuthTime(c.pol, c.at, started, now)
+			if gotTime != c.wantTime || gotReason != c.wantReason {
+				t.Errorf("googleAuthTime = (%d, %q), want (%d, %q)", gotTime, gotReason, c.wantTime, c.wantReason)
 			}
 		})
 	}
