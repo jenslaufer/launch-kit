@@ -51,6 +51,31 @@ func validateStartupConfig(cfg startupConfig) error {
 	return nil
 }
 
+// sharedKeyWarning names the key variables that hold the same value, or
+// returns "" when all set keys differ. A shared value means one leak opens
+// every purpose, and rotating one key rotates the others. It never includes
+// the values themselves.
+func sharedKeyWarning(cfg startupConfig) string {
+	keys := []struct{ name, value string }{
+		{"SIGNING_KEY", cfg.SigningKey},
+		{"SMTP_ENCRYPTION_KEY", cfg.SMTPEncryptionKey},
+		{"KEY_ENCRYPTION_KEY", cfg.KeyEncryptionKey},
+	}
+	var shared []string
+	for i, k := range keys {
+		for j, other := range keys {
+			if i != j && k.value != "" && k.value == other.value {
+				shared = append(shared, k.name)
+				break
+			}
+		}
+	}
+	if len(shared) == 0 {
+		return ""
+	}
+	return "WARNING: " + strings.Join(shared, ", ") + " share a value. Give each its own `openssl rand -hex 32`; see docs/deployment.md (Rotating SMTP_ENCRYPTION_KEY)."
+}
+
 func isInsecureAdminPassword(password string) bool {
 	if password == "" {
 		return false

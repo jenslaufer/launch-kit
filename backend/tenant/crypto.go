@@ -33,6 +33,88 @@ func SetEncryptionKey(key []byte) error {
 	return nil
 }
 
+// previousEncryptionKey holds the key SMTP_ENCRYPTION_KEY had before a
+// rotation (SMTP_ENCRYPTION_KEY_PREVIOUS). RotateSMTPPasswords reads stored
+// passwords with it, and unsealExportSecret falls back to it. Nil outside a
+// rotation.
+var previousEncryptionKey []byte
+
+// SetPreviousEncryptionKey configures the pre-rotation key. It must be exactly
+// 32 bytes (AES-256).
+func SetPreviousEncryptionKey(key []byte) error {
+	if len(key) != 32 {
+		return fmt.Errorf("previous encryption key must be 32 bytes, got %d", len(key))
+	}
+	previousEncryptionKey = key
+	return nil
+}
+
+// RotationReport counts what RotateSMTPPasswords did. It holds no stored
+// values, so it is safe to log.
+type RotationReport struct {
+	Rotated    int // v1 values re-encrypted from the previous to the current key
+	Current    int // v1 values the current key already opens
+	Unreadable int // v1 values neither key opens
+}
+
+// RotateSMTPPasswords re-encrypts every stored v1 SMTP password that only the
+// previous key opens under the current key, in one transaction. Values the
+// current key opens stay untouched, so a second run changes nothing. No-op
+// without both keys. Unprefixed legacy values are left to
+// EncryptLegacySMTPPasswords.
+func RotateSMTPPasswords(db *sql.DB) (RotationReport, error) {
+	var r RotationReport
+	if encryptionKey == nil || previousEncryptionKey == nil {
+		return r, nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return r, err
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.Query("SELECT id, smtp_password FROM tenants WHERE smtp_password LIKE 'v1:%'")
+	if err != nil {
+		return r, err
+	}
+	rotate := map[string]string{}
+	for rows.Next() {
+		var id, stored string
+		if err := rows.Scan(&id, &stored); err != nil {
+			rows.Close()
+			return r, err
+		}
+		if _, err := DecryptGraceful(stored, encryptionKey); err == nil {
+			r.Current++
+			continue
+		}
+		plain, err := DecryptGraceful(stored, previousEncryptionKey)
+		if err != nil {
+			r.Unreadable++
+			continue
+		}
+		rotate[id] = plain
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return r, err
+	}
+	for id, plain := range rotate {
+		enc, err := EncryptSMTPPassword(plain)
+		if err != nil {
+			return r, err
+		}
+		if _, err := tx.Exec("UPDATE tenants SET smtp_password = ? WHERE id = ?", enc, id); err != nil {
+			return r, err
+		}
+		r.Rotated++
+	}
+	if err := tx.Commit(); err != nil {
+		return RotationReport{}, err
+	}
+	return r, nil
+}
+
 // GenerateEncryptionKey returns a random 32-byte key for AES-256-GCM.
 func GenerateEncryptionKey() []byte {
 	key := make([]byte, 32)
@@ -271,6 +353,10 @@ func unsealExportSecret(sealed string) (string, error) {
 		return "", fmt.Errorf("sealed export secret present but no encryption key configured")
 	}
 	plain, err := Decrypt(rest, encryptionKey)
+	if err != nil && previousEncryptionKey != nil {
+		// An export sealed before a key rotation.
+		plain, err = Decrypt(rest, previousEncryptionKey)
+	}
 	if err != nil {
 		return "", fmt.Errorf("unseal export secret: %w", err)
 	}

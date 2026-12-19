@@ -13,7 +13,7 @@ import (
 )
 
 // clickSigningKey signs click-tracking URLs to prevent open-redirect abuse.
-// Derived once at boot from SMTP_ENCRYPTION_KEY (see SetClickSigningKey).
+// Derived once at boot from SIGNING_KEY (see SetClickSigningKey).
 // When nil, signing and verification are skipped (dev/test without the key).
 var clickSigningKey []byte
 
