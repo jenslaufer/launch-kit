@@ -26,6 +26,7 @@ var insecureAdminPasswords = []string{
 	"password",
 	"12345",
 	"pass",
+	"demo-admin-password",
 }
 
 // validateStartupConfig refuses obviously-unsafe combinations. DEV_MODE=1

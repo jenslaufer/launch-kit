@@ -68,3 +68,47 @@ func TestExampleEnv_ClientSecretMatchesSeededTenant(t *testing.T) {
 	}
 	t.Errorf("client %q from example/.env.example is not seeded in example/tenant-demo.json", id)
 }
+
+// The demo runs with DEV_MODE=1 and public passwords, so its published ports
+// must stay on the loopback interface.
+func TestExampleCompose_PortsBindLoopback(t *testing.T) {
+	raw, err := os.ReadFile("../example/docker-compose.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inPorts, n := false, 0
+	for _, line := range strings.Split(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "ports:" {
+			inPorts = true
+			continue
+		}
+		if !inPorts {
+			continue
+		}
+		if !strings.HasPrefix(trimmed, "- ") {
+			inPorts = false
+			continue
+		}
+		n++
+		if !strings.HasPrefix(strings.Trim(strings.TrimPrefix(trimmed, "- "), `"'`), "127.0.0.1:") {
+			t.Errorf("example/docker-compose.yml publishes %s on all interfaces; bind it to 127.0.0.1", trimmed)
+		}
+	}
+	if n == 0 {
+		t.Fatal("example/docker-compose.yml: no published ports found")
+	}
+}
+
+// The demo's admin password is on the weak-default blocklist; only DEV_MODE=1
+// lets the demo start with it.
+func TestExampleEnv_StartsUnderStartupGuard(t *testing.T) {
+	env := readExampleEnv(t)
+	cfg := startupConfig{CORSOrigins: env["CORS_ORIGINS"], AdminPassword: env["ADMIN_PASSWORD"], DevMode: env["DEV_MODE"] != ""}
+	if err := validateStartupConfig(cfg); err != nil {
+		t.Errorf("example env fails the startup guard: %v", err)
+	}
+	if !isInsecureAdminPassword(env["ADMIN_PASSWORD"]) {
+		t.Errorf("example ADMIN_PASSWORD %q is not on the weak-default blocklist", env["ADMIN_PASSWORD"])
+	}
+}

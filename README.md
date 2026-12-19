@@ -81,7 +81,8 @@ cd example && cp .env.example .env && docker compose up
 ```
 
 The example `.env` runs with `DEV_MODE=1` and public demo passwords; it is for
-local use only.
+local use only. Its ports listen on `127.0.0.1` only, and the backend refuses
+the demo admin password once `DEV_MODE` is off.
 
 | Service | Port | Purpose |
 |---|---|---|

@@ -2,7 +2,7 @@ services:
   launch-kit:
     image: ghcr.io/solytics/launch-kit:latest
     ports:
-      - "${IAM_PORT}:8080"
+      - "127.0.0.1:${IAM_PORT}:8080"
     volumes:
       - launch-kit-data:/data
       - ./tenant-demo.json:/data/tenant-demo.json
@@ -36,7 +36,7 @@ services:
   frontend:
     image: ghcr.io/solytics/launch-kit-frontend:latest
     ports:
-      - "${EXTERNAL_PORT}:3000"
+      - "127.0.0.1:${EXTERNAL_PORT}:3000"
     depends_on:
       launch-kit:
         condition: service_healthy
@@ -70,7 +70,7 @@ services:
         VITE_OIDC_CLIENT_ID: "${VITE_OIDC_CLIENT_ID}"
         VITE_API_URL: "${VITE_API_URL}"
     ports:
-      - "${DEMO_PORT}:3000"
+      - "127.0.0.1:${DEMO_PORT}:3000"
     depends_on:
       launch-kit:
         condition: service_healthy
