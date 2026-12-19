@@ -261,6 +261,9 @@ func ImportTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marke
 		}
 
 		for _, u := range users {
+			if u.Role == "member" {
+				u.Role = "user" // legacy alias, see validRoles
+			}
 			if u.PasswordHash != "" || u.Password == "" {
 				// Migration mode: insert with pre-hashed password. The export seals
 				// the hash, so unseal it before storing. A user with neither
@@ -278,8 +281,7 @@ func ImportTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marke
 					return nil, err
 				}
 			} else {
-				// Non-admin: iam's CreateUser already assigns the canonical "user"
-				// role, so an exported "user" (or legacy "member") round-trips intact.
+				// Non-admin: iam's CreateUser assigns the canonical "user" role.
 				if _, err := scopedIAM.CreateUser(u.Email, u.Password, u.Name); err != nil {
 					return nil, err
 				}

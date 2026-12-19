@@ -112,7 +112,8 @@ tenant Pinia store on each request.
 
 In production, Nginx serves the SPA with security headers (CSP, frame and
 sniffing protection) and proxies `/t/` and `/platform/` to the launch-kit
-container with `X-Forwarded-For`, which the backend's rate limiter reads (see
+container with `X-Forwarded-For` set to the connecting address (overwritten, as
+Nginx is the edge), which the backend's rate limiter reads (see
 `TRUSTED_PROXIES` in the root README). The CSP allows only same-origin scripts,
 styles, fonts and requests, plus `data:` images: add no inline script or
 external resource without widening it here and in `deploy/Caddyfile`.

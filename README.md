@@ -62,9 +62,12 @@ Open http://localhost:3000 and log in as `admin@launch-kit.local` with the
 
 The frontend's Nginx serves the admin UI with security headers (CSP,
 `X-Frame-Options`, `nosniff`, `Referrer-Policy`) and proxies `/t/` and
-`/platform/` to the backend with `X-Forwarded-For`. The backend trusts that
-header only from `TRUSTED_PROXIES` (compose default `172.16.0.0/12`, Docker's
-bridge pool), so rate limits apply per client, not to one shared bucket.
+`/platform/` to the backend with `X-Forwarded-For` set to the connecting
+client. The backend trusts that header only from `TRUSTED_PROXIES` (compose
+default `172.16.0.0/12`, Docker's bridge pool), so rate limits apply per
+client, not to one shared bucket. Nginx is the edge and overwrites the header;
+put your own proxy in front of it and you must switch it to appending (see
+[TRUSTED_PROXIES](docs/deployment.md#trusted_proxies)).
 
 Without `SMTP_HOST`, mails are written to the log instead of being sent.
 Back up `SMTP_ENCRYPTION_KEY` and `KEY_ENCRYPTION_KEY`: without them, stored

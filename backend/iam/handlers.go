@@ -1407,8 +1407,13 @@ func CheckAdmin(registry *TokenRegistry, store *Store, platformTenantID string, 
 func storedAdmin(store *Store, claims map[string]interface{}, w http.ResponseWriter) (*User, bool) {
 	sub, _ := claims["sub"].(string)
 	user, err := store.GetUserByID(sub)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		WriteError(w, http.StatusUnauthorized, "invalid_token", "user not found")
+		return nil, false
+	}
+	if err != nil {
+		log.Printf("[iam.check_admin] user lookup tenant=%q user=%q: %v", store.TenantID(), sub, err)
+		WriteError(w, http.StatusInternalServerError, "server_error", "failed to look up user")
 		return nil, false
 	}
 	if user.Role != "admin" {

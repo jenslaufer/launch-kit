@@ -171,7 +171,9 @@ only needs read access to the bucket.
 
 ## Reverse Proxy (Nginx)
 
-For production, put Nginx in front for SSL termination:
+For production, put Nginx in front for SSL termination. The frontend's Nginx
+then no longer is the edge: switch it to appending `X-Forwarded-For` (see
+[TRUSTED_PROXIES](#trusted_proxies)).
 
 ```nginx
 server {
@@ -215,8 +217,16 @@ leftmost `X-Forwarded-For` values are ignored.
   frontend's Nginx (root `docker-compose.yml`) sit on the default compose
   bridge network with no pinned subnet, so trust Docker's default address pool:
   `TRUSTED_PROXIES=172.16.0.0/12`. This is the default of both compose files.
-  The frontend's Nginx appends the client to `X-Forwarded-For` for `/t/` and
-  `/platform/`; a custom proxy in front of the backend must do the same.
+  The frontend's Nginx is the edge: for `/t/` and `/platform/` it overwrites
+  `X-Forwarded-For` with the connecting address. Appending would be unsafe
+  there: connections through docker-proxy (IPv6, hairpin) arrive from the
+  bridge gateway, inside the trusted pool, and the limiter would take the
+  client-written value.
+- **Your own proxy in front of the frontend's Nginx** (as in
+  [Reverse Proxy](#reverse-proxy-nginx)): switch `frontend/nginx.conf` to
+  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` and add your
+  proxy's address to `TRUSTED_PROXIES`. Otherwise every request counts as
+  your proxy's IP.
 - **Nginx / external proxy:** use the proxy's LAN IP or CIDR, e.g.
   `TRUSTED_PROXIES=10.0.0.0/24` or `TRUSTED_PROXIES=127.0.0.1`.
 
