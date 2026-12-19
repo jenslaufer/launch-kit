@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/jenslaufer/launch-kit/audit"
-	"github.com/jenslaufer/launch-kit/tenantctx"
 )
 
 // Google sign-in links only into accounts whose email is proven (#430):
@@ -24,19 +23,12 @@ const (
 	resetHintWords = "reset"
 )
 
-// register runs POST /register in e's tenant like the attacker would.
+// register creates an unverified account like the attacker could through the
+// old JSON /register, which did not verify the address. Such accounts remain
+// in databases from before the change.
 func (e *fedEnv) register(t *testing.T, email, password, name string) *User {
 	t.Helper()
-	h := NewHandler(NewStore(e.store.DB()), nil, "http://test-issuer")
-	body := `{"email":"` + email + `","password":"` + password + `","name":"` + name + `"}`
-	req := httptest.NewRequest("POST", "/register", strings.NewReader(body))
-	req = req.WithContext(tenantctx.WithID(req.Context(), e.tenantID))
-	rec := httptest.NewRecorder()
-	h.Register(rec, req)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("register status = %d; body=%s", rec.Code, rec.Body.String())
-	}
-	u, err := e.store.GetUserByEmail(email)
+	u, err := e.store.CreateUser(email, password, name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,13 +171,6 @@ func TestCallbackUnverifiedGoogleEmailKeepsGenericConflict(t *testing.T) {
 	}
 	if n := countFederatedIdentities(t, e.store); n != 0 {
 		t.Errorf("federated_identities rows = %d, want 0", n)
-	}
-}
-
-func TestRegisterLeavesEmailUnverified(t *testing.T) {
-	e := newFedEnv(t, newGoogleStub(t, validGoogleClaims()))
-	if u := e.register(t, victimEmail, attackerPass, "Mallory"); u.EmailVerified {
-		t.Error("self-registered user is verified")
 	}
 }
 

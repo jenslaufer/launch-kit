@@ -294,7 +294,7 @@ func TestRenderMessage(t *testing.T) {
 func TestAuthorizePOSTIgnoresCredentialsInQuery(t *testing.T) {
 	env := newHandlerEnv(t)
 	form := authorizeFixture(t, env, "Kanban")
-	postJSON(t, env, "/register", `{"email":"query@example.com","password":"secret12","name":"Q"}`).Body.Close()
+	seedUser(t, env, "query@example.com", "secret12", "Q")
 
 	creds := url.Values{"email": {"query@example.com"}, "password": {"secret12"}}
 	form.Set(loginCSRFField, testLoginCSRF)

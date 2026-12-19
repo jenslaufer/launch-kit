@@ -62,6 +62,9 @@ func SetupServer(store *Store, tokenService *TokenService) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", h.Health)
 	mux.HandleFunc("/register", h.Register)
+	// Test-only: JSON /register no longer creates accounts, so tests that
+	// need a ready user seed it here.
+	mux.HandleFunc("/test/seed-user", seedUserHandler(store))
 	mux.HandleFunc("/login", h.Login)
 	mux.HandleFunc("/authorize", h.Authorize)
 	mux.HandleFunc("/token", h.Token)
@@ -271,10 +274,28 @@ func assertErrorCode(t *testing.T, resp *http.Response, want string) {
 	}
 }
 
-// registerUser registers a user and returns the parsed response map.
+// seedUserHandler creates an unverified user from a JSON body and answers
+// 201 with it, like JSON /register did before it required a verified address.
+func seedUserHandler(store *Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Email, Password, Name string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		u, err := store.CreateUser(req.Email, req.Password, req.Name)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		iam.WriteJSON(w, http.StatusCreated, u)
+	}
+}
+
+// registerUser seeds a user and returns it as a parsed map.
 func registerUser(t *testing.T, srv *httptest.Server, email, password, name string) map[string]any {
 	t.Helper()
-	resp := doJSON(t, srv, "/register", map[string]any{
+	resp := doJSON(t, srv, "/test/seed-user", map[string]any{
 		"email":    email,
 		"password": password,
 		"name":     name,
@@ -487,55 +508,27 @@ func verifyJWT(t *testing.T, srv *httptest.Server, tokenStr string) jwt.MapClaim
 // ---------------------------------------------------------------------------
 
 func TestRegistration(t *testing.T) {
-	t.Run("successful registration", func(t *testing.T) {
+	// JSON /register only mails a verify link; the same 202 for new and
+	// known addresses keeps accounts unenumerable.
+	t.Run("new and known email both get 202 without an account", func(t *testing.T) {
 		srv := newTestServer(t)
 
-		resp := doJSON(t, srv, "/register", map[string]any{
-			"email":    "alice@example.com",
-			"password": "password123",
-			"name":     "Alice",
-		})
-		assertStatus(t, resp, http.StatusCreated)
-
-		var user map[string]any
-		decodeJSON(t, resp, &user)
-
-		if user["id"] == nil || user["id"] == "" {
-			t.Error("expected non-empty id")
+		for _, email := range []string{"alice@example.com", "ADMIN@test.com"} {
+			resp := doJSON(t, srv, "/register", map[string]any{
+				"email":    email,
+				"password": "password123",
+				"name":     "Alice",
+			})
+			assertStatus(t, resp, http.StatusAccepted)
+			var body map[string]any
+			decodeJSON(t, resp, &body)
+			if len(body) != 1 || body["status"] != "verification_sent" {
+				t.Errorf("%s: body = %v, want only status verification_sent", email, body)
+			}
 		}
-		if user["email"] != "alice@example.com" {
-			t.Errorf("email: got %q", user["email"])
-		}
-		if user["name"] != "Alice" {
-			t.Errorf("name: got %q", user["name"])
-		}
-		if _, ok := user["created_at"]; !ok {
-			t.Error("expected created_at field")
-		}
-		if _, ok := user["password"]; ok {
-			t.Error("password must not be returned")
-		}
-		if _, ok := user["password_hash"]; ok {
-			t.Error("password_hash must not be returned")
-		}
-	})
-
-	t.Run("duplicate email returns 409", func(t *testing.T) {
-		srv := newTestServer(t)
-
-		body := map[string]any{
-			"email":    "dup@example.com",
-			"password": "password123",
-			"name":     "Dup",
-		}
-		resp1 := doJSON(t, srv, "/register", body)
-		assertStatus(t, resp1, http.StatusCreated)
-		resp1.Body.Close()
-
-		resp2 := doJSON(t, srv, "/register", body)
-		// Implementation returns 409 Conflict.
-		assertStatus(t, resp2, http.StatusConflict)
-		resp2.Body.Close()
+		login := doJSON(t, srv, "/login", map[string]any{"email": "alice@example.com", "password": "password123"})
+		assertStatus(t, login, http.StatusUnauthorized)
+		login.Body.Close()
 	})
 
 	t.Run("missing email returns 400", func(t *testing.T) {
@@ -544,17 +537,6 @@ func TestRegistration(t *testing.T) {
 		resp := doJSON(t, srv, "/register", map[string]any{
 			"password": "password123",
 			"name":     "NoEmail",
-		})
-		assertStatus(t, resp, http.StatusBadRequest)
-		assertErrorCode(t, resp, "invalid_request")
-	})
-
-	t.Run("missing password returns 400", func(t *testing.T) {
-		srv := newTestServer(t)
-
-		resp := doJSON(t, srv, "/register", map[string]any{
-			"email": "nopw@example.com",
-			"name":  "NoPw",
 		})
 		assertStatus(t, resp, http.StatusBadRequest)
 		assertErrorCode(t, resp, "invalid_request")
@@ -576,12 +558,12 @@ func TestRegistration(t *testing.T) {
 		}
 	})
 
-	t.Run("empty password returns 400", func(t *testing.T) {
+	t.Run("short password returns 400", func(t *testing.T) {
 		srv := newTestServer(t)
 
 		resp := doJSON(t, srv, "/register", map[string]any{
 			"email":    "short@example.com",
-			"password": "",
+			"password": "short",
 			"name":     "Short",
 		})
 		assertStatus(t, resp, http.StatusBadRequest)
@@ -1831,8 +1813,9 @@ func TestRegistrationValidation(t *testing.T) {
 		{"password only", map[string]any{"password": "password123"}, http.StatusBadRequest},
 		{"invalid email no @", map[string]any{"email": "noatsign", "password": "password123", "name": "X"}, http.StatusBadRequest},
 		{"invalid email no domain", map[string]any{"email": "user@", "password": "password123", "name": "X"}, http.StatusBadRequest},
-		{"empty password", map[string]any{"email": "a@b.com", "password": "", "name": "X"}, http.StatusBadRequest},
-		{"valid registration", map[string]any{"email": "valid@example.com", "password": "password123", "name": "Valid"}, http.StatusCreated},
+		{"short password", map[string]any{"email": "a@b.com", "password": "short", "name": "X"}, http.StatusBadRequest},
+		{"valid registration", map[string]any{"email": "valid@example.com", "password": "password123", "name": "Valid"}, http.StatusAccepted},
+		{"valid without password", map[string]any{"email": "valid@example.com", "name": "Valid"}, http.StatusAccepted},
 	}
 
 	for _, tc := range cases {
@@ -1981,6 +1964,14 @@ func newTestEnv(t *testing.T) *testEnv {
 	})
 	env := &testEnv{srv: srv, store: store}
 	return env
+}
+
+// seedTestUser creates an unverified user directly in env's store.
+func seedTestUser(t *testing.T, env *testEnv, email, password, name string) {
+	t.Helper()
+	if _, err := env.store.CreateUser(email, password, name); err != nil {
+		t.Fatalf("seed user %s: %v", email, err)
+	}
 }
 
 // loginAsAdmin seeds an admin user, logs in, and returns the Bearer access token.
@@ -5115,7 +5106,9 @@ func TestRegisterWithClientID(t *testing.T) {
 		"name":      "Test",
 		"client_id": client.ClientID,
 	})
-	assertStatus(t, regResp, http.StatusCreated)
+	assertStatus(t, regResp, http.StatusAccepted)
+	regResp.Body.Close()
+	registerUser(t, srv, "test@example.com", "password123", "Test")
 
 	loginResp := doJSON(t, srv, "/login", map[string]any{
 		"email":     "test@example.com",
@@ -5280,15 +5273,10 @@ func TestForgotPasswordSendsEmail(t *testing.T) {
 	capMailer := &CapturingMailer{}
 	env := newTestEnvWithMailer(t, capMailer)
 
-	// Register a user
-	resp := doJSON(t, env.srv, "/register", map[string]any{
-		"email": "reset@example.com", "password": "password123", "name": "Reset User",
-	})
-	assertStatus(t, resp, http.StatusCreated)
-	resp.Body.Close()
+	seedTestUser(t, env, "reset@example.com", "password123", "Reset User")
 
 	// Request password reset
-	resp = doJSON(t, env.srv, "/forgot-password", map[string]any{
+	resp := doJSON(t, env.srv, "/forgot-password", map[string]any{
 		"email": "reset@example.com",
 	})
 	assertStatus(t, resp, http.StatusOK)
@@ -5330,15 +5318,10 @@ func TestResetPasswordSuccess(t *testing.T) {
 	capMailer := &CapturingMailer{}
 	env := newTestEnvWithMailer(t, capMailer)
 
-	// Register user
-	resp := doJSON(t, env.srv, "/register", map[string]any{
-		"email": "resetok@example.com", "password": "oldpass123", "name": "Reset OK",
-	})
-	assertStatus(t, resp, http.StatusCreated)
-	resp.Body.Close()
+	seedTestUser(t, env, "resetok@example.com", "oldpass123", "Reset OK")
 
 	// Request reset
-	resp = doJSON(t, env.srv, "/forgot-password", map[string]any{"email": "resetok@example.com"})
+	resp := doJSON(t, env.srv, "/forgot-password", map[string]any{"email": "resetok@example.com"})
 	assertStatus(t, resp, http.StatusOK)
 	resp.Body.Close()
 
@@ -5383,15 +5366,10 @@ func TestResetPasswordExpiredToken(t *testing.T) {
 	capMailer := &CapturingMailer{}
 	env := newTestEnvWithMailer(t, capMailer)
 
-	// Register user
-	resp := doJSON(t, env.srv, "/register", map[string]any{
-		"email": "expired@example.com", "password": "password123", "name": "Expired",
-	})
-	assertStatus(t, resp, http.StatusCreated)
-	resp.Body.Close()
+	seedTestUser(t, env, "expired@example.com", "password123", "Expired")
 
 	// Request reset
-	resp = doJSON(t, env.srv, "/forgot-password", map[string]any{"email": "expired@example.com"})
+	resp := doJSON(t, env.srv, "/forgot-password", map[string]any{"email": "expired@example.com"})
 	assertStatus(t, resp, http.StatusOK)
 	resp.Body.Close()
 
@@ -5414,15 +5392,10 @@ func TestResetPasswordSingleUse(t *testing.T) {
 	capMailer := &CapturingMailer{}
 	env := newTestEnvWithMailer(t, capMailer)
 
-	// Register user
-	resp := doJSON(t, env.srv, "/register", map[string]any{
-		"email": "singleuse@example.com", "password": "password123", "name": "Single Use",
-	})
-	assertStatus(t, resp, http.StatusCreated)
-	resp.Body.Close()
+	seedTestUser(t, env, "singleuse@example.com", "password123", "Single Use")
 
 	// Request reset
-	resp = doJSON(t, env.srv, "/forgot-password", map[string]any{"email": "singleuse@example.com"})
+	resp := doJSON(t, env.srv, "/forgot-password", map[string]any{"email": "singleuse@example.com"})
 	assertStatus(t, resp, http.StatusOK)
 	resp.Body.Close()
 
@@ -5446,15 +5419,10 @@ func TestResetPasswordGetForm(t *testing.T) {
 	capMailer := &CapturingMailer{}
 	env := newTestEnvWithMailer(t, capMailer)
 
-	// Register user
-	resp := doJSON(t, env.srv, "/register", map[string]any{
-		"email": "formtest@example.com", "password": "password123", "name": "Form Test",
-	})
-	assertStatus(t, resp, http.StatusCreated)
-	resp.Body.Close()
+	seedTestUser(t, env, "formtest@example.com", "password123", "Form Test")
 
 	// Request reset
-	resp = doJSON(t, env.srv, "/forgot-password", map[string]any{"email": "formtest@example.com"})
+	resp := doJSON(t, env.srv, "/forgot-password", map[string]any{"email": "formtest@example.com"})
 	assertStatus(t, resp, http.StatusOK)
 	resp.Body.Close()
 
@@ -5487,15 +5455,10 @@ func TestResetPasswordShortPassword(t *testing.T) {
 	capMailer := &CapturingMailer{}
 	env := newTestEnvWithMailer(t, capMailer)
 
-	// Register user
-	resp := doJSON(t, env.srv, "/register", map[string]any{
-		"email": "shortpw@example.com", "password": "password123", "name": "Short PW",
-	})
-	assertStatus(t, resp, http.StatusCreated)
-	resp.Body.Close()
+	seedTestUser(t, env, "shortpw@example.com", "password123", "Short PW")
 
 	// Request reset
-	resp = doJSON(t, env.srv, "/forgot-password", map[string]any{"email": "shortpw@example.com"})
+	resp := doJSON(t, env.srv, "/forgot-password", map[string]any{"email": "shortpw@example.com"})
 	assertStatus(t, resp, http.StatusOK)
 	resp.Body.Close()
 

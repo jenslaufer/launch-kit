@@ -56,25 +56,6 @@ func TestAsDuplicateIgnoresUniqueInMessage(t *testing.T) {
 	}
 }
 
-func TestRegisterUniqueLookalikeIsServerError(t *testing.T) {
-	env := newHandlerEnv(t)
-	failUserInserts(t, env)
-	logs := captureLog(t)
-
-	assertHTTPError(t, postJSON(t, env, "/register",
-		`{"email":"new@example.com","password":"longpassword","name":"New"}`),
-		http.StatusInternalServerError, "server_error")
-	assertLogged(t, logs, "[iam.register] create user", "tenant="+harnessTenantID, "UNIQUE lookalike")
-}
-
-func TestRegisterDuplicateEmailIsConflict(t *testing.T) {
-	env := newHandlerEnv(t)
-	body := `{"email":"dup@example.com","password":"longpassword","name":"Dup"}`
-	postJSON(t, env, "/register", body).Body.Close()
-
-	assertHTTPError(t, postJSON(t, env, "/register", body), http.StatusConflict, "invalid_request")
-}
-
 func TestRegisterClientLookupFailureIsServerError(t *testing.T) {
 	env := newHandlerEnv(t)
 	logs := captureLog(t)

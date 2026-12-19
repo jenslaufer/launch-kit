@@ -153,7 +153,9 @@ func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
 }
 
 // Register serves the hosted sign-up (GET form, urlencoded POST) and the
-// JSON API (any other POST), which creates the account at once.
+// JSON API (any other POST). Both only mail a verify link; the account is
+// created when the link is used (VerifyEmail). The JSON answer is the same
+// 202 for new and known addresses, so it reveals no accounts.
 func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet:
@@ -192,7 +194,9 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "invalid_request", "invalid email format")
 		return
 	}
-	if len(req.Password) < 8 {
+	// The password is set behind the mail link. One sent here is still
+	// checked, so old clients keep their errors, but never stored.
+	if req.Password != "" && len(req.Password) < 8 {
 		WriteError(w, http.StatusBadRequest, "invalid_request", "password must be at least 8 characters")
 		return
 	}
@@ -200,15 +204,15 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "invalid_request", "password must not exceed 72 bytes")
 		return
 	}
-	if req.Name == "" {
-		WriteError(w, http.StatusBadRequest, "invalid_request", "name required")
+	name := strings.TrimSpace(req.Name)
+	if name == "" || len(name) > maxSignupName {
+		WriteError(w, http.StatusBadRequest, "invalid_request", "name required (at most 200 characters)")
 		return
 	}
 
-	store := h.tenantStore(r)
-
 	// If client_id provided, validate it exists in this tenant
 	if req.ClientID != "" {
+		store := h.tenantStore(r)
 		_, err := store.GetClient(req.ClientID)
 		if errors.Is(err, sql.ErrNoRows) {
 			WriteError(w, http.StatusBadRequest, "invalid_request", "unknown client_id")
@@ -221,18 +225,10 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	user, err := store.CreateUser(req.Email, req.Password, req.Name)
-	if err != nil {
-		if errors.Is(err, ErrDuplicate) {
-			WriteError(w, http.StatusConflict, "invalid_request", "email already registered")
-			return
-		}
-		log.Printf("[iam.register] create user tenant=%s: %v", store.TenantID(), err)
-		WriteError(w, http.StatusInternalServerError, "server_error", "failed to create user")
-		return
-	}
-
-	WriteJSON(w, http.StatusCreated, user)
+	start := time.Now()
+	h.sendSignupMail(r, req.Email, name)
+	padResponse(start)
+	WriteJSON(w, http.StatusAccepted, map[string]string{"status": "verification_sent"})
 }
 
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {

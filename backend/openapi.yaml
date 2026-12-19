@@ -133,9 +133,17 @@ paths:
           `redirect_uri` is registered for it. No account exists until the
           link is used. Invalid input re-renders the form with a German error
           (400); registration off answers the 403 page.
-        - anything else: JSON. Creates a user with role `user` at once,
-          unverified. `client_id` is optional; when sent it must name a
-          client of this tenant. The password is 8 to 72 bytes.
+        - anything else: JSON. Runs the same sign-up as the form and answers
+          202 `{"status": "verification_sent"}` for every valid request, new
+          or known email, padded the same way; it sends the same mails under
+          the same 5-minute limit. The account, with role `user` and
+          verified, exists only once the user opens the link and sets the
+          password there. `client_id` is optional; when sent it must name a
+          client of this tenant. `password` is optional and never stored;
+          when sent it must be 8 to 72 bytes. `name` is 1 to 200 bytes after
+          trimming. Breaking change: this used to create an unverified
+          account at once and answer 201 with the user, or 409 for a known
+          email.
 
         Rate limit `RATE_LIMIT_REGISTER` (default 5/min) per IP; urlencoded
         posts also per account and get the page "Bitte kurz warten" over it.
@@ -156,26 +164,31 @@ paths:
           application/json:
             schema:
               type: object
-              required: [email, password, name]
+              required: [email, name]
               properties:
                 email: {type: string, format: email, maxLength: 254}
-                password: {type: string, minLength: 8, description: '8 to 72 bytes.'}
-                name: {type: string, minLength: 1}
+                password: {type: string, minLength: 8, description: 'Optional, 8 to 72 bytes, never stored: the password is set behind the mail link.'}
+                name: {type: string, minLength: 1, maxLength: 200}
                 client_id: {type: string}
-            example: {email: user@example.com, password: secret1234, name: Jane Doe}
+            example: {email: user@example.com, name: Jane Doe}
       responses:
         '200':
           description: Hosted form accepted; page "Postfach prüfen", the same for every valid email.
           content:
             text/html:
               schema: {type: string}
-        '201':
-          description: The created user.
+        '202':
+          description: JSON only. Verify mail sent; the same for every valid email.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/User'}
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, enum: [verification_sent]}
+              example: {status: verification_sent}
         '400':
-          description: Invalid email, password under 8 or over 72 bytes, missing name, unknown `client_id`, or invalid JSON (`invalid_request`). The form gets itself back with an error.
+          description: Invalid email, password under 8 or over 72 bytes, missing or over-long name, unknown `client_id`, or invalid JSON (`invalid_request`). The form gets itself back with an error.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -188,15 +201,10 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
             text/html:
               schema: {type: string}
-        '409':
-          description: JSON only. Email already registered (`invalid_request`).
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/Error'}
         '413': {$ref: '#/components/responses/PayloadTooLarge'}
         '429': {$ref: '#/components/responses/TooManyRequestsHtml'}
         '500':
-          description: Registration setting lookup, client lookup or user creation failed (logged).
+          description: Registration setting lookup or client lookup failed (logged).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
