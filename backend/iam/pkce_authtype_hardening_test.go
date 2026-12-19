@@ -54,7 +54,7 @@ func s256Challenge(verifier string) string {
 // including a code_challenge, and returns the raw (non-followed) response.
 func authorize(t *testing.T, env *testEnv, clientID, codeChallenge string) *http.Response {
 	t.Helper()
-	postJSON(t, env, "/register", `{"email":"user@example.com","password":"longpassword","name":"User"}`).Body.Close()
+	seedUser(t, env, "user@example.com", "longpassword", "User")
 	form := url.Values{
 		"client_id":    {clientID},
 		"redirect_uri": {"http://localhost/cb"},
@@ -179,7 +179,7 @@ func TestRequireAuth_ClientCredentialsToken_Rejected403(t *testing.T) {
 // A normal user access token on the same endpoint still succeeds.
 func TestRequireAuth_UserToken_StillSucceeds(t *testing.T) {
 	env := newHandlerEnv(t)
-	postJSON(t, env, "/register", `{"email":"u3@example.com","password":"longpassword","name":"U3"}`).Body.Close()
+	seedUser(t, env, "u3@example.com", "longpassword", "U3")
 	resp := postJSON(t, env, "/login", `{"email":"u3@example.com","password":"longpassword"}`)
 	userTok, _ := readJSON(t, resp)["access_token"].(string)
 	if userTok == "" {

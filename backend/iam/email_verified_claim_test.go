@@ -43,7 +43,7 @@ func TestUserInfoEmailVerifiedAfterHostedSignup(t *testing.T) {
 
 func TestUserInfoEmailNotVerifiedAfterJSONRegister(t *testing.T) {
 	env := newHandlerEnv(t)
-	postJSON(t, env, "/register", `{"email":"json@example.com","password":"secret12","name":"J"}`).Body.Close()
+	seedUser(t, env, "json@example.com", "secret12", "J")
 	tok := loginAccessToken(t, env, "json@example.com", "secret12")
 	if got := userInfoEmailVerified(t, env, tok); got != false {
 		t.Errorf("email_verified = %v, want false", got)
@@ -54,7 +54,7 @@ func TestUserInfoEmailNotVerifiedAfterJSONRegister(t *testing.T) {
 // the reset already reports the account verified.
 func TestUserInfoEmailVerifiedReadLiveAfterReset(t *testing.T) {
 	env := newHandlerEnv(t)
-	postJSON(t, env, "/register", `{"email":"reset@example.com","password":"secret12","name":"R"}`).Body.Close()
+	seedUser(t, env, "reset@example.com", "secret12", "R")
 	before := loginAccessToken(t, env, "reset@example.com", "secret12")
 	if got := userInfoEmailVerified(t, env, before); got != false {
 		t.Fatalf("email_verified before reset = %v, want false", got)

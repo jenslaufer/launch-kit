@@ -31,7 +31,7 @@ func runAuthCodeFlow(t *testing.T, env *testEnv, p pkceParams) *http.Response {
 	c := readJSON(t, resp)
 	clientID := c["client_id"].(string)
 
-	postJSON(t, env, "/register", `{"email":"user@example.com","password":"longpassword","name":"User"}`).Body.Close()
+	seedUser(t, env, "user@example.com", "longpassword", "User")
 
 	verifier := "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
 	sum := sha256.Sum256([]byte(verifier))
@@ -116,7 +116,7 @@ func TestTokenAuthCode_ConfidentialClient_PKCEWithSecret_Accepted(t *testing.T) 
 	clientID := c["client_id"].(string)
 	secret := c["client_secret"].(string)
 
-	postJSON(t, env, "/register", `{"email":"u@example.com","password":"longpassword","name":"U"}`).Body.Close()
+	seedUser(t, env, "u@example.com", "longpassword", "U")
 
 	verifier := "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
 	sum := sha256.Sum256([]byte(verifier))
