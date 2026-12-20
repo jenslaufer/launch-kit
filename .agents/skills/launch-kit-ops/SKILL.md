@@ -1,0 +1,95 @@
+---
+name: launch-kit-ops
+description: Operate a running Launch Kit instance - health and build commit, backups and restore checks, updates and rollbacks, SMTP key rotation, moving a tenant to another instance, reading startup warnings. Use when asked to "check launch kit health", "back up launch kit", "update launch kit", "roll back launch kit", "rotate the SMTP key", or "move a tenant to another instance".
+---
+
+# Operate Launch Kit
+
+Production commands run in `deploy/` on the server and always pass `-f docker-compose.prod.yml`: without it Compose picks the repo-root `docker-compose.yml` and acts on another project without an error. **Ask the human first** before any step that changes the server. Never print secrets.
+
+## 1. Health and build commit
+
+```sh
+curl -s <base>/platform/health   # {"commit":"<7 hex>","status":"ok"}
+curl -s <base>/version.json      # frontend commit
+```
+
+`<base>` is `https://<domain>` in production, `http://localhost:<EXTERNAL_PORT>` locally.
+
+Both commits must match `LAUNCH_KIT_VERSION` in `deploy/.env` (`sha-<commit>`). Different commits mean a partial deploy; the admin sidebar turns amber.
+
+## 2. Startup warnings
+
+```sh
+docker compose -f docker-compose.prod.yml logs launch-kit | grep -E 'WARNING|refus|SMTP key rotation'
+```
+
+- `... share a value`: two of `SIGNING_KEY`, `SMTP_ENCRYPTION_KEY`, `KEY_ENCRYPTION_KEY` are equal. Fix by rotating `SMTP_ENCRYPTION_KEY` (step 5), never `SIGNING_KEY`.
+- `ISSUER_URL is https but TRUSTED_PROXIES is empty`: set `TRUSTED_PROXIES` (default `172.16.0.0/12`).
+- `TRUSTED_PROXIES entry ... skipped`: fix the value.
+- `SMTP_ENCRYPTION_KEY cannot decrypt N stored SMTP passwords`: those tenants re-enter their SMTP password.
+- `left N legacy SMTP passwords unchanged`: old ciphertext the key cannot open, or plaintext that stays until re-entered.
+- Refused start, `decrypts none of the stored v1 SMTP passwords`: wrong key. Follow docs/deployment.md, section SMTP_ENCRYPTION_KEY, exactly; try every key candidate before clearing anything.
+- Refused start, `KEY_ENCRYPTION_KEY cannot decrypt the stored signing keys`: restore the right key. Nothing was changed.
+- Refused start naming `ADMIN_PASSWORD`, `SIGNING_KEY`, `CORS_ORIGINS` or a `RATE_LIMIT_*` variable: fix that value in `.env`.
+
+## 3. Backup and restore check
+
+```sh
+cd deploy && ./backup.sh /mnt/backups
+```
+
+Locally, pass the volume of your Compose project: `VOLUME=<project>_launch-kit-data deploy/backup.sh <dir>`. The script uses host `sqlite3` only when it can read the volume (root), else a container. Snapshots are mode 600: they hold password hashes and sealed secrets. It snapshots via `sqlite3 .backup`, compares the `tenants` row count with the live database, runs `PRAGMA integrity_check` and prunes files older than `RETENTION_DAYS` (default 14). It must print `Backup complete: ...`. Restore check without touching the live data:
+
+```sh
+docker run --rm -u 0 -v /mnt/backups:/b keinos/sqlite3 sqlite3 /b/<file> "PRAGMA integrity_check; SELECT slug FROM tenants;"
+```
+
+It prints `ok` and the tenant slugs. A real restore overwrites the live database: **ask the human first**, then follow the restore block at the end of docs/deployment.md, section SMTP_ENCRYPTION_KEY (stop `launch-kit`, back up the current state, `cat` the backup into `/data/launch-kit.db`, remove the `-wal`/`-shm` files, start).
+
+## 4. Update or roll back
+
+1. Back up (step 3).
+2. Pick the target tag `sha-<7 hex>` and check it exists for `launch-kit` and `launch-kit-frontend` (`launch-kit-setup`, step 4).
+3. Show the human the old and new value. On their yes, set `LAUNCH_KIT_VERSION` in `deploy/.env` and run `./deploy.sh`.
+4. Check step 1: the commit matches the new tag. Then check step 2.
+
+Roll back the same way with the previous tag. A rollback to a version from before signing-key encryption (`KEY_ENCRYPTION_KEY`) needs the backup taken before that upgrade: older images cannot read encrypted keys.
+
+## 5. Rotate SMTP_ENCRYPTION_KEY
+
+Follow docs/deployment.md, section "Rotating SMTP_ENCRYPTION_KEY", in order. **Ask the human first.**
+
+1. `RETENTION_DAYS=36500 ./backup.sh /root/keep` (kept out of the rotation).
+2. Generate the new key into a file, never on screen: `openssl rand -hex 32 > /root/keep/smtp-key.new && chmod 600 /root/keep/smtp-key.new`. The human stores it in the secret store **before** the restart.
+3. In `deploy/.env`, uncomment `# SMTP_ENCRYPTION_KEY_PREVIOUS=` and give it the current value; set `SMTP_ENCRYPTION_KEY` to the new one. Edit the lines in place, without echoing values.
+4. `docker compose -f docker-compose.prod.yml up -d launch-kit`. The log shows `SMTP key rotation: N re-encrypted, M already current, K unreadable`. A refused start means `SMTP_ENCRYPTION_KEY_PREVIOUS` is not the old key: fix it. Do **not** run the recovery steps.
+5. Once `unreadable` equals the count from before (normally 0), comment out `SMTP_ENCRYPTION_KEY_PREVIOUS` and start again. The human keeps the old key with the older backups and exports. Delete `/root/keep/smtp-key.new`.
+
+Never rotate `SIGNING_KEY`: it breaks the click links in every mail already sent. There is no rotation path for `KEY_ENCRYPTION_KEY`: losing or changing it makes every signing key unreadable.
+
+## 6. Move a tenant to another instance
+
+Exports hold users and sealed secrets. Write them outside the repo, mode 600, and delete them after the import.
+
+```sh
+node tools/launch-kit-admin.mjs listTenants   # find the tenant id
+mkdir -p ~/launch-kit-exports && chmod 700 ~/launch-kit-exports
+node tools/launch-kit-admin.mjs exportTenant --param id=<id> --param mode=migration --out ~/launch-kit-exports/<slug>.json
+```
+
+`mode=migration` includes the SMTP password, password hashes, client secrets and contact history, sealed with `SMTP_ENCRYPTION_KEY`. The target opens them only with the same key as `SMTP_ENCRYPTION_KEY` or `SMTP_ENCRYPTION_KEY_PREVIOUS`. Otherwise use `mode=seed` (default): it leaves those out, so users reset their passwords and the tenant re-enters SMTP.
+
+For the target, create a second env file (e.g. `.env.agent.target`, mode 600) as in `launch-kit-setup`, step 7. Show the human the slug and target URL. On their yes:
+
+```sh
+node tools/launch-kit-admin.mjs importTenant --agent-env .env.agent.target --confirm --json-file ~/launch-kit-exports/<slug>.json --out ~/launch-kit-exports/<slug>-import.json
+```
+
+- 201: check `warnings` in the output; dropped flags and skipped contacts are named there.
+- 409 `conflict`: the slug exists on the target.
+- `--out` keeps the import result in a mode-600 file instead of the output: after a seed import it holds the new secrets of confidential clients. The human hands them to the apps; never print the file.
+
+Then `rm ~/launch-kit-exports/<slug>.json`.
+
+Next: `launch-kit-tenant`.

@@ -1,0 +1,259 @@
+import { test, before, after, beforeEach } from 'node:test'
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { execFile } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { OPERATIONS, needsConfirm, redact, setPath } from './launch-kit-admin.mjs'
+
+const CLI = fileURLToPath(new URL('./launch-kit-admin.mjs', import.meta.url))
+const TOKEN = 'fake-admin-token-77'
+const PASSWORD = 'fake-password-4411'
+const SECRET = 'fake-client-secret-9f3a'
+const SMTP_PW = 'fake-smtp-pass-5150'
+
+let server, base, requests, respond, logins, dir
+
+before(async () => {
+  server = http.createServer(async (req, res) => {
+    let raw = ''
+    for await (const c of req) raw += c
+    if (req.url === '/t/default/auth/login') {
+      logins.push(JSON.parse(raw))
+      const ok = JSON.parse(raw).password === PASSWORD
+      res.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' })
+      return res.end(ok ? JSON.stringify({ access_token: TOKEN, token_type: 'Bearer', expires_in: 3600 })
+        : JSON.stringify({ error: 'invalid_grant', error_description: 'invalid credentials' }))
+    }
+    requests.push({ method: req.method, url: req.url, body: raw, auth: req.headers.authorization })
+    const [code, body, type = 'application/json'] = respond(req)
+    res.writeHead(code, { 'content-type': type })
+    res.end(body)
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  base = `http://127.0.0.1:${server.address().port}`
+})
+after(() => server.close())
+beforeEach(() => {
+  requests = []
+  logins = []
+  respond = () => [200, '{"ok":true}']
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lk-admin-'))
+  writeAgentEnv({})
+})
+
+function writeAgentEnv(over) {
+  const vals = { LAUNCH_KIT_URL: base, LAUNCH_KIT_TENANT: 'default', LAUNCH_KIT_ADMIN_EMAIL: 'admin@example.com', LAUNCH_KIT_ADMIN_PASSWORD: PASSWORD, SMTP_PASSWORD: SMTP_PW, ...over }
+  const file = path.join(dir, '.env.agent')
+  fs.writeFileSync(file, Object.entries(vals).map(([k, v]) => `${k}=${v}`).join('\n') + '\n', { mode: 0o600 })
+  fs.chmodSync(file, 0o600)
+  return file
+}
+
+function run(args) {
+  return new Promise((resolve) => {
+    execFile('node', [CLI, ...args, '--agent-env', path.join(dir, '.env.agent')], { cwd: dir }, (err, stdout, stderr) =>
+      resolve({ code: err ? err.code : 0, stdout, stderr }))
+  })
+}
+
+const leaks = (r) => [TOKEN, PASSWORD, SECRET, SMTP_PW].filter((s) => r.stdout.includes(s) || r.stderr.includes(s))
+
+test('operations come from the spec and cover only admin routes', () => {
+  assert.deepEqual(OPERATIONS.listTenants, ['GET', '/platform/admin/tenants'])
+  assert.deepEqual(OPERATIONS.createClient, ['POST', '/t/{slug}/auth/clients'])
+  assert.deepEqual(OPERATIONS.sendCampaign, ['POST', '/t/{slug}/marketing/admin/campaigns/{id}/send'])
+  assert.deepEqual(OPERATIONS.listCapturedMails, ['GET', '/t/{slug}/marketing/admin/debug/sent-mails'])
+  for (const op of ['login', 'token', 'leadCapture', 'clearCapturedMails', 'flowTick', 'unsubscribe']) assert.equal(OPERATIONS[op], undefined, op)
+})
+
+test('deletes, sends and lockout-prone changes need confirm', () => {
+  for (const op of ['deleteTenant', 'deleteUser', 'sendCampaign', 'activateFlow', 'rotateClientSecret', 'updateTenant', 'updateUser', 'importTenant']) assert.ok(needsConfirm(op), op)
+  for (const op of ['listTenants', 'createSegment', 'createMail', 'getCampaignStats']) assert.ok(!needsConfirm(op), op)
+})
+
+test('redact hides secrets and passwords at any depth', () => {
+  const out = redact({ client_id: 'c', client_secret: 's', smtp: { smtp_password: 'p', smtp_host: 'h' }, list: [{ password_hash: 'x' }] })
+  assert.deepEqual(out, { client_id: 'c', client_secret: '[redacted]', smtp: { smtp_password: '[redacted]', smtp_host: 'h' }, list: [{ password_hash: '[redacted]' }] })
+})
+
+test('call logs in on the default tenant without client_id and sends the bearer', async () => {
+  respond = () => [200, '[{"slug":"acme"}]']
+  const r = await run(['listSegments', '--param', 'slug=acme', '--param', 'q=a b'])
+  assert.equal(r.code, 0, r.stderr)
+  assert.deepEqual(logins, [{ email: 'admin@example.com', password: PASSWORD }])
+  assert.deepEqual(requests.map((q) => [q.method, q.url, q.auth]), [['GET', '/t/acme/marketing/admin/segments?q=a+b', `Bearer ${TOKEN}`]])
+  assert.deepEqual(JSON.parse(r.stdout), [{ slug: 'acme' }])
+  assert.deepEqual(leaks(r), [])
+})
+
+test('the token is cached next to .env.agent with mode 600 and reused', async () => {
+  await run(['listTenants'])
+  await run(['listTenants'])
+  assert.equal(logins.length, 1)
+  const cache = path.join(dir, '.env.agent.token')
+  assert.equal(fs.statSync(cache).mode & 0o777, 0o600)
+})
+
+test('an expired cached token triggers a new login', async () => {
+  fs.writeFileSync(path.join(dir, '.env.agent.token'), JSON.stringify({ url: base, email: 'admin@example.com', token: 'old', exp: Date.now() + 10_000 }), { mode: 0o600 })
+  await run(['listTenants'])
+  assert.equal(logins.length, 1)
+  assert.equal(requests[0].auth, `Bearer ${TOKEN}`)
+})
+
+test('a 401 with a cached token logs in again once', async () => {
+  fs.writeFileSync(path.join(dir, '.env.agent.token'), JSON.stringify({ url: base, email: 'admin@example.com', token: 'revoked', exp: Date.now() + 3_000_000 }), { mode: 0o600 })
+  respond = (req) => (req.headers.authorization === 'Bearer revoked' ? [401, '{"error":"invalid_token"}'] : [200, '[]'])
+  const r = await run(['listTenants'])
+  assert.equal(r.code, 0, r.stderr)
+  assert.equal(logins.length, 1)
+})
+
+test('confirm-gated ops refuse before any request', async () => {
+  const r = await run(['deleteTenant', '--param', 'id=t1'])
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /--confirm/)
+  assert.equal(requests.length + logins.length, 0)
+  const ok = await run(['deleteTenant', '--param', 'id=t1', '--confirm'])
+  assert.equal(ok.code, 0, ok.stderr)
+  assert.deepEqual(requests.map((q) => [q.method, q.url]), [['DELETE', '/platform/admin/tenants/t1']])
+})
+
+test('a looser .env.agent mode is refused', async () => {
+  fs.chmodSync(path.join(dir, '.env.agent'), 0o644)
+  const r = await run(['listTenants'])
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /chmod 600/)
+  assert.equal(logins.length, 0)
+})
+
+test('unknown operation and missing path param fail before login', async () => {
+  assert.match((await run(['login'])).stderr, /unknown operation/)
+  assert.match((await run(['getTenant'])).stderr, /missing path param id/)
+  assert.equal(logins.length, 0)
+})
+
+test('createClient output redacts the secret; --secret-out stores id and secret with mode 600', async () => {
+  respond = () => [201, JSON.stringify({ client_id: 'cid-1', client_secret: SECRET, name: 'web' })]
+  const body = '{"name":"web","redirect_uris":["https://app.example.com/cb"]}'
+  const plain = await run(['createClient', '--param', 'slug=acme', '--json', body])
+  assert.equal(plain.code, 1)
+  assert.match(plain.stderr, /--secret-out/)
+  assert.equal(requests.length, 0)
+  const pub = await run(['createClient', '--param', 'slug=acme', '--json', '{"name":"spa","public":true,"redirect_uris":["https://app.example.com/cb"]}'])
+  assert.equal(pub.code, 0, pub.stderr)
+  const out = path.join(dir, 'web.env')
+  const r = await run(['createClient', '--param', 'slug=acme', '--json', body, '--secret-out', out])
+  assert.equal(r.code, 0, r.stderr)
+  assert.equal(fs.readFileSync(out, 'utf8'), `CLIENT_ID=cid-1\nCLIENT_SECRET=${SECRET}\n`)
+  assert.equal(fs.statSync(out).mode & 0o777, 0o600)
+  assert.equal(JSON.parse(r.stdout).client_secret, '[redacted]')
+  assert.match(r.stderr, /web\.env/)
+  assert.deepEqual(leaks(r), [])
+  assert.deepEqual(leaks(pub), [])
+})
+
+test('--secret injects a value from .env.agent at a dotted path', async () => {
+  const r = await run(['updateTenant', '--param', 'id=t1', '--confirm', '--json', '{"smtp":{"smtp_host":"mail.example.com"}}', '--secret', 'smtp.smtp_password=SMTP_PASSWORD'])
+  assert.equal(r.code, 0, r.stderr)
+  assert.deepEqual(JSON.parse(requests[0].body), { smtp: { smtp_host: 'mail.example.com', smtp_password: SMTP_PW } })
+  assert.deepEqual(leaks(r), [])
+  const missing = await run(['updateTenant', '--param', 'id=t1', '--confirm', '--json', '{}', '--secret', 'smtp.smtp_password=NOPE'])
+  assert.match(missing.stderr, /NOPE is not set/)
+})
+
+test('--out writes the raw response with mode 600 and prints only its size', async () => {
+  respond = () => [200, JSON.stringify({ users: [{ password_hash: 'h' }] })]
+  const out = path.join(dir, 'export.json')
+  const r = await run(['exportTenant', '--param', 'id=t1', '--out', out])
+  assert.equal(r.code, 0, r.stderr)
+  assert.equal(fs.statSync(out).mode & 0o777, 0o600)
+  assert.deepEqual(JSON.parse(fs.readFileSync(out, 'utf8')), { users: [{ password_hash: 'h' }] })
+  assert.doesNotMatch(r.stdout, /password_hash/)
+})
+
+test('exportTenant without --out is refused', async () => {
+  const r = await run(['exportTenant', '--param', 'id=t1'])
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /--out/)
+})
+
+test('API errors show status and error fields, never the token', async () => {
+  respond = () => [409, JSON.stringify({ error: 'conflict', error_description: `tenant slug already exists ${TOKEN}` })]
+  const r = await run(['createTenant', '--json', '{"slug":"acme"}'])
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /status 409 conflict tenant slug already exists/)
+  assert.deepEqual(leaks(r), [])
+})
+
+test('a failed login names the status but not the password', async () => {
+  writeAgentEnv({ LAUNCH_KIT_ADMIN_PASSWORD: 'wrong-pass-0000' })
+  const r = await run(['listTenants'])
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /login failed: status 401/)
+  assert.doesNotMatch(r.stderr, /wrong-pass-0000/)
+})
+
+test('invalid --json is refused without echoing it', async () => {
+  const r = await run(['createTenant', '--json', `{"slug": ${SECRET}`])
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /invalid --json/)
+  assert.deepEqual(leaks(r), [])
+})
+
+test('updateClient to confidential needs --secret-out', async () => {
+  const r = await run(['updateClient', '--param', 'slug=acme', '--param', 'id=c1', '--confirm', '--json', '{"public":false}'])
+  assert.match(r.stderr, /--secret-out/)
+  assert.equal(requests.length, 0)
+})
+
+test('--json-file sends the file as body', async () => {
+  const f = path.join(dir, 'import.json')
+  fs.writeFileSync(f, '{"slug":"acme","users":[]}')
+  const r = await run(['importTenant', '--json-file', f, '--confirm'])
+  assert.equal(r.code, 0, r.stderr)
+  assert.deepEqual(JSON.parse(requests[0].body), { slug: 'acme', users: [] })
+})
+
+test('webhook callbacks outside paths: are no commands', () => {
+  for (const op of ['flowWebhookPost', 'flowWebhookPut', 'flowWebhookPatch']) assert.equal(OPERATIONS[op], undefined, op)
+  assert.deepEqual(OPERATIONS.exportTenant, ['GET', '/platform/admin/tenants/{id}/export'])
+})
+
+test('setPath creates arrays before numeric keys', () => {
+  const o = {}
+  setPath(o, 'users.0.password', 'p')
+  assert.deepEqual(o, { users: [{ password: 'p' }] })
+})
+
+test('injected secrets are redacted from API errors', async () => {
+  respond = () => [400, JSON.stringify({ error: 'invalid_request', error_description: `bad password ${SMTP_PW}` })]
+  const r = await run(['updateTenant', '--param', 'id=t1', '--confirm', '--json', '{}', '--secret', 'smtp.smtp_password=SMTP_PASSWORD'])
+  assert.equal(r.code, 1)
+  assert.deepEqual(leaks(r), [])
+})
+
+test('plain http is refused except for localhost', async () => {
+  writeAgentEnv({ LAUNCH_KIT_URL: 'http://auth.example.com' })
+  const r = await run(['listTenants'])
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /https/)
+})
+
+test('--secret refuses LAUNCH_KIT_ keys and scrubs echoed values', async () => {
+  const r = await run(['createTenant', '--json', '{}', '--secret', 'name=LAUNCH_KIT_ADMIN_PASSWORD'])
+  assert.match(r.stderr, /cannot inject/)
+  assert.equal(requests.length, 0)
+  respond = (req) => [201, JSON.stringify({ name: SMTP_PW })]
+  const e = await run(['createTenant', '--json', '{"slug":"x"}', '--secret', 'name=SMTP_PASSWORD'])
+  assert.equal(e.code, 0, e.stderr)
+  assert.deepEqual(leaks(e), [])
+})
+
+test('dot segments are refused as path params', async () => {
+  const r = await run(['getTenant', '--param', 'id=..'])
+  assert.match(r.stderr, /bad path param/)
+})

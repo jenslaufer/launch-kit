@@ -1,5 +1,5 @@
 # Pin images to an immutable tag via LAUNCH_KIT_VERSION in .env
-# (e.g. v1.2.3 or sha-abc1234) so rollbacks are deterministic.
+# (a published sha-abc1234 tag) so rollbacks are deterministic.
 x-logging: &default-logging
   driver: json-file
   options:
@@ -9,6 +9,8 @@ x-logging: &default-logging
 services:
   caddy:
     image: caddy:2-alpine
+    environment:
+      - DOMAIN=${DOMAIN}
     ports:
       - "80:80"
       - "443:443"
@@ -24,7 +26,7 @@ services:
     logging: *default-logging
 
   launch-kit:
-    image: ghcr.io/jenslaufer/launch-kit:${LAUNCH_KIT_VERSION:-v1.0.0}
+    image: ghcr.io/jenslaufer/launch-kit:${LAUNCH_KIT_VERSION:-latest}
     volumes:
       - launch-kit-data:/data
     environment:
@@ -82,7 +84,7 @@ services:
     logging: *default-logging
 
   frontend:
-    image: ghcr.io/jenslaufer/launch-kit-frontend:${LAUNCH_KIT_VERSION:-v1.0.0}
+    image: ghcr.io/jenslaufer/launch-kit-frontend:${LAUNCH_KIT_VERSION:-latest}
     depends_on:
       launch-kit:
         condition: service_healthy

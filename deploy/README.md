@@ -33,7 +33,7 @@ Pulls the pinned images and restarts services with zero-downtime health checks.
 
 `docker-compose.prod.yml` pins both images to `${LAUNCH_KIT_VERSION}` rather
 than `latest`, so deployments and rollbacks are deterministic. Set it to a
-semver tag (`v1.2.3`) or a per-commit tag (`sha-abc1234`) in `.env`. The value
+per-commit tag (`sha-abc1234`) in `.env`. The value
 is interpolated as `image: ...:<value>`, so `sha256:` digests are not valid.
 To roll back, set the previous version and re-run `./deploy.sh`.
 
@@ -84,7 +84,7 @@ separate volume or off-host for disaster recovery.
 ## Architecture
 
 ```
-Internet → Caddy (:80/:443) → /api/*, /platform/health, /.well-known/* → backend (:8080)
+Internet → Caddy (:80/:443) → /t/*, /platform/*                          → backend (:8080)
                              → /*                              → frontend (:3000)
 ```
 
