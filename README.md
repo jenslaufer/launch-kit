@@ -111,7 +111,7 @@ To use the skills outside a clone, for example to manage tenants of a running in
 |---|---|
 | Claude Code | `/plugin install launch-kit --marketplace jenslaufer/launch-kit` (before 2.1.275: `/plugin marketplace add jenslaufer/launch-kit`, then `/plugin install launch-kit@launch-kit`) |
 | OpenAI Codex | `codex plugin marketplace add jenslaufer/launch-kit`, then `codex plugin add launch-kit@launch-kit` |
-| GitHub Copilot CLI | `copilot plugin install jenslaufer/launch-kit` |
+| GitHub Copilot CLI | `copilot plugin marketplace add jenslaufer/launch-kit`, then `copilot plugin install launch-kit@launch-kit` |
 | VS Code (Copilot agent mode) | Command palette: *Chat: Install Plugin from Source*, enter `https://github.com/jenslaufer/launch-kit` |
 | Gemini CLI | `gemini extensions install https://github.com/jenslaufer/launch-kit` |
 | Cursor | *Customize → Plugins*, add from GitHub repository `jenslaufer/launch-kit` |
