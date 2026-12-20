@@ -239,3 +239,18 @@ func TestKeyEncryptionKeyDocumentedAsRequired(t *testing.T) {
 		}
 	}
 }
+
+// The setup docs pin LAUNCH_KIT_VERSION to a release tag such as v1.1.0, so the
+// image workflow must publish the tag with its "v". It must also bake the
+// commit in: /platform/health reports it and the docs compare it to the pin.
+func TestBuildImagesPublishesDocumentedReleaseTags(t *testing.T) {
+	wf := readRepoFile(t, ".github/workflows/build-images.yml")
+	for _, want := range []string{"type=semver,pattern=v{{version}}", "type=semver,pattern=v{{major}}.{{minor}}", "COMMIT="} {
+		if !strings.Contains(wf, want) {
+			t.Errorf("build-images.yml missing %q", want)
+		}
+	}
+	if strings.Contains(wf, "pattern={{version}}") {
+		t.Error("build-images.yml publishes release tags without the v the docs pin")
+	}
+}
