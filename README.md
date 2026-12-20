@@ -50,15 +50,15 @@ git clone https://github.com/jenslaufer/launch-kit.git
 cd launch-kit
 cp .env.example .env
 # The backend refuses to start with default passwords or without keys.
-echo "ADMIN_PASSWORD=$(openssl rand -base64 24)" >> .env
-echo "SIGNING_KEY=$(openssl rand -hex 32)" >> .env
-echo "SMTP_ENCRYPTION_KEY=$(openssl rand -hex 32)" >> .env
-echo "KEY_ENCRYPTION_KEY=$(openssl rand -hex 32)" >> .env
+for k in ADMIN_PASSWORD SIGNING_KEY SMTP_ENCRYPTION_KEY KEY_ENCRYPTION_KEY; do
+  sed -i.bak "s/^$k=$/$k=$(openssl rand -hex 32)/" .env
+done
+rm .env.bak   # sed -i.bak works with GNU and BSD (macOS) sed
 docker compose up --build
 ```
 
 Open http://localhost:3000 and log in as `admin@launch-kit.local` with the
-`ADMIN_PASSWORD` from `.env` (`grep ADMIN_PASSWORD .env`).
+`ADMIN_PASSWORD` from `.env` (open the file; do not paste it into a shared terminal or chat).
 
 The frontend's Nginx serves the admin UI with security headers (CSP,
 `X-Frame-Options`, `nosniff`, `Referrer-Policy`) and proxies `/t/` and
@@ -94,6 +94,16 @@ the demo admin password once `DEV_MODE` is off.
 | Admin Frontend | `:3001` | Platform admin UI |
 | Demo Frontend | `:4000` | Example app (register, login, notes) |
 | Demo Backend | internal | FastAPI, validates tokens via JWKS |
+
+## Set up with an agent
+
+Clone the repo, open it in your coding agent and paste this prompt:
+
+```text
+Set up Launch Kit for production on this server. Use the launch-kit-setup skill in .agents/skills (or follow its steps if you cannot load skills). Ask me for the domain, the admin email and the SMTP provider; I type passwords into the env files myself. Never print secrets.
+```
+
+The skills in `.agents/skills/` (Claude Code reads them via the `.claude/skills` symlink) then cover the rest: `launch-kit-tenant` (tenants, SMTP, branding), `launch-kit-app` (OIDC clients for your apps), `launch-kit-leads` (opt-in forms, segments, contacts), `launch-kit-mail` (mails, campaigns, flows) and `launch-kit-ops` (backup, update, key rotation, export). They call `tools/launch-kit-admin.mjs`, which logs in with the admin credentials in `.env.agent` (mode 600, git-ignored, from `.env.agent.example`). Deletes, sends and changes that can lock people out ask you first. See [AGENTS.md](AGENTS.md).
 
 ## Configuration
 
