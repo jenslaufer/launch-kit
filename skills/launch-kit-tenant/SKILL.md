@@ -5,13 +5,13 @@ description: Create and configure a Launch Kit tenant - slug, registration, SMTP
 
 # Tenants
 
-A tenant is one app or product: its own users, signing keys, clients, contacts and branding. The issuer is `<LAUNCH_KIT_URL>/t/<slug>`. Every command below runs from the repo root and logs in as the platform admin from `.env.agent`. Installed as a plugin or extension instead of a clone, the tool sits two folders above this skill's folder: use `<skill folder>/../../tools/launch-kit-admin.mjs` in place of `tools/launch-kit-admin.mjs`; `.env.agent` stays in your working directory.
+A tenant is one app or product: its own users, signing keys, clients, contacts and branding. The issuer is `<LAUNCH_KIT_URL>/t/<slug>`. Every command below runs from the repo root and logs in as the platform admin from `.env.agent`. Installed as a plugin or extension instead of a clone, the tool sits two folders above this skill's folder: use `<skill folder>/../../tools/launch-kit-admin.mjs` in place of `tools/launch-kit-admin.mjs`. Keep the env file outside any project so no commit picks it up: `mkdir -p ~/.config/launch-kit && cp <skill folder>/../../.env.agent.example ~/.config/launch-kit/.env.agent && chmod 600 ~/.config/launch-kit/.env.agent` (`$XDG_CONFIG_HOME/launch-kit/` if that variable is set). The tool finds it there when the working directory has no `.env.agent`; `.env.agent` below means that file, and never create one in the user's project.
 
 Never print secrets. The human types passwords into `.env.agent`; you check presence only (`grep -c '^KEY=.' .env.agent` prints `1`).
 
 ## 1. Preflight
 
-- `.env.agent` exists with mode 600 and holds `LAUNCH_KIT_URL`, `LAUNCH_KIT_TENANT` (the platform tenant slug), `LAUNCH_KIT_ADMIN_EMAIL`. If not: `cp .env.agent.example .env.agent && chmod 600 .env.agent`, ask the human for the values.
+- `.env.agent` exists with mode 600 and holds `LAUNCH_KIT_URL`, `LAUNCH_KIT_TENANT` (the platform tenant slug), `LAUNCH_KIT_ADMIN_EMAIL`. If not: in a clone `cp .env.agent.example .env.agent && chmod 600 .env.agent`; as a plugin see the note above. Ask the human for the values.
 - `grep -c '^LAUNCH_KIT_ADMIN_PASSWORD=.' .env.agent` prints `1`. Else the human types the platform admin password there.
 
 ## 2. List
