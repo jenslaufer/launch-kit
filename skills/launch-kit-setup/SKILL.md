@@ -11,8 +11,8 @@ Never print secrets. Generate them into the env file without echoing, or let the
 
 ## 1. Preflight
 
-- Ask the human: local test mode (step 2) or production (step 3)? Production runs on this machine or on a server the agent reaches with `ssh user@host`. Over ssh, run steps 3 to 6 on the server (`ssh user@host '<command>'`) and step 7 on the agent's machine.
-- On the machine that runs Launch Kit: `docker --version && docker compose version` (Compose v2) and `openssl version` work. A server needs nothing else.
+- Ask the human: local test mode (step 2) or production (step 3)? Production runs on this machine or on a server the agent reaches with `ssh user@host`. Over ssh, run steps 3 to 6 on the server (`ssh user@host '<command>'`) and step 7 on the agent's machine. Every `ssh user@host` here stands for the human's own ssh command, with its key options or `~/.ssh/config` alias.
+- On the machine that runs Launch Kit: `docker --version && docker compose version` (Compose v2) and `openssl version`, `git --version` and `curl --version` work. A server needs nothing else.
 - On the machine that runs `tools/launch-kit-admin.mjs` (step 7): `node --version` prints 22 or newer.
 
 ## 2. Local test mode
@@ -68,7 +68,7 @@ Each key must print `1`. Then ask the human for:
 
 - `DOMAIN`: the public host, e.g. `auth.example.com`. For a test without a domain, `<server ip>.sslip.io` resolves to the server by itself.
 - `ADMIN_EMAIL`: an address the human controls. Never invent one.
-- SMTP: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_FROM`, `SMTP_FROM_NAME`. The human types `SMTP_PASSWORD` into `deploy/.env` themselves; check with `grep -c '^SMTP_PASSWORD=.' deploy/.env`. Password reset and email verification need SMTP.
+- SMTP: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_FROM`, `SMTP_FROM_NAME`. The human types `SMTP_PASSWORD` into `deploy/.env` themselves; check with `grep -c '^SMTP_PASSWORD=.' deploy/.env`. Password reset and email verification need SMTP. Blank `SMTP_*` is valid: mails then only go to the log, and verification and reset do not work until SMTP is set.
 
 Edit the existing lines; never append a second one:
 
@@ -152,7 +152,7 @@ On failure read `docker compose logs launch-kit` (production: `docker compose -f
 0 3 * * * RETENTION_DAYS=14 /opt/launch-kit/deploy/backup.sh /mnt/backups >> /var/log/launch-kit-backup.log 2>&1
 ```
 
-Check: run `deploy/backup.sh` once by hand; it prints `Backup complete: ...`.
+Check: run `deploy/backup.sh` once by hand; it creates the target directory and prints `Backup complete: ...`. Backups on the same host die with the host: copy them off-host, e.g. with `rsync` or `scp` pulled from another machine.
 
 ## 7. Connect the admin tool
 
