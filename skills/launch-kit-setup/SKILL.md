@@ -11,8 +11,9 @@ Never print secrets. Generate them into the env file without echoing, or let the
 
 ## 1. Preflight
 
-- `docker --version && docker compose version` works (Compose v2). `openssl version` and `node --version` (22+) work.
-- Ask the human: local test mode (step 2) or production (step 3)?
+- Ask the human: local test mode (step 2) or production (step 3)? Production runs on this machine or on a server the agent reaches with `ssh user@host`. Over ssh, run steps 3 to 6 on the server (`ssh user@host '<command>'`) and step 7 on the agent's machine. Every `ssh user@host` here stands for the human's own ssh command, with its key options or `~/.ssh/config` alias.
+- On the machine that runs Launch Kit: `docker --version && docker compose version` (Compose v2) and `openssl version`, `git --version` and `curl --version` work. A server needs nothing else.
+- On the machine that runs `tools/launch-kit-admin.mjs` (step 7): `node --version` prints 22 or newer.
 
 ## 2. Local test mode
 
@@ -28,11 +29,21 @@ for k in ADMIN_PASSWORD SIGNING_KEY SMTP_ENCRYPTION_KEY KEY_ENCRYPTION_KEY; do e
 Each key must print `1`. The `sed` fills only empty lines, so a rerun keeps existing keys.
 
 - Port 3000 busy (`ss -ltn | grep ':3000 '`)? Pick a free port, e.g. 13000. In `.env` set `EXTERNAL_PORT=13000`, `ISSUER_URL=http://localhost:13000`, `CORS_ORIGINS=http://localhost:13000`. Edit the existing lines; never append a second one.
-- `all predefined address pools have been fully subnetted`: create `docker-compose.override.yml` with `networks: {default: {ipam: {config: [{subnet: <free /24>}]}}}` (pick one no other network uses: `docker network inspect $(docker network ls -q) -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}'`) and set `TRUSTED_PROXIES` to the same subnet in `.env` (the default `172.16.0.0/12` no longer covers the Nginx container).
+- The build tags the images `ghcr.io/solytics/launch-kit*:latest`. Another local stack may use the same tags. Give this stack its own image names in a `docker-compose.override.yml` in the repo root (git-ignored; Compose loads it without `-f`).
+- Docker's address pools run out after about 30 networks. Count them before the first `up`: `docker network ls -q | wc -l`. Near 30, or on `all predefined address pools have been fully subnetted`, pin a free /24 in the same override. Pick one no other network uses: `docker network inspect $(docker network ls -q) -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}'`. Then set `TRUSTED_PROXIES` in `.env` to that subnet: the default `172.16.0.0/12` no longer covers the Nginx container.
 
-Local tests read mails through the API instead of a mailbox: set `MAILER_MODE=capture` in `.env` (add the line once). `listCapturedMails --param slug=<slug>` then returns every sent mail with its body, so you can open confirmation and invite links. Never set it in production.
+```yaml
+# docker-compose.override.yml
+services:
+  launch-kit: {image: lk-local-backend:dev}
+  frontend: {image: lk-local-frontend:dev}
+networks:   # only when the pools run out
+  default: {ipam: {config: [{subnet: 10.201.7.0/24}]}}
+```
 
-Use your own Compose project name, so the stack does not collide with another checkout. The build tags the images `ghcr.io/solytics/launch-kit*:latest`; if those tags already exist locally for another stack, set your own `image:` names in the override.
+Local tests read mails through the API instead of a mailbox: set `MAILER_MODE=capture` in `.env` (uncomment the existing line). `listCapturedMails --param slug=<slug>` then returns every sent mail with its body, so you can open confirmation and invite links. Never set it in production.
+
+Use your own Compose project name, so the stack does not collide with another checkout:
 
 ```sh
 COMMIT=$(git rev-parse --short HEAD) docker compose -p launch-kit-local up -d --build
@@ -40,9 +51,11 @@ COMMIT=$(git rev-parse --short HEAD) docker compose -p launch-kit-local up -d --
 
 Use the same `-p` for every later `docker compose` command. The platform admin is `ADMIN_EMAIL` (`admin@launch-kit.local`), tenant `default`. Without `SMTP_HOST` and without capture mode, mails go to the log with recipient and subject only. Continue with step 5.
 
+Teardown: `docker compose -p launch-kit-local down -v`, then `docker image rm lk-local-backend:dev lk-local-frontend:dev` if you set own image names.
+
 ## 3. Production: `deploy/.env`
 
-Run this on the server, in a checkout of the repo.
+Run this on the server, in a clone at `/opt/launch-kit` (`git clone https://github.com/jenslaufer/launch-kit.git /opt/launch-kit`).
 
 ```sh
 cp deploy/.env.example deploy/.env && chmod 600 deploy/.env
@@ -53,31 +66,54 @@ for k in ADMIN_PASSWORD SIGNING_KEY SMTP_ENCRYPTION_KEY KEY_ENCRYPTION_KEY; do e
 
 Each key must print `1`. Then ask the human for:
 
-- `DOMAIN`: the public host, e.g. `auth.example.com`.
+- `DOMAIN`: the public host, e.g. `auth.example.com`. For a test without a domain, `<server ip>.sslip.io` resolves to the server by itself.
 - `ADMIN_EMAIL`: an address the human controls. Never invent one.
-- SMTP: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_FROM`, `SMTP_FROM_NAME`. The human types `SMTP_PASSWORD` into `deploy/.env` themselves; check with `grep -c '^SMTP_PASSWORD=.' deploy/.env`. Password reset and email verification need SMTP.
+- SMTP: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_FROM`, `SMTP_FROM_NAME`. The human types `SMTP_PASSWORD` into `deploy/.env` themselves; check with `grep -c '^SMTP_PASSWORD=.' deploy/.env`. Password reset and email verification need SMTP. Blank `SMTP_*` is valid: mails then only go to the log, and verification and reset do not work until SMTP is set.
 
-Edit the existing lines. Tell the human now: copy `SMTP_ENCRYPTION_KEY` and `KEY_ENCRYPTION_KEY` from `deploy/.env` into a secret store off this host, apart from the backups. Wait for their confirmation.
+Edit the existing lines; never append a second one:
+
+```sh
+sed -i "s|^DOMAIN=.*|DOMAIN=<domain>|" deploy/.env
+sed -i "s|^ADMIN_EMAIL=.*|ADMIN_EMAIL=<email>|" deploy/.env
+sed -i "s|^SMTP_HOST=.*|SMTP_HOST=<host>|" deploy/.env   # same for SMTP_PORT, SMTP_USER, SMTP_FROM, SMTP_FROM_NAME
+```
+
+In a value, escape `&`, `|` and `\` with a backslash (`Acme \& Co`).
+
+Tell the human now: copy `SMTP_ENCRYPTION_KEY` and `KEY_ENCRYPTION_KEY` from `deploy/.env` into a secret store off this host, apart from the backups. Wait for their confirmation.
 
 ## 4. Production: pin the version and deploy
 
-`LAUNCH_KIT_VERSION` defaults to `v1.0.0`, which GHCR does not publish. Pin a per-commit tag that exists for both images:
+Pin the release tag `v1.1.0`:
 
 ```sh
-TAG=sha-$(git rev-parse --short=7 origin/main)
+sed -i "s|^LAUNCH_KIT_VERSION=.*|LAUNCH_KIT_VERSION=v1.1.0|" deploy/.env
+```
+
+A newer release, or a newer commit on main as `sha-<7 hex>`, also works if GHCR has it for both images. List the published tags (curl and grep only):
+
+```sh
 for r in launch-kit launch-kit-frontend; do
-  T=$(curl -s "https://ghcr.io/token?scope=repository:jenslaufer/$r:pull" | node -pe 'JSON.parse(require("fs").readFileSync(0)).token')
-  curl -s -H "Authorization: Bearer $T" "https://ghcr.io/v2/jenslaufer/$r/tags/list" | grep -q "\"$TAG\"" && echo "$r $TAG ok" || echo "$r $TAG MISSING"
+  T=$(curl -s "https://ghcr.io/token?scope=repository:jenslaufer/$r:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+  echo "$r: $(curl -s -H "Authorization: Bearer $T" "https://ghcr.io/v2/jenslaufer/$r/tags/list?n=1000" | grep -o '"v\{0,1\}[0-9][^"]*"' | tr '\n' ' ')"
 done
 ```
 
-Both must print `ok`. Then set `LAUNCH_KIT_VERSION=$TAG` in `deploy/.env`.
+Replace `'"v\{0,1\}[0-9][^"]*"'` with `'"sha-<7 hex>"'` to check one commit. Pin only a tag both lines show.
 
 **Ask the human first** before each host change below:
 
 - DNS: an A record for `DOMAIN` points at this server. Check `getent ahostsv4 <domain>` against the server's IP.
-- Caddy: `deploy/docker-compose.prod.yml` runs its own Caddy on ports 80 and 443. Another proxy on those ports (`ss -ltn | grep -E ':(80|443) '`) blocks it; the human decides.
-- The caddy container receives no `DOMAIN` variable, so `deploy/Caddyfile` falls back to `auth.example.com`. Replace its first line `{$DOMAIN:auth.example.com} {` with `<domain> {`.
+- Firewall: Let's Encrypt must reach ports 80 and 443 from outside. If a host firewall is active (`ufw status`, or a cloud firewall in the provider's panel), open 80/tcp, 443/tcp and 443/udp. With ufw, Docker's published ports also need route rules, because Docker's forwarding chain drops what ufw does not allow:
+
+  ```sh
+  ufw allow 80/tcp && ufw allow 443/tcp && ufw allow 443/udp
+  ufw route allow proto tcp from any to any port 80
+  ufw route allow proto tcp from any to any port 443
+  ufw route allow proto udp from any to any port 443
+  ```
+
+- Caddy: `deploy/docker-compose.prod.yml` runs its own Caddy on ports 80 and 443 and passes it `DOMAIN` from `deploy/.env`. Another proxy on those ports (`ss -ltn | grep -E ':(80|443) '`) blocks it; the human decides.
 
 Then deploy:
 
@@ -87,23 +123,36 @@ cd deploy && ./deploy.sh
 
 It pulls both images, recreates them and waits for health. Caddy fetches the TLS certificate on the first request.
 
+From a machine other than the server, check port 80: `curl -sI http://<domain>/` answers with a redirect to `https://`. A timeout means a firewall still blocks it.
+
 ## 5. Check the instance
 
 ```sh
 curl -s <base-url>/platform/health
 ```
 
-It prints `{"commit":"<7 hex>","status":"ok"}` with HTTP 200. Base URL: `http://localhost:<EXTERNAL_PORT>` locally, `https://<domain>` in production. In production the commit must match `LAUNCH_KIT_VERSION`. On failure read `docker compose logs launch-kit` (production: `docker compose -f docker-compose.prod.yml logs launch-kit` in `deploy/`); `launch-kit-ops` lists the startup errors.
+It prints `{"commit":"<7 hex>","status":"ok"}` with HTTP 200. Base URL: `http://localhost:<EXTERNAL_PORT>` locally, `https://<domain>` in production. In production, Caddy needs 1–2 minutes for the first certificate. Retry for 2 minutes before you call it failed:
+
+```sh
+for i in $(seq 1 24); do curl -fsS <base-url>/platform/health && break; sleep 5; done
+```
+
+The commit is the image's build commit:
+
+- Locally it is `git rev-parse --short HEAD` of the clone (passed as `COMMIT=` at build time).
+- In production it is the commit of the pinned tag: `0042390` for `v1.1.0`, `<7 hex>` for `sha-<7 hex>`. For other release tags: `git rev-parse --short=7 '<tag>^{commit}'`.
+
+On failure read `docker compose logs launch-kit` (production: `docker compose -f docker-compose.prod.yml logs launch-kit` in `deploy/`; `logs caddy` for certificate errors); `launch-kit-ops` lists the startup errors.
 
 ## 6. Backups (production)
 
-`deploy/backup.sh` writes a checked SQLite snapshot. **Ask the human first** before adding the cron line; it changes the host. On a yes, add with `crontab -e` (adjust paths; keep the target off-host or on a separate volume):
+`deploy/backup.sh` writes a checked SQLite snapshot. Without a usable host `sqlite3` it runs one in a container and pulls `keinos/sqlite3:latest` on first use (override with `SQLITE_IMAGE`). **Ask the human first** before adding the cron line; it changes the host. On a yes, add with `crontab -e` (adjust paths; keep the target off-host or on a separate volume):
 
 ```cron
 0 3 * * * RETENTION_DAYS=14 /opt/launch-kit/deploy/backup.sh /mnt/backups >> /var/log/launch-kit-backup.log 2>&1
 ```
 
-Check: run `deploy/backup.sh` once by hand; it prints `Backup complete: ...`.
+Check: run `deploy/backup.sh` once by hand; it creates the target directory and prints `Backup complete: ...`. Backups on the same host die with the host: copy them off-host, e.g. with `rsync` or `scp` pulled from another machine.
 
 ## 7. Connect the admin tool
 
@@ -113,7 +162,25 @@ On the machine where the agent works, in the repo root:
 cp .env.agent.example .env.agent && chmod 600 .env.agent
 ```
 
-Set `LAUNCH_KIT_URL` (base URL, no trailing slash), `LAUNCH_KIT_TENANT` (`DEFAULT_TENANT`, normally `default`) and `LAUNCH_KIT_ADMIN_EMAIL` (`ADMIN_EMAIL`). The human copies `ADMIN_PASSWORD` from the server's env file into `LAUNCH_KIT_ADMIN_PASSWORD=` themselves. You never read it. Check only: `grep -c '^LAUNCH_KIT_ADMIN_PASSWORD=.' .env.agent` prints `1`.
+Set `LAUNCH_KIT_URL` (base URL, no trailing slash), `LAUNCH_KIT_TENANT` (`DEFAULT_TENANT`, normally `default`) and `LAUNCH_KIT_ADMIN_EMAIL` (`ADMIN_EMAIL`). Fill the existing lines with `sed -i "s|^KEY=.*|KEY=<value>|" .env.agent`; never append. The same holds later for `TENANT_ADMIN_PASSWORD` and `SMTP_PASSWORD`.
+
+The human copies `ADMIN_PASSWORD` from the server's env file into `LAUNCH_KIT_ADMIN_PASSWORD=` themselves. If the human allows it, copy it without printing it. Pick the source line:
+
+```sh
+grep '^ADMIN_PASSWORD=' .env                                                  # local test mode
+grep '^ADMIN_PASSWORD=' deploy/.env                                           # production, same machine
+ssh user@host "grep '^ADMIN_PASSWORD=' /opt/launch-kit/deploy/.env"           # production over ssh
+```
+
+and pipe it into this filter, which writes the value into the existing line and handles any character:
+
+```sh
+<source line> | cut -d= -f2- | node -e '
+const fs = require("fs"), f = ".env.agent", v = fs.readFileSync(0, "utf8").replace(/\r?\n$/, "");
+fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace(/^LAUNCH_KIT_ADMIN_PASSWORD=.*$/m, () => "LAUNCH_KIT_ADMIN_PASSWORD=" + v));'
+```
+
+Check only: `grep -c '^LAUNCH_KIT_ADMIN_PASSWORD=.' .env.agent` prints `1`.
 
 ## 8. Final check
 
