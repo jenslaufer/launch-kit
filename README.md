@@ -105,7 +105,7 @@ Set up Launch Kit for production on this server. Use the launch-kit-setup skill 
 
 The skills in `skills/` (agents that look in `.agents/skills` or `.claude/skills` find them through symlinks) then cover the rest: `launch-kit-tenant` (tenants, SMTP, branding), `launch-kit-app` (OIDC clients for your apps), `launch-kit-leads` (opt-in forms, segments, contacts), `launch-kit-mail` (mails, campaigns, flows) and `launch-kit-ops` (backup, update, key rotation, export). They call `tools/launch-kit-admin.mjs`, which logs in with the admin credentials in `.env.agent` (mode 600, git-ignored, from `.env.agent.example`). Deletes, sends and changes that can lock people out ask you first. See [AGENTS.md](AGENTS.md).
 
-To use the skills outside a clone, for example to manage tenants of a running instance from any project, install the repo as a plugin. It brings the admin tool along; `.env.agent` stays in your working directory. Setting up a new instance still needs a clone.
+To use the skills outside a clone, for example to manage tenants of a running instance from any project, install the repo as a plugin. It brings the admin tool along. Keep the credentials in `~/.config/launch-kit/.env.agent` (or `$XDG_CONFIG_HOME/launch-kit/.env.agent`; mode 600, from `.env.agent.example`): the tool reads them there when the working directory has no `.env.agent`, so they never sit in a project you commit. Setting up a new instance still needs a clone.
 
 | Agent | Install |
 |---|---|

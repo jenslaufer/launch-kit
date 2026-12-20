@@ -2695,3 +2695,31 @@ func TestDeleteTenant_StoreFailureIs500(t *testing.T) {
 		t.Errorf("tenant gone after failed delete: %v", err)
 	}
 }
+
+// A plaintext import password follows the sign-up rule: 8 to 72 bytes. bcrypt
+// rejects longer input, which used to end the import in a 500.
+func TestImportChecksPlaintextPasswordLength(t *testing.T) {
+	env := newExportEnv(t)
+	tok := seedGlobalAdmin(t, env)
+	cases := []struct {
+		slug, password string
+		want           int
+	}{
+		{"pw-short", "short7!", http.StatusBadRequest},
+		{"pw-long", strings.Repeat("x", 73), http.StatusBadRequest},
+		{"pw-max", strings.Repeat("x", 72), http.StatusCreated},
+	}
+	for _, role := range []string{"admin", "user"} {
+		for _, c := range cases {
+			slug := c.slug + "-" + role
+			resp := doImportRaw(t, env, map[string]interface{}{
+				"slug":  slug,
+				"users": []map[string]interface{}{{"email": "a@example.com", "password": c.password, "name": "A", "role": role}},
+			}, tok)
+			resp.Body.Close()
+			if resp.StatusCode != c.want {
+				t.Errorf("%s: status %d, want %d", slug, resp.StatusCode, c.want)
+			}
+		}
+	}
+}

@@ -1,11 +1,15 @@
 #!/usr/bin/env node
 // Admin client for a Launch Kit instance. Commands equal OpenAPI operationIds in backend/openapi.yaml.
 // Usage: node tools/launch-kit-admin.mjs <operationId> [--param k=v]... [--json '<body>' | --json-file FILE] [--secret path=KEY]...
-//        [--secret-out FILE] [--out FILE] [--confirm] [--agent-env .env.agent]
+//        [--secret-out FILE] [--out FILE] [--confirm] [--agent-env FILE]
+// --agent-env defaults to ./.env.agent if it exists (a clone of the repo), else to
+// ${XDG_CONFIG_HOME:-~/.config}/launch-kit/.env.agent, outside any project (plugin installs).
 // Logs in as the platform admin from .env.agent (POST /t/<LAUNCH_KIT_TENANT>/auth/login, no client_id) and
 // caches the one-hour token in <agent-env>.token (mode 600). Calls LAUNCH_KIT_URL only.
 // Never prints tokens, passwords or client secrets: they are redacted, written to --secret-out, or read via --secret.
 import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { fileURLToPath } from 'node:url'
 
@@ -36,6 +40,15 @@ const CONFIRM = new Set(['sendCampaign', 'activateFlow', 'rotateClientSecret', '
   'importTenant', 'importTenantBatch', 'importContacts'])
 export const needsConfirm = (op) => CONFIRM.has(op) || op.startsWith('delete') || op === 'removeSegmentContact'
 
+// Replaces every occurrence of the given values in all strings of v. Runs before
+// JSON.stringify, so escaping cannot hide a value from the match.
+export function scrub(v, values) {
+  if (typeof v === 'string') return values.filter(Boolean).reduce((a, h) => a.split(h).join('[redacted]'), v)
+  if (Array.isArray(v)) return v.map((x) => scrub(x, values))
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrub(x, values)]))
+  return v
+}
+
 const SECRET_KEY = /secret|password|token/i
 export function redact(v) {
   if (Array.isArray(v)) return v.map(redact)
@@ -44,8 +57,9 @@ export function redact(v) {
 }
 
 function readEnvFile(file) {
-  const st = fs.statSync(file, { throwIfNoEntry: false })
-  if (!st) throw new Error(`${file} not found: cp .env.agent.example .env.agent && chmod 600 .env.agent`)
+  const st = fs.lstatSync(file, { throwIfNoEntry: false })
+  if (st?.isSymbolicLink()) throw new Error(`${file} is a symlink: use a regular file`)
+  if (!st) throw new Error(`${path.resolve(file)} not found: mkdir -p ${path.dirname(path.resolve(file))}, copy .env.agent.example (repo or plugin root) there as ${path.basename(file)}, chmod 600 it`)
   if (st.mode & 0o077) throw new Error(`${file} is readable by others: chmod 600 ${file}`)
   const env = {}
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
@@ -56,6 +70,7 @@ function readEnvFile(file) {
 }
 
 function writePrivate(file, data) {
+  if (fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${file} is a symlink: refusing to write`)
   if (fs.existsSync(file)) fs.chmodSync(file, 0o600)
   fs.writeFileSync(file, data, { mode: 0o600 })
 }
@@ -89,7 +104,7 @@ async function main() {
   const { positionals, values: v } = parseArgs({
     allowPositionals: true,
     options: {
-      'agent-env': { type: 'string', default: '.env.agent' }, json: { type: 'string' }, 'json-file': { type: 'string' },
+      'agent-env': { type: 'string' }, json: { type: 'string' }, 'json-file': { type: 'string' },
       param: { type: 'string', multiple: true, default: [] }, secret: { type: 'string', multiple: true, default: [] },
       'secret-out': { type: 'string' }, out: { type: 'string' }, confirm: { type: 'boolean', default: false },
     },
@@ -105,7 +120,7 @@ async function main() {
     if (i < 1) throw new Error(`bad --param ${p}, want k=v`)
     return [p.slice(0, i), p.slice(i + 1)]
   }))
-  const path = entry[1].replace(/\{(\w+)\}/g, (_, name) => {
+  const urlPath = entry[1].replace(/\{(\w+)\}/g, (_, name) => {
     if (params[name] === undefined) throw new Error(`${op}: missing path param ${name} (--param ${name}=...)`)
     if (/^\.{1,2}$/.test(params[name])) throw new Error(`${op}: bad path param ${name}`)
     const val = encodeURIComponent(params[name])
@@ -123,7 +138,8 @@ async function main() {
   if (issuesSecret && !v['secret-out']) throw new Error(`${op} returns a client secret shown only once: pass --secret-out FILE`)
   if (op === 'exportTenant' && !v.out) throw new Error('exportTenant returns users and sealed secrets: pass --out FILE')
 
-  const envFile = v['agent-env']
+  const envFile = v['agent-env'] ?? (fs.existsSync('.env.agent') ? '.env.agent'
+    : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'launch-kit', '.env.agent'))
   const env = readEnvFile(envFile)
   const missing = ['LAUNCH_KIT_URL', 'LAUNCH_KIT_ADMIN_EMAIL', 'LAUNCH_KIT_ADMIN_PASSWORD'].filter((k) => !env[k])
   if (missing.length) throw new Error(`missing in ${envFile}: ${missing.join(', ')}`)
@@ -155,7 +171,7 @@ async function main() {
   token ??= await relogin()
 
   const qs = new URLSearchParams(params).toString()
-  const send = (t) => fetch(`${env.LAUNCH_KIT_URL}${path}${qs ? `?${qs}` : ''}`, {
+  const send = (t) => fetch(`${env.LAUNCH_KIT_URL}${urlPath}${qs ? `?${qs}` : ''}`, {
     method: entry[0], redirect: 'error',
     headers: { authorization: `Bearer ${t}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -171,7 +187,7 @@ async function main() {
     // Import results hold new client secrets; only their warnings are safe to show.
     let warnings
     try { warnings = JSON.parse(text).warnings } catch { /* not JSON */ }
-    if (warnings !== undefined) console.log(JSON.stringify({ warnings: redact(warnings) }, null, 2))
+    if (warnings !== undefined) console.log(JSON.stringify({ warnings: scrub(redact(warnings), injected) }, null, 2))
     return
   }
   let out = /json/.test(res.headers.get('content-type') || '') && text ? JSON.parse(text) : text
@@ -179,9 +195,8 @@ async function main() {
     writePrivate(v['secret-out'], `CLIENT_ID=${out.client_id}\nCLIENT_SECRET=${out.client_secret}\n`)
     console.error(`client secret written to ${v['secret-out']}`)
   }
-  out = redact(out)
-  const printed = typeof out === 'string' ? out : JSON.stringify(out, null, 2)
-  console.log(injected.reduce((a, h) => a.split(h).join('[redacted]'), printed))
+  out = scrub(redact(out), injected)
+  console.log(typeof out === 'string' ? out : JSON.stringify(out, null, 2))
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
