@@ -4,19 +4,56 @@ Deploy launch-kit on a single server with automatic HTTPS via Caddy.
 
 ## Prerequisites
 
-- Docker and Docker Compose v2
-- Domain DNS A record pointing to the server
+- A Linux server with Docker and Docker Compose v2, and `openssl`. No Node needed.
+- A domain with a DNS A record pointing to the server. For a test, `<server ip>.sslip.io` resolves without a record.
+- Ports 80 and 443 reachable from the internet. If a host firewall is active (ufw, or a cloud firewall), open 80/tcp, 443/tcp and 443/udp. With ufw, Docker's published ports also need route rules:
+
+  ```bash
+  ufw allow 80/tcp && ufw allow 443/tcp && ufw allow 443/udp
+  ufw route allow proto tcp from any to any port 80
+  ufw route allow proto tcp from any to any port 443
+  ufw route allow proto udp from any to any port 443
+  ```
+
+- An SMTP account: email verification and password reset send mails.
 
 ## Quick Start
 
+Run this on the server:
+
 ```bash
-cd deploy
-cp .env.example .env    # 1. Copy env template
-vim .env                # 2. Set domain, admin credentials, SMTP
-./deploy.sh             # 3. Deploy
+git clone https://github.com/jenslaufer/launch-kit.git /opt/launch-kit
+cd /opt/launch-kit/deploy
+cp .env.example .env && chmod 600 .env
+
+# 1. Generate the keys. The backend refuses to start without them.
+for k in SIGNING_KEY SMTP_ENCRYPTION_KEY KEY_ENCRYPTION_KEY; do sed -i "s|^$k=\$|$k=$(openssl rand -hex 32)|" .env; done
+sed -i "s|^ADMIN_PASSWORD=\$|ADMIN_PASSWORD=$(openssl rand -base64 24)|" .env
+
+# 2. Set domain, admin email and SMTP (edit the existing lines).
+sed -i "s|^DOMAIN=.*|DOMAIN=auth.example.com|" .env
+sed -i "s|^ADMIN_EMAIL=.*|ADMIN_EMAIL=you@example.com|" .env
+sed -i "s|^SMTP_HOST=.*|SMTP_HOST=smtp.example.com|" .env   # same for SMTP_USER, SMTP_FROM, ...
+# Type SMTP_PASSWORD into .env with an editor.
+
+# 3. Deploy the pinned version (LAUNCH_KIT_VERSION=v1.1.0 in .env).
+./deploy.sh
+
+# 4. Check. The first certificate can take 1-2 minutes.
+for i in $(seq 1 24); do curl -fsS https://auth.example.com/platform/health && break; sleep 5; done
 ```
 
-Caddy obtains TLS certificates automatically from Let's Encrypt.
+The `sed` for the keys fills only empty lines, so a rerun keeps existing keys.
+Copy `SMTP_ENCRYPTION_KEY` and `KEY_ENCRYPTION_KEY` into a secret store off the
+server: without them, stored SMTP passwords and signing keys cannot be read.
+
+Caddy obtains TLS certificates automatically from Let's Encrypt. Health prints
+`{"commit":"0042390","status":"ok"}` for `v1.1.0`: the commit of the pinned
+tag. Log in at `https://<domain>` as `ADMIN_EMAIL` with `ADMIN_PASSWORD` from
+`.env`.
+
+An agent can run these steps for you: see the `launch-kit-setup` skill in
+[`skills/`](../skills/launch-kit-setup/SKILL.md).
 
 ## Update
 
@@ -33,7 +70,8 @@ Pulls the pinned images and restarts services with zero-downtime health checks.
 
 `docker-compose.prod.yml` pins both images to `${LAUNCH_KIT_VERSION}` rather
 than `latest`, so deployments and rollbacks are deterministic. Set it to a
-per-commit tag (`sha-abc1234`) in `.env`. The value
+release tag (`v1.1.0`) or a per-commit tag of a newer main commit
+(`sha-abc1234`) in `.env`; both images must have it. The value
 is interpolated as `image: ...:<value>`, so `sha256:` digests are not valid.
 To roll back, set the previous version and re-run `./deploy.sh`.
 
@@ -66,8 +104,10 @@ Configure via environment variables:
 | `VOLUME`         | `deploy_launch-kit-data`  | Docker volume name               |
 | `DB_NAME`        | `launch-kit.db`           | Database file name               |
 
-If `sqlite3` is not installed on the host, the script falls back to a one-shot
-sqlite container, so no host packages are required.
+If `sqlite3` is not installed on the host (or cannot read the volume), the
+script falls back to a one-shot sqlite container and pulls
+`keinos/sqlite3:latest` on first use (`SQLITE_IMAGE` overrides it), so no host
+packages are required.
 
 ### Automated backups (host cron)
 

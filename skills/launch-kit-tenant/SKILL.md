@@ -44,7 +44,7 @@ node tools/launch-kit-admin.mjs importTenant --confirm \
 
 The admin is stored with a verified email. Afterwards the human blanks `TENANT_ADMIN_PASSWORD=` in `.env.agent`. Skip step 5.
 
-Check: `listTenants` shows the slug; `createTenant` returns the tenant's `id`, `importTenant` its `tenant_id`.
+Check: `listTenants` shows the slug. Take the UUID from the output: `createTenant` returns it as `id`, `importTenant` as `tenant_id`. Every later `--param id=<uuid>` uses it.
 
 ## 4. Registration and SMTP
 
