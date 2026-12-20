@@ -257,3 +257,12 @@ test('dot segments are refused as path params', async () => {
   const r = await run(['getTenant', '--param', 'id=..'])
   assert.match(r.stderr, /bad path param/)
 })
+
+test('--out prints the warnings of a result but not its secrets', async () => {
+  respond = () => [201, JSON.stringify({ tenant_id: 't1', warnings: ['skipped 2 contacts'], clients: [{ client_secret: SECRET }] })]
+  const out = path.join(dir, 'import-result.json')
+  const r = await run(['importTenant', '--json', '{"slug":"x"}', '--confirm', '--out', out])
+  assert.equal(r.code, 0, r.stderr)
+  assert.match(r.stdout, /skipped 2 contacts/)
+  assert.deepEqual(leaks(r), [])
+})

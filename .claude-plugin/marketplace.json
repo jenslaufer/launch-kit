@@ -1,0 +1,16 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "launch-kit",
+  "description": "Agent skills for operating a self-hosted Launch Kit instance.",
+  "owner": { "name": "Solytics GmbH" },
+  "plugins": [
+    {
+      "name": "launch-kit",
+      "description": "Set up and operate a Launch Kit instance: tenants, OIDC clients, lead capture, mails, backups and updates.",
+      "author": { "name": "Solytics GmbH" },
+      "source": "./",
+      "category": "development",
+      "homepage": "https://github.com/jenslaufer/launch-kit"
+    }
+  ]
+}

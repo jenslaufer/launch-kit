@@ -5,7 +5,7 @@ description: Connect an application to a Launch Kit tenant through OIDC - create
 
 # Apps (OAuth clients)
 
-Each app signs users in through the tenant's hosted login and validates the tokens itself. The tenant must exist (`launch-kit-tenant`). Commands run from the Launch Kit repo root as the platform admin from `.env.agent`.
+Each app signs users in through the tenant's hosted login and validates the tokens itself. The tenant must exist (`launch-kit-tenant`). Commands run from the Launch Kit repo root as the platform admin from `.env.agent`. Outside a clone of the repo (installed as a Claude Code plugin), run the tool as `node ${CLAUDE_PLUGIN_ROOT}/tools/launch-kit-admin.mjs`; `.env.agent` stays in your working directory.
 
 Never print secrets. A client secret goes straight into a file through `--secret-out`; the tool shows it redacted.
 

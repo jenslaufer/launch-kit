@@ -5,7 +5,7 @@ description: Capture leads on a landing page with double opt-in, and manage cont
 
 # Leads
 
-All commands run from the repo root with `.env.agent` set up (see `.env.agent.example`). `<slug>` is the tenant slug. The form posts to a public endpoint; the person joins the segment only after clicking the link in a confirmation mail (GDPR, UWG §7).
+All commands run from the repo root with `.env.agent` set up (see `.env.agent.example`). Outside a clone of the repo (installed as a Claude Code plugin), run the tool as `node ${CLAUDE_PLUGIN_ROOT}/tools/launch-kit-admin.mjs`; `.env.agent` stays in your working directory. `<slug>` is the tenant slug. The form posts to a public endpoint; the person joins the segment only after clicking the link in a confirmation mail (GDPR, UWG §7).
 
 ## 1. Prepare
 
