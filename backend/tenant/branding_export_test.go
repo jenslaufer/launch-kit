@@ -44,7 +44,7 @@ func importRaw(t *testing.T, env *exportEnv, payload map[string]any, token strin
 func brandTenant(t *testing.T, env *exportEnv, tenantID string) {
 	t.Helper()
 	if _, err := env.tenantStore.UpdateBranding(tenantID, branding.Settings{AppName: "Acme", ImprintURL: "https://acme.test/impressum",
-		Theme: branding.Theme{"primary": "#0f6b5c", "font-sans": "Inter"}}); err != nil {
+		Locale: "en", TermsURL: "https://acme.test/terms", Theme: branding.Theme{"primary": "#0f6b5c", "font-sans": "Inter"}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := env.tenantStore.SetLogo(tenantID, logoPNG, "image/png"); err != nil {
@@ -60,6 +60,7 @@ func TestExportIncludesBranding(t *testing.T) {
 		b, _ := exportBody(t, resp)["branding"].(map[string]any)
 		theme, _ := b["theme"].(map[string]any)
 		if b == nil || b["app_name"] != "Acme" || b["imprint_url"] != "https://acme.test/impressum" || theme["primary"] != "#0f6b5c" ||
+			b["locale"] != "en" || b["terms_url"] != "https://acme.test/terms" ||
 			b["logo_type"] != "image/png" || b["logo_base64"] != base64.StdEncoding.EncodeToString(logoPNG) {
 			t.Errorf("%s export branding = %v", name, b)
 		}
@@ -80,7 +81,7 @@ func TestImportAppliesBranding(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := env.tenantStore.GetBranding(copy.ID)
-	if b.AppName != "Acme" || b.Theme["primary"] != "#0f6b5c" || b.Theme["font-sans"] != "Inter" || !b.HasLogo {
+	if b.AppName != "Acme" || b.Locale != "en" || b.TermsURL != "https://acme.test/terms" || b.Theme["primary"] != "#0f6b5c" || b.Theme["font-sans"] != "Inter" || !b.HasLogo {
 		t.Errorf("imported branding = %+v", b)
 	}
 	if data, typ, _ := env.tenantStore.GetLogo(copy.ID); !bytes.Equal(data, logoPNG) || typ != "image/png" {
@@ -99,6 +100,8 @@ func TestImportRejectsInvalidBranding(t *testing.T) {
 			b["logo_base64"] = base64.StdEncoding.EncodeToString([]byte(`<svg><script/></svg>`))
 		},
 		"bad base64": func(b map[string]any) { b["logo_base64"] = "%%%" },
+		"bad locale": func(b map[string]any) { b["locale"] = "fr" },
+		"http terms": func(b map[string]any) { b["terms_url"] = "http://acme.test/terms" },
 	} {
 		payload := exportBody(t, doExport(t, env, tn.ID, tok))
 		payload["slug"] = "acme-bad"

@@ -1,7 +1,7 @@
 {{define "content" -}}
 <div class="mb-8">
-<h1>Abmelden?</h1>
-<p class="mt-2 text-muted break-words">{{if .Email}}Du bist als <strong class="font-semibold text-text">{{.Email}}</strong> angemeldet. {{end}}Du wirst von allen Apps abgemeldet.</p>
+<h1>{{t "logout.question"}}</h1>
+<p class="mt-2 text-muted break-words">{{if .Email}}{{t "logout.signed_in_as"}} <strong class="font-semibold text-text">{{.Email}}</strong>{{t "logout.signed_in_end"}} {{end}}{{t "logout.all"}}</p>
 </div>
 <form method="POST" action="{{.Action}}">
 {{if .Error}}<p class="error">{{.Error}}</p>{{end -}}
@@ -9,6 +9,6 @@
 <input type="hidden" name="{{.Name}}" value="{{.Value}}">
 {{- end}}
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-<button type="submit" class="btn-primary">Abmelden</button>
+<button type="submit" class="btn-primary">{{t "sign_out"}}</button>
 </form>
 {{- end}}

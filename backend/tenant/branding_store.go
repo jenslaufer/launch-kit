@@ -19,6 +19,8 @@ var BrandingMigrations = []string{
 	"ALTER TABLE tenants ADD COLUMN brand_imprint_url TEXT NOT NULL DEFAULT ''",
 	"ALTER TABLE tenants ADD COLUMN brand_privacy_url TEXT NOT NULL DEFAULT ''",
 	"ALTER TABLE tenants ADD COLUMN brand_version INTEGER NOT NULL DEFAULT 0",
+	"ALTER TABLE tenants ADD COLUMN brand_terms_url TEXT NOT NULL DEFAULT ''",
+	"ALTER TABLE tenants ADD COLUMN brand_locale TEXT NOT NULL DEFAULT ''",
 }
 
 var errTenantNotFound = errors.New("tenant not found")
@@ -28,9 +30,9 @@ var errTenantNotFound = errors.New("tenant not found")
 func (s *Store) GetBranding(tenantID string) (branding.Branding, error) {
 	var b branding.Branding
 	var theme string
-	err := s.db.QueryRow(`SELECT name, brand_app_name, brand_theme, brand_logo IS NOT NULL, brand_logo_type, brand_imprint_url, brand_privacy_url, brand_version
+	err := s.db.QueryRow(`SELECT name, brand_app_name, brand_theme, brand_logo IS NOT NULL, brand_logo_type, brand_imprint_url, brand_privacy_url, brand_terms_url, brand_locale, brand_version
 		FROM tenants WHERE id = ?`, tenantID).
-		Scan(&b.TenantName, &b.AppName, &theme, &b.HasLogo, &b.LogoType, &b.ImprintURL, &b.PrivacyURL, &b.Version)
+		Scan(&b.TenantName, &b.AppName, &theme, &b.HasLogo, &b.LogoType, &b.ImprintURL, &b.PrivacyURL, &b.TermsURL, &b.Locale, &b.Version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, errTenantNotFound
 	}
@@ -54,8 +56,8 @@ func (s *Store) UpdateBranding(tenantID string, set branding.Settings) (int, err
 	if err != nil {
 		return 0, err
 	}
-	return s.bump(`UPDATE tenants SET brand_app_name = ?, brand_theme = ?, brand_imprint_url = ?, brand_privacy_url = ?, brand_version = brand_version + 1
-		WHERE id = ? RETURNING brand_version`, set.AppName, string(raw), set.ImprintURL, set.PrivacyURL, tenantID)
+	return s.bump(`UPDATE tenants SET brand_app_name = ?, brand_theme = ?, brand_imprint_url = ?, brand_privacy_url = ?, brand_terms_url = ?, brand_locale = ?,
+		brand_version = brand_version + 1 WHERE id = ? RETURNING brand_version`, set.AppName, string(raw), set.ImprintURL, set.PrivacyURL, set.TermsURL, set.Locale, tenantID)
 }
 
 // SetLogo stores a checked logo and returns the new version.

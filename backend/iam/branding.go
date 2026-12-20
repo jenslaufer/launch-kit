@@ -50,21 +50,17 @@ func currentBranding(r *http.Request) (b branding.Branding, ok bool, err error) 
 
 // brandView is what the layout renders around a page.
 type brandView struct {
-	AppName, LogoURL, ThemeURL, ImprintURL, PrivacyURL string
+	AppName, LogoURL, ThemeURL, ImprintURL, PrivacyURL, TermsURL string
 }
 
 const defaultAppName = "launch-kit"
 
 func brandFor(r *http.Request) brandView {
-	b, ok, _ := currentBranding(r)
-	if !ok {
-		return brandView{AppName: defaultAppName}
-	}
-	return viewFor(r, b)
+	return authCtxFor(r).brand
 }
 
 func viewFor(r *http.Request, b branding.Branding) brandView {
-	v := brandView{AppName: b.DisplayName(), ImprintURL: b.ImprintURL, PrivacyURL: b.PrivacyURL}
+	v := brandView{AppName: b.DisplayName(), ImprintURL: b.ImprintURL, PrivacyURL: b.PrivacyURL, TermsURL: b.TermsURL}
 	if v.AppName == "" {
 		v.AppName = defaultAppName
 	}
@@ -88,8 +84,9 @@ func viewFor(r *http.Request, b branding.Branding) brandView {
 func RenderBrandingPreview(w http.ResponseWriter, r *http.Request, b branding.Branding) {
 	view := viewFor(r, b)
 	view.ThemeURL = ""
-	page := loginPageData{Title: "Anmelden", Heading: "Anmelden", ClientName: "Beispiel-App", Email: "jana@beispiel.de", ForgotURL: "#"}
-	renderLayout(w, http.StatusOK, layoutData{Title: page.Title, Brand: view, Page: page, InlineThemeCSS: template.CSS(branding.ThemeCSS(b.Theme))})
+	t := textsFor(b.Lang())
+	page := loginPageData{Title: t.get("sign_in"), Heading: t.get("sign_in"), ClientName: t.get("preview.client"), Email: t.get("preview.email"), ForgotURL: "#"}
+	renderLayout(w, http.StatusOK, layoutData{Title: page.Title, Lang: b.Lang(), Brand: view, Page: page, InlineThemeCSS: template.CSS(branding.ThemeCSS(b.Theme))})
 }
 
 // ServeThemeCSS serves the tenant's generated theme.css (empty without a

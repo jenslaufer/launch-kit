@@ -1,0 +1,178 @@
+package iam
+
+import "log"
+
+// texts is the string table of one language for the hosted auth pages and
+// auth mails. Templates read it through the "t" function, handlers through
+// authCtx.t.
+type texts map[string]string
+
+// get returns the text of key; an unknown key shows as itself, so a typo is
+// visible instead of an empty heading.
+func (t texts) get(key string) string {
+	if key == "" {
+		return ""
+	}
+	if s, ok := t[key]; ok {
+		return s
+	}
+	log.Printf("[iam.locale] missing text %q", key)
+	return key
+}
+
+// textsFor returns the table of lang: English for "en", else German.
+func textsFor(lang string) texts {
+	if lang == "en" {
+		return authTexts["en"]
+	}
+	return authTexts["de"]
+}
+
+// pageLang maps a language to the template set: "en" or "de".
+func pageLang(lang string) string {
+	if lang == "en" {
+		return "en"
+	}
+	return "de"
+}
+
+// authTexts holds every user-facing string of the hosted auth flows. Both
+// languages carry the same keys (a test checks).
+var authTexts = map[string]texts{
+	"de": {
+		// layout
+		"imprint": "Impressum", "privacy": "Datenschutz", "terms": "Nutzungsbedingungen",
+		"show_password": "Passwort anzeigen", "show_confirm": "Passwortbestätigung anzeigen",
+		// shared form parts
+		"email": "E-Mail", "name": "Name", "password": "Passwort", "confirm_password": "Passwort bestätigen",
+		"continue_to": "weiter zu", "retry": "Erneut versuchen", "back_to_login": "Zurück zur Anmeldung",
+		"try_again_moment": "Bitte versuche es in einem Moment erneut.",
+		// login
+		"sign_in": "Anmelden", "or": "oder", "google": "Mit Google anmelden", "forgot_link": "Passwort vergessen?",
+		"no_account": "Noch kein Konto?", "create_account": "Konto erstellen",
+		"login.expired": "Die Anmeldung ist abgelaufen. Bitte versuche es erneut.",
+		"login.wrong":   "E-Mail oder Passwort ist falsch.",
+		"login.blocked": "Anmeldung nicht möglich", "login.failed": "Anmeldung fehlgeschlagen",
+		"login.bad_link":  "Dieser Anmeldelink ist ungültig. Bitte starte die Anmeldung in der App neu.",
+		"login.too_large": "Die Anfrage ist zu groß. Bitte starte die Anmeldung in der App neu.",
+		// password rules
+		"pw.mismatch": "Passwörter stimmen nicht überein",
+		"pw.short":    "Passwort zu kurz", "pw.short_body": "Das Passwort muss mindestens 8 Zeichen lang sein.",
+		"pw.long": "Passwort zu lang", "pw.long_body": "Das Passwort darf höchstens 72 Byte lang sein.",
+		// activate
+		"activate.title": "Konto aktivieren", "activate.submit": "Aktivieren",
+		"activate.invalid": "Ungültiger oder abgelaufener Einladungslink.",
+		"activate.done":    "Konto aktiviert", "activate.done_body": "Dein Konto wurde erstellt. Du kannst dich jetzt anmelden.",
+		// forgot and reset
+		"forgot.title": "Passwort vergessen", "send_link": "Link senden",
+		"forgot.intro": "Gib deine E-Mail-Adresse ein. Wir senden dir einen Link, mit dem du ein neues Passwort setzt.",
+		"forgot.sent":  "E-Mail unterwegs", "check_inbox": "Postfach prüfen",
+		"forgot.sent_body": "Falls ein Konto existiert, ist eine E-Mail unterwegs.",
+		"reset.title":      "Passwort zurücksetzen", "reset.new_password": "Neues Passwort",
+		"reset.invalid": "Ungültiger oder abgelaufener Link zum Zurücksetzen.",
+		"reset.done":    "Passwort zurückgesetzt", "reset.done_body": "Dein Passwort wurde zurückgesetzt. Du kannst dich jetzt anmelden.",
+		// sign-up
+		"continue": "Weiter", "have_account": "Schon ein Konto?",
+		"signup.hint":    "Wir schicken dir einen Link. Damit bestätigst du deine Adresse und legst dein Passwort fest.",
+		"signup.blocked": "Registrierung nicht möglich", "signup.failed": "Registrierung fehlgeschlagen",
+		"signup.closed":    "Für diese App ist keine Registrierung möglich.",
+		"signup.sent_body": "Wir haben dir eine E-Mail geschickt. Bestätige darin deine Adresse, dann legst du dein Passwort fest.",
+		"signup.bad_email": "Bitte gib eine gültige E-Mail-Adresse ein.",
+		"signup.bad_name":  "Bitte gib deinen Namen ein (höchstens 200 Zeichen).",
+		"verify.title":     "Passwort festlegen",
+		"verify.invalid":   "Ungültiger oder abgelaufener Bestätigungslink.", "verify.invalid_body": "Starte die Registrierung bitte erneut.",
+		"verify.too_large": "Die Anfrage ist zu groß. Bitte öffne den Link aus der E-Mail erneut.",
+		"verify.expired":   "Sitzung abgelaufen", "verify.reopen": "Bitte öffne den Link aus der E-Mail erneut.",
+		"verify.exists": "Konto existiert bereits", "verify.exists_body": "Für diese E-Mail-Adresse gibt es schon ein Konto. Melde dich damit an.",
+		"verify.done": "Konto erstellt", "verify.done_body": "Dein Konto ist bereit. Du kannst dich jetzt anmelden.",
+		"verify.done_login": "Dein Konto ist bereit. Bitte melde dich an.",
+		// logout
+		"sign_out": "Abmelden", "logout.question": "Abmelden?",
+		"logout.signed_in_as": "Du bist als", "logout.signed_in_end": " angemeldet.",
+		"logout.all":     "Du wirst von allen Apps abgemeldet.",
+		"logout.blocked": "Abmelden nicht möglich", "logout.bad_request": "Die Anfrage ist ungültig.",
+		"logout.bad_link": "Dieser Abmeldelink ist ungültig. Bitte melde dich in der App ab.",
+		"logout.done":     "Abgemeldet", "logout.done_body": "Du bist jetzt von allen Apps abgemeldet.",
+		"logout.expired": "Die Abmeldung ist abgelaufen. Bitte versuche es erneut.",
+		"logout.failed":  "Abmelden fehlgeschlagen", "try_again_later": "Bitte versuche es später erneut.",
+		"rate.heading": "Bitte kurz warten", "rate.body": "Zu viele Versuche. Bitte in einer Minute erneut versuchen.",
+		// branding preview sample data
+		"preview.client": "Beispiel-App", "preview.email": "jana@beispiel.de",
+		// mails: the body is a format string with the link as its only verb
+		"mail.verify.subject": "Bestätige deine E-Mail-Adresse",
+		"mail.verify.body": `<!DOCTYPE html><html><body>
+<p>Bestätige deine E-Mail-Adresse und lege dein Passwort fest:</p>
+<p><a href="%s">Konto erstellen</a></p>
+<p>Der Link ist 24 Stunden gültig. Wenn du dich nicht registriert hast, ignoriere diese E-Mail.</p>
+</body></html>`,
+		"mail.known.subject": "Du hast bereits ein Konto",
+		"mail.known.body": `<!DOCTYPE html><html><body>
+<p>Für diese E-Mail-Adresse gibt es bereits ein Konto. Falls du dein Passwort nicht mehr weißt, setze es hier zurück:</p>
+<p><a href="%s">Passwort zurücksetzen</a></p>
+<p>Wenn du das nicht warst, ignoriere diese E-Mail.</p>
+</body></html>`,
+	},
+	"en": {
+		"imprint": "Imprint", "privacy": "Privacy", "terms": "Terms",
+		"show_password": "Show password", "show_confirm": "Show password confirmation",
+		"email": "Email", "name": "Name", "password": "Password", "confirm_password": "Confirm password",
+		"continue_to": "continue to", "retry": "Try again", "back_to_login": "Back to sign-in",
+		"try_again_moment": "Please try again in a moment.",
+		"sign_in":          "Sign in", "or": "or", "google": "Sign in with Google", "forgot_link": "Forgot password?",
+		"no_account": "No account yet?", "create_account": "Create account",
+		"login.expired": "Your sign-in has expired. Please try again.",
+		"login.wrong":   "Email or password is incorrect.",
+		"login.blocked": "Sign-in not possible", "login.failed": "Sign-in failed",
+		"login.bad_link":  "This sign-in link is invalid. Please start the sign-in again in the app.",
+		"login.too_large": "The request is too large. Please start the sign-in again in the app.",
+		"pw.mismatch":     "Passwords do not match",
+		"pw.short":        "Password too short", "pw.short_body": "The password must be at least 8 characters long.",
+		"pw.long": "Password too long", "pw.long_body": "The password must not exceed 72 bytes.",
+		"activate.title": "Activate account", "activate.submit": "Activate",
+		"activate.invalid": "Invalid or expired invitation link.",
+		"activate.done":    "Account activated", "activate.done_body": "Your account has been created. You can sign in now.",
+		"forgot.title": "Forgot password", "send_link": "Send link",
+		"forgot.intro": "Enter your email address. We will send you a link to set a new password.",
+		"forgot.sent":  "Email on its way", "check_inbox": "Check your inbox",
+		"forgot.sent_body": "If an account exists, an email is on its way.",
+		"reset.title":      "Reset password", "reset.new_password": "New password",
+		"reset.invalid": "Invalid or expired reset link.",
+		"reset.done":    "Password reset", "reset.done_body": "Your password has been reset. You can sign in now.",
+		"continue": "Continue", "have_account": "Already have an account?",
+		"signup.hint":    "We will send you a link to confirm your address and set your password.",
+		"signup.blocked": "Sign-up not possible", "signup.failed": "Sign-up failed",
+		"signup.closed":    "This app does not accept sign-ups.",
+		"signup.sent_body": "We have sent you an email. Confirm your address there, then set your password.",
+		"signup.bad_email": "Please enter a valid email address.",
+		"signup.bad_name":  "Please enter your name (at most 200 characters).",
+		"verify.title":     "Set password",
+		"verify.invalid":   "Invalid or expired confirmation link.", "verify.invalid_body": "Please start the sign-up again.",
+		"verify.too_large": "The request is too large. Please open the link from the email again.",
+		"verify.expired":   "Session expired", "verify.reopen": "Please open the link from the email again.",
+		"verify.exists": "Account already exists", "verify.exists_body": "An account already exists for this email address. Sign in with it.",
+		"verify.done": "Account created", "verify.done_body": "Your account is ready. You can sign in now.",
+		"verify.done_login": "Your account is ready. Please sign in.",
+		"sign_out":          "Sign out", "logout.question": "Sign out?",
+		"logout.signed_in_as": "You are signed in as", "logout.signed_in_end": ".",
+		"logout.all":     "You will be signed out of all apps.",
+		"logout.blocked": "Sign-out not possible", "logout.bad_request": "The request is invalid.",
+		"logout.bad_link": "This sign-out link is invalid. Please sign out in the app.",
+		"logout.done":     "Signed out", "logout.done_body": "You are now signed out of all apps.",
+		"logout.expired": "Your sign-out has expired. Please try again.",
+		"logout.failed":  "Sign-out failed", "try_again_later": "Please try again later.",
+		"rate.heading": "Please wait a moment", "rate.body": "Too many attempts. Please try again in a minute.",
+		"preview.client": "Example App", "preview.email": "jane@example.com",
+		"mail.verify.subject": "Confirm your email address",
+		"mail.verify.body": `<!DOCTYPE html><html><body>
+<p>Confirm your email address and set your password:</p>
+<p><a href="%s">Create account</a></p>
+<p>The link is valid for 24 hours. If you did not sign up, ignore this email.</p>
+</body></html>`,
+		"mail.known.subject": "You already have an account",
+		"mail.known.body": `<!DOCTYPE html><html><body>
+<p>An account already exists for this email address. If you forgot your password, reset it here:</p>
+<p><a href="%s">Reset password</a></p>
+<p>If this was not you, ignore this email.</p>
+</body></html>`,
+	},
+}

@@ -92,12 +92,13 @@ The hosted pages (login, sign-up, reset) show app name, logo, theme and legal li
 node tools/launch-kit-admin.mjs getBranding --param slug=<slug>
 ```
 
-`updateBranding` replaces every field: start from the `getBranding` output, change what the human asks, send all of `app_name` (max 60, empty = tenant name), `theme`, `imprint_url`, `privacy_url` (`https://` or empty):
+`updateBranding` replaces every field: start from the `getBranding` output, change what the human asks, send all of `app_name` (max 60, empty = tenant name), `theme`, `imprint_url`, `privacy_url`, `terms_url` (`https://` or empty; terms show on the sign-up page and in the footer) and `locale` (`de` or `en`, empty = `de`; the language of the hosted pages and auth mails):
 
 ```sh
 node tools/launch-kit-admin.mjs updateBranding --param slug=<slug> --json '{"app_name":"Acme",
   "theme":{"primary":"#0f6b5c","bg":"#ffffff","text":"#111827","radius":"8px","font-sans":"Inter"},
-  "imprint_url":"https://acme.example/imprint","privacy_url":"https://acme.example/privacy"}'
+  "imprint_url":"https://acme.example/imprint","privacy_url":"https://acme.example/privacy",
+  "terms_url":"https://acme.example/terms","locale":"en"}'
 ```
 
 Theme roles: `primary`, `primary-hover`, `bg`, `surface`, `text`, `muted`, `border`, `danger` (hex, `rgb()`, `hsl()`, `oklch()`), `radius` (`px`/`rem`), `font-sans`, `font-display` (`Inter`, `Nunito`, `Space Grotesk`, `IBM Plex Sans`, `Barlow`; `Barlow Condensed` for `font-display`). Invalid values answer 400 with `fields`; read `warnings` in the answer.

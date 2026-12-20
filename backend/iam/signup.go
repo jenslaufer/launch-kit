@@ -179,38 +179,38 @@ func (h *Handler) registrationOpen(r *http.Request) (bool, error) {
 	return h.Registration.IsRegistrationEnabled(tenantctx.FromContext(r.Context()))
 }
 
-// signupAllowed answers a browser with a German page and returns false when
-// the tenant takes no sign-ups.
+// signupAllowed answers a browser with a page and returns false when the
+// tenant takes no sign-ups.
 func (h *Handler) signupAllowed(w http.ResponseWriter, r *http.Request) bool {
 	ok, err := h.registrationOpen(r)
 	if err != nil {
 		log.Printf("[iam.signup] registration policy tenant=%s: %v", tenantctx.FromContext(r.Context()), err)
-		RenderMessage(w, r, http.StatusInternalServerError, "Registrierung nicht möglich",
-			"Bitte versuche es in einem Moment erneut.")
+		authCtxFor(r).message(w, http.StatusInternalServerError, "signup.blocked", "try_again_moment")
 		return false
 	}
 	if !ok {
-		RenderMessage(w, r, http.StatusForbidden, "Registrierung nicht möglich",
-			"Für diese App ist keine Registrierung möglich.")
+		authCtxFor(r).message(w, http.StatusForbidden, "signup.blocked", "signup.closed")
 		return false
 	}
 	return true
 }
 
 // signupPage builds the sign-up form for the authorize query of r.
-func (h *Handler) signupPage(r *http.Request) signupPageData {
+func (h *Handler) signupPage(r *http.Request, c authCtx) signupPageData {
 	return signupPageData{
-		Title:      "Konto erstellen",
-		Heading:    "Konto erstellen",
+		Title:      c.t.get("create_account"),
+		Heading:    c.t.get("create_account"),
 		ClientName: h.clientName(r, r.URL.Query()),
 		LoginURL:   h.appLoginURL(r),
+		TermsURL:   c.brand.TermsURL,
 	}
 }
 
 // SignupPage renders GET /register.
 func (h *Handler) SignupPage(w http.ResponseWriter, r *http.Request) {
 	if h.signupAllowed(w, r) {
-		renderAuthPage(w, r, http.StatusOK, h.signupPage(r))
+		c := authCtxFor(r)
+		c.render(w, http.StatusOK, h.signupPage(r, c))
 	}
 }
 
@@ -232,29 +232,31 @@ func (h *Handler) SignupForm(w http.ResponseWriter, r *http.Request) {
 	// No trimming needed: EmailRegex rejects whitespace.
 	email := form.Get("email")
 	name := strings.TrimSpace(form.Get("name"))
+	c := authCtxFor(r)
 	if msg := signupInputError(email, name); msg != "" {
-		page := h.signupPage(r)
-		page.Error, page.Email, page.Name = msg, email, name
-		renderAuthPage(w, r, http.StatusBadRequest, page)
+		page := h.signupPage(r, c)
+		page.Error, page.Email, page.Name = c.t.get(msg), email, name
+		c.render(w, http.StatusBadRequest, page)
 		return
 	}
 
 	start := time.Now()
-	h.sendSignupMail(r, email, name)
+	h.sendSignupMail(r, c.t, email, name)
 	padResponse(start)
-	renderAuthPage(w, r, http.StatusOK, messagePageData{
-		Title:   "Postfach prüfen",
-		Heading: "Postfach prüfen",
-		Body:    "Wir haben dir eine E-Mail geschickt. Bestätige darin deine Adresse, dann legst du dein Passwort fest.",
+	c.render(w, http.StatusOK, messagePageData{
+		Title:   c.t.get("check_inbox"),
+		Heading: c.t.get("check_inbox"),
+		Body:    c.t.get("signup.sent_body"),
 	})
 }
 
+// signupInputError returns the text key of the first invalid field, or "".
 func signupInputError(email, name string) string {
 	if len(email) > 254 || !EmailRegex.MatchString(email) {
-		return "Bitte gib eine gültige E-Mail-Adresse ein."
+		return "signup.bad_email"
 	}
 	if name == "" || len(name) > maxSignupName {
-		return "Bitte gib deinen Namen ein (höchstens 200 Zeichen)."
+		return "signup.bad_name"
 	}
 	return ""
 }
@@ -269,8 +271,9 @@ func padResponse(start time.Time) {
 }
 
 // sendSignupMail mails the verify link, or for a known email the reset hint.
-// Failures are logged only: the answer must not differ.
-func (h *Handler) sendSignupMail(r *http.Request, email, name string) {
+// Failures are logged only: the answer must not differ. t is the tenant's
+// language.
+func (h *Handler) sendSignupMail(r *http.Request, t texts, email, name string) {
 	store := h.tenantStore(r)
 	tenantID := tenantctx.FromContext(r.Context())
 	// Links carry the authorize query only for a real client of this tenant,
@@ -297,12 +300,8 @@ func (h *Handler) sendSignupMail(r *http.Request, email, name string) {
 		if !ok {
 			return
 		}
-		subject = "Du hast bereits ein Konto"
-		body = fmt.Sprintf(`<!DOCTYPE html><html><body>
-<p>Für diese E-Mail-Adresse gibt es bereits ein Konto. Falls du dein Passwort nicht mehr weißt, setze es hier zurück:</p>
-<p><a href="%s">Passwort zurücksetzen</a></p>
-<p>Wenn du das nicht warst, ignoriere diese E-Mail.</p>
-</body></html>`, html.EscapeString(withQuery(h.tenantAuthBase(r)+"/forgot-password")))
+		subject = t.get("mail.known.subject")
+		body = fmt.Sprintf(t.get("mail.known.body"), html.EscapeString(withQuery(h.tenantAuthBase(r)+"/forgot-password")))
 	} else {
 		recent, err := store.SignupMailRecent(email)
 		if err != nil {
@@ -317,12 +316,8 @@ func (h *Handler) sendSignupMail(r *http.Request, email, name string) {
 			log.Printf("[iam.signup] create token tenant=%q: %v", tenantID, err)
 			return
 		}
-		subject = "Bestätige deine E-Mail-Adresse"
-		body = fmt.Sprintf(`<!DOCTYPE html><html><body>
-<p>Bestätige deine E-Mail-Adresse und lege dein Passwort fest:</p>
-<p><a href="%s">Konto erstellen</a></p>
-<p>Der Link ist 24 Stunden gültig. Wenn du dich nicht registriert hast, ignoriere diese E-Mail.</p>
-</body></html>`, html.EscapeString(withQuery(h.tenantAuthBase(r)+"/verify-email/"+token)))
+		subject = t.get("mail.verify.subject")
+		body = fmt.Sprintf(t.get("mail.verify.body"), html.EscapeString(withQuery(h.tenantAuthBase(r)+"/verify-email/"+token)))
 	}
 
 	if h.Mailer == nil {
@@ -359,10 +354,7 @@ func (h *Handler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	store := h.tenantStore(r)
 	invalid := func() {
-		renderAuthPage(w, r, http.StatusNotFound, messagePageData{
-			Heading: "Ungültiger oder abgelaufener Bestätigungslink.",
-			Body:    "Starte die Registrierung bitte erneut.",
-		})
+		authCtxFor(r).message(w, http.StatusNotFound, "verify.invalid", "verify.invalid_body")
 	}
 
 	if r.Method == http.MethodGet {
@@ -371,14 +363,15 @@ func (h *Handler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 			invalid()
 			return
 		}
-		renderAuthPage(w, r, http.StatusOK, passwordFormData{
-			Title:         "Passwort festlegen",
-			Heading:       "Passwort festlegen",
+		c := authCtxFor(r)
+		c.render(w, http.StatusOK, passwordFormData{
+			Title:         c.t.get("verify.title"),
+			Heading:       c.t.get("verify.title"),
 			Email:         email,
 			NameField:     true,
 			Name:          name,
-			PasswordLabel: "Passwort",
-			SubmitLabel:   "Konto erstellen",
+			PasswordLabel: c.t.get("password"),
+			SubmitLabel:   c.t.get("create_account"),
 			CSRF:          loginCSRFToken(w, r, tenantctx.SlugFromContext(r.Context())),
 		})
 		return
@@ -392,8 +385,7 @@ func (h *Handler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			RenderMessage(w, r, http.StatusRequestEntityTooLarge, "Registrierung nicht möglich",
-				"Die Anfrage ist zu groß. Bitte öffne den Link aus der E-Mail erneut.")
+			authCtxFor(r).message(w, http.StatusRequestEntityTooLarge, "signup.blocked", "verify.too_large")
 			return
 		}
 		WriteError(w, http.StatusBadRequest, "invalid_request", "invalid form data")
@@ -402,9 +394,10 @@ func (h *Handler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 	// Login CSRF (#352): the POST signs the browser in, so another site must
 	// not post a token of its own account from the victim's browser.
 	if !validLoginCSRF(r) {
-		renderAuthPage(w, r, http.StatusForbidden, messagePageData{
-			Heading:  "Sitzung abgelaufen",
-			Body:     "Bitte öffne den Link aus der E-Mail erneut.",
+		c := authCtxFor(r)
+		c.render(w, http.StatusForbidden, messagePageData{
+			Heading:  c.t.get("verify.expired"),
+			Body:     c.t.get("verify.reopen"),
 			RetryURL: withAuthorizeQuery(h.tenantAuthBase(r)+r.URL.Path, r.URL.Query()),
 		})
 		return
@@ -420,8 +413,9 @@ func (h *Handler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 	if _, sent := r.PostForm["name"]; sent {
 		name = strings.TrimSpace(r.PostFormValue("name"))
 		if name == "" || len(name) > maxSignupName {
-			renderAuthPage(w, r, http.StatusBadRequest, messagePageData{
-				Heading:  "Bitte gib deinen Namen ein (höchstens 200 Zeichen).",
+			c := authCtxFor(r)
+			c.render(w, http.StatusBadRequest, messagePageData{
+				Heading:  c.t.get("signup.bad_name"),
 				RetryURL: withAuthorizeQuery(h.tenantAuthBase(r)+r.URL.Path, r.URL.Query()),
 			})
 			return
@@ -430,10 +424,11 @@ func (h *Handler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 	user, err := store.ConsumeSignupToken(token, password, name)
 	switch {
 	case errors.Is(err, ErrDuplicate):
-		renderAuthPage(w, r, http.StatusConflict, messagePageData{
-			Title:    "Konto existiert bereits",
-			Heading:  "Konto existiert bereits",
-			Body:     "Für diese E-Mail-Adresse gibt es schon ein Konto. Melde dich damit an.",
+		c := authCtxFor(r)
+		c.render(w, http.StatusConflict, messagePageData{
+			Title:    c.t.get("verify.exists"),
+			Heading:  c.t.get("verify.exists"),
+			Body:     c.t.get("verify.exists_body"),
 			LoginURL: h.appLoginURL(r),
 		})
 		return
@@ -442,8 +437,7 @@ func (h *Handler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		log.Printf("[iam.signup] create user tenant=%q: %v", store.TenantID(), err)
-		RenderMessage(w, r, http.StatusInternalServerError, "Registrierung fehlgeschlagen",
-			"Bitte versuche es in einem Moment erneut.")
+		authCtxFor(r).message(w, http.StatusInternalServerError, "signup.failed", "try_again_moment")
 		return
 	}
 	h.recordAuthorizeAudit(store, audit.Entry{
@@ -453,20 +447,22 @@ func (h *Handler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 
 	q := r.URL.Query()
 	if desc, err := validateAuthorize(store, q); err != nil || desc != "" || q.Get("response_type") != "code" {
-		renderAuthPage(w, r, http.StatusOK, messagePageData{
-			Title:   "Konto erstellt",
-			Heading: "Konto erstellt",
-			Body:    "Dein Konto ist bereit. Du kannst dich jetzt anmelden.",
+		c := authCtxFor(r)
+		c.render(w, http.StatusOK, messagePageData{
+			Title:   c.t.get("verify.done"),
+			Heading: c.t.get("verify.done"),
+			Body:    c.t.get("verify.done_body"),
 		})
 		return
 	}
 	authTime := time.Now().Unix()
 	sid := startSession(w, r, store, tenantctx.SlugFromContext(r.Context()), user.ID, authTime, h.SessionTTL)
 	if sid == "" {
-		renderAuthPage(w, r, http.StatusOK, messagePageData{
-			Title:    "Konto erstellt",
-			Heading:  "Konto erstellt",
-			Body:     "Dein Konto ist bereit. Bitte melde dich an.",
+		c := authCtxFor(r)
+		c.render(w, http.StatusOK, messagePageData{
+			Title:    c.t.get("verify.done"),
+			Heading:  c.t.get("verify.done"),
+			Body:     c.t.get("verify.done_login"),
 			LoginURL: h.appLoginURL(r),
 		})
 		return

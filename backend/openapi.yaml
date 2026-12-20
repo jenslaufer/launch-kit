@@ -4069,6 +4069,8 @@ components:
         theme: {$ref: '#/components/schemas/Theme'}
         imprint_url: {type: string, description: '`https://` or empty.'}
         privacy_url: {type: string, description: '`https://` or empty.'}
+        terms_url: {type: string, description: '`https://` or empty. Linked on the sign-up page and in the footer.'}
+        locale: {type: string, enum: ['', de, en], description: 'Language of the hosted auth pages and auth mails. Empty means `de`.'}
     Branding:
       allOf:
         - $ref: '#/components/schemas/BrandingSettings'
@@ -4077,7 +4079,7 @@ components:
             logo_url: {type: string, description: 'Empty without a logo.'}
             version: {type: integer, description: 'Grows with every change.'}
             warnings: {type: array, items: {type: string}, description: 'Only after PUT.'}
-      example: {app_name: Kanban, theme: {primary: '#0f6b5c', font-sans: Inter}, imprint_url: 'https://example.com/impressum', privacy_url: '', logo_url: '/t/kanban/auth/logo?v=3', version: 3}
+      example: {app_name: Kanban, theme: {primary: '#0f6b5c', font-sans: Inter}, imprint_url: 'https://example.com/impressum', privacy_url: '', terms_url: '', locale: en, logo_url: '/t/kanban/auth/logo?v=3', version: 3}
 
     # ---- marketing
     Attributes:
@@ -4439,6 +4441,8 @@ components:
             theme: {$ref: '#/components/schemas/Theme'}
             imprint_url: {type: string}
             privacy_url: {type: string}
+            terms_url: {type: string}
+            locale: {type: string, enum: ['', de, en]}
             logo_base64: {type: string}
             logo_type: {type: string}
       example:
