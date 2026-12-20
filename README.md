@@ -105,6 +105,14 @@ Set up Launch Kit for production on this server. Use the launch-kit-setup skill 
 
 The skills in `.agents/skills/` (Claude Code reads them via the `.claude/skills` symlink) then cover the rest: `launch-kit-tenant` (tenants, SMTP, branding), `launch-kit-app` (OIDC clients for your apps), `launch-kit-leads` (opt-in forms, segments, contacts), `launch-kit-mail` (mails, campaigns, flows) and `launch-kit-ops` (backup, update, key rotation, export). They call `tools/launch-kit-admin.mjs`, which logs in with the admin credentials in `.env.agent` (mode 600, git-ignored, from `.env.agent.example`). Deletes, sends and changes that can lock people out ask you first. See [AGENTS.md](AGENTS.md).
 
+To use the skills outside a clone, for example to manage tenants of a running instance from any project, install them as a Claude Code plugin:
+
+```text
+/plugin install launch-kit --marketplace jenslaufer/launch-kit
+```
+
+On Claude Code before 2.1.275: `/plugin marketplace add jenslaufer/launch-kit`, then `/plugin install launch-kit@launch-kit`. The plugin brings the admin tool along; `.env.agent` stays in your working directory. Setting up a new instance still needs a clone. Inside a clone, Claude Code lists the skills twice (project and plugin); either copy works.
+
 ## Configuration
 
 All environment variables are documented in [.env.example](.env.example). Key settings:
