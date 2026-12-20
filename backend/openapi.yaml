@@ -3306,6 +3306,20 @@ paths:
                   status: {type: string, const: ok}
                   commit: {type: string, examples: [4695f1a]}
 
+  /llms.txt:
+    get:
+      operationId: llmsTxt
+      tags: [platform]
+      summary: Agent entry point (llmstxt.org)
+      description: Markdown index for coding agents, with links built from `ISSUER_URL`, not the request Host. GET and HEAD only, else 405 `text/plain`.
+      security: []
+      responses:
+        '200':
+          description: The index.
+          content:
+            text/plain:
+              schema: {type: string}
+
   /platform/openapi.yaml:
     get:
       operationId: openapi

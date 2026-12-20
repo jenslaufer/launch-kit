@@ -1,0 +1,28 @@
+# Launch Kit
+
+> Self-hosted auth and email marketing for your products: OIDC provider, hosted sign-in pages, contacts, segments and campaigns, multi-tenant. Open source (AGPL).
+
+## API
+
+- [OpenAPI spec](@ISSUER@/platform/openapi.yaml): every endpoint and schema.
+- [API reference](https://github.com/jenslaufer/launch-kit/blob/main/docs/api.md): routing, tokens, errors, rate limits.
+- OIDC discovery per tenant: `@ISSUER@/t/{slug}/auth/.well-known/openid-configuration`
+
+## How agents authenticate
+
+| Token | How it is obtained | What it reaches |
+|---|---|---|
+| Tenant service token | `client_credentials` grant of a confidential client that has `can_use_admin_api` | That tenant only: marketing admin, branding, `/events` |
+| Creator service token | Default-tenant client with `can_create_tenants` (claim `caps: ["tenant:create"]`) | `createTenant`, `importTenant`, `importTenantBatch`. Cannot list, read, update, export or delete tenants |
+| Admin user token | `POST /t/{slug}/auth/login` without `client_id` (`aud` = issuer), role `admin` | IAM admin (users, clients), and on the default tenant the platform list/get/update/delete/export |
+
+## Docs
+
+- [Deployment](https://github.com/jenslaufer/launch-kit/blob/main/docs/deployment.md): run and configure an instance.
+- [Integration guide](https://github.com/jenslaufer/launch-kit/blob/main/docs/integration.md): connect a product.
+- [AGENTS.md](https://github.com/jenslaufer/launch-kit/blob/main/AGENTS.md): rules for agents working with this service.
+
+## Operate with an agent
+
+- [Skills](https://github.com/jenslaufer/launch-kit/tree/main/.agents/skills/) in `.agents/skills/` cover provisioning and admin tasks.
+- Tools for the skills: [tools/](https://github.com/jenslaufer/launch-kit/tree/main/tools/).
