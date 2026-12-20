@@ -24,5 +24,5 @@
 
 ## Operate with an agent
 
-- [Skills](https://github.com/jenslaufer/launch-kit/tree/main/.agents/skills/) in `.agents/skills/` cover provisioning and admin tasks.
+- [Skills](https://github.com/jenslaufer/launch-kit/tree/main/skills/) in `skills/` cover provisioning and admin tasks.
 - Tools for the skills: [tools/](https://github.com/jenslaufer/launch-kit/tree/main/tools/).
