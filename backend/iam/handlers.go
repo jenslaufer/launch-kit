@@ -2175,18 +2175,16 @@ func (h *Handler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	if h.appLoginURL(r) != "" {
 		resetURL = withAuthorizeQuery(resetURL, r.URL.Query())
 	}
-	body := fmt.Sprintf(`<!DOCTYPE html><html><body>
-<p>Click the link below to reset your password:</p>
-<p><a href="%s">Reset password</a></p>
-<p>This link expires in 1 hour.</p>
-</body></html>`, html.EscapeString(resetURL))
+	t := authCtxFor(r).t
+	subject := t.get("mail.reset.subject")
+	body := fmt.Sprintf(t.get("mail.reset.body"), html.EscapeString(resetURL))
 
 	// Send asynchronously: SMTP latency must not depend on whether the user
 	// exists, or it leaks account existence despite the timing pad above.
 	tenantID := tenantctx.FromContext(r.Context())
 	mailer := h.Mailer
 	go func() {
-		if err := mailer(tenantID, email, "Reset your password", body); err != nil {
+		if err := mailer(tenantID, email, subject, body); err != nil {
 			log.Printf("[iam.forgot_password] reset mail send failed tenant=%q: %v", tenantID, err)
 		}
 	}()
