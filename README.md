@@ -70,7 +70,7 @@ put your own proxy in front of it and you must bind port 3000 to loopback and
 switch it to appending (see
 [TRUSTED_PROXIES](docs/deployment.md#trusted_proxies)).
 
-Without `SMTP_HOST`, mails are not sent: the log shows recipient and subject only.
+Without `SMTP_HOST`, mails are not sent: the log shows recipient, subject, headers and body length, not the content.
 Back up `SMTP_ENCRYPTION_KEY` and `KEY_ENCRYPTION_KEY`: without them, stored
 SMTP passwords and signing keys cannot be read.
 

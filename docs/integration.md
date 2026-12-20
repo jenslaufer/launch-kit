@@ -30,7 +30,7 @@ curl -X POST http://localhost:8080/t/my-app/auth/clients \
   -d '{"name": "My SPA", "public": true, "redirect_uris": ["http://localhost:4000/callback"]}'
 ```
 
-Save the returned `client_id`. A public client (SPA, mobile app) gets no secret and must use PKCE. A server backend registers without `"public": true`, stores the `client_secret` from this response (shown only once) and sends it at the token endpoint (`client_secret=...` or HTTP Basic).
+Save the returned `client_id`. A public client (SPA, mobile app) gets no secret and must use PKCE. A server backend registers without `"public": true`, stores the `client_secret` from this response (shown only once) and sends it at the token endpoint: `client_id` and `client_secret` both as form fields, or both via HTTP Basic (then without the form `client_id`).
 
 ### 2. Generate PKCE Challenge
 
@@ -94,7 +94,7 @@ curl -X POST http://localhost:8080/t/my-app/auth/token \
   -d "client_id=CLIENT_ID"
 ```
 
-`client_id` is required; a confidential client also sends its `client_secret`.
+`client_id` is required; a confidential client also sends its `client_secret` the same way as in step 4.
 
 ## Token Validation
 
@@ -382,7 +382,7 @@ curl http://localhost:8080/platform/admin/tenants/TENANT_ID/export \
   -H "Authorization: Bearer $PLATFORM_ADMIN_TOKEN"
 ```
 
-Returns the full tenant config (users, clients, segments, contacts, mails, draft campaigns). The default `mode=seed` leaves out passwords, client secrets and the SMTP password. `mode=migration` includes them, sealed with `SMTP_ENCRYPTION_KEY`: the target opens them only with the same key (current or `SMTP_ENCRYPTION_KEY_PREVIOUS`).
+Returns the tenant config. The default `mode=seed` holds users, clients, segments, contacts, mails and draft campaigns, without passwords, client secrets or the SMTP password. `mode=migration` adds every campaign with its status and recipients, the SMTP password, and the password and client-secret hashes, sealed with `SMTP_ENCRYPTION_KEY`: the target opens them only with the same key (current or `SMTP_ENCRYPTION_KEY_PREVIOUS`).
 
 ### Import to Another Instance
 
