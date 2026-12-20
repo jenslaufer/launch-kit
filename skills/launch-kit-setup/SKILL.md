@@ -11,7 +11,7 @@ Never print secrets. Generate them into the env file without echoing, or let the
 
 ## 1. Preflight
 
-- Ask the human: local test mode (step 2) or production (step 3)? Production runs on this machine or on a server the agent reaches with `ssh user@host`. Over ssh, run steps 3 to 6 on the server (`ssh user@host '<command>'`) and step 7 on the agent's machine. Every `ssh user@host` here stands for the human's own ssh command, with its key options or `~/.ssh/config` alias.
+- Ask the human: local test mode (step 2) or production (step 3)? Production runs on this machine or on a server the agent reaches with `ssh user@host`. Over ssh, run steps 3 to 6 on the server, inside its checkout (`ssh user@host 'cd /opt/launch-kit && <command>'`; the steps use paths relative to the clone's root) and step 7 on the agent's machine. Every `ssh user@host` here stands for the human's own ssh command, with its key options or `~/.ssh/config` alias.
 - On the machine that runs Launch Kit: `docker --version && docker compose version` (Compose v2) and `openssl version`, `git --version` and `curl --version` work. A server needs nothing else.
 - On the machine that runs `tools/launch-kit-admin.mjs` (step 7): `node --version` prints 22 or newer.
 
@@ -78,7 +78,7 @@ sed -i "s|^ADMIN_EMAIL=.*|ADMIN_EMAIL=<email>|" deploy/.env
 sed -i "s|^SMTP_HOST=.*|SMTP_HOST=<host>|" deploy/.env   # same for SMTP_PORT, SMTP_USER, SMTP_FROM, SMTP_FROM_NAME
 ```
 
-In a value, escape `&`, `|` and `\` with a backslash (`Acme \& Co`).
+If a value holds `&`, `|`, `\`, `$`, `` ` `` or `"`, use single quotes and escape `&`, `|` and `\` with a backslash: `sed -i 's|^SMTP_FROM_NAME=.*|SMTP_FROM_NAME=Acme \& Co|' deploy/.env`.
 
 Tell the human now: copy `SMTP_ENCRYPTION_KEY` and `KEY_ENCRYPTION_KEY` from `deploy/.env` into a secret store off this host, apart from the backups. Wait for their confirmation.
 
@@ -162,23 +162,20 @@ On the machine where the agent works, in the repo root:
 cp .env.agent.example .env.agent && chmod 600 .env.agent
 ```
 
-Set `LAUNCH_KIT_URL` (base URL, no trailing slash), `LAUNCH_KIT_TENANT` (`DEFAULT_TENANT`, normally `default`) and `LAUNCH_KIT_ADMIN_EMAIL` (`ADMIN_EMAIL`). Fill the existing lines with `sed -i "s|^KEY=.*|KEY=<value>|" .env.agent`; never append. The same holds later for `TENANT_ADMIN_PASSWORD` and `SMTP_PASSWORD`.
+Set `LAUNCH_KIT_URL` (base URL, no trailing slash), `LAUNCH_KIT_TENANT` (`DEFAULT_TENANT`, normally `default`) and `LAUNCH_KIT_ADMIN_EMAIL` (`ADMIN_EMAIL`). Fill the existing lines with `sed -i "s|^KEY=.*|KEY=<value>|" .env.agent`; never append. Passwords never go on a command line: the human types `TENANT_ADMIN_PASSWORD` and `SMTP_PASSWORD` into their existing lines themselves.
 
-The human copies `ADMIN_PASSWORD` from the server's env file into `LAUNCH_KIT_ADMIN_PASSWORD=` themselves. If the human allows it, copy it without printing it. Pick the source line:
-
-```sh
-grep '^ADMIN_PASSWORD=' .env                                                  # local test mode
-grep '^ADMIN_PASSWORD=' deploy/.env                                           # production, same machine
-ssh user@host "grep '^ADMIN_PASSWORD=' /opt/launch-kit/deploy/.env"           # production over ssh
-```
-
-and pipe it into this filter, which writes the value into the existing line and handles any character:
+The human copies `ADMIN_PASSWORD` from the server's env file into `LAUNCH_KIT_ADMIN_PASSWORD=` themselves. If the human allows it, copy it without printing it: define the filter, then run the one pipeline that fits, in the same shell call. The filter writes the value into the existing line and handles any character.
 
 ```sh
-<source line> | cut -d= -f2- | node -e '
+fill_admin_pw() { cut -d= -f2- | node -e '
 const fs = require("fs"), f = ".env.agent", v = fs.readFileSync(0, "utf8").replace(/\r?\n$/, "");
-fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace(/^LAUNCH_KIT_ADMIN_PASSWORD=.*$/m, () => "LAUNCH_KIT_ADMIN_PASSWORD=" + v));'
+fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace(/^LAUNCH_KIT_ADMIN_PASSWORD=.*$/m, () => "LAUNCH_KIT_ADMIN_PASSWORD=" + v));'; }
+grep -m1 '^ADMIN_PASSWORD=' .env | fill_admin_pw                                         # local test mode
+grep -m1 '^ADMIN_PASSWORD=' deploy/.env | fill_admin_pw                                  # production, same machine
+ssh user@host "grep -m1 '^ADMIN_PASSWORD=' /opt/launch-kit/deploy/.env" | fill_admin_pw  # production over ssh
 ```
+
+Never run a `grep '^ADMIN_PASSWORD='` without the filter: it prints the password.
 
 Check only: `grep -c '^LAUNCH_KIT_ADMIN_PASSWORD=.' .env.agent` prints `1`.
 
