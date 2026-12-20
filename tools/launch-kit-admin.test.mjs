@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { OPERATIONS, needsConfirm, redact } from './launch-kit-admin.mjs'
+import { OPERATIONS, needsConfirm, redact, setPath } from './launch-kit-admin.mjs'
 
 const CLI = fileURLToPath(new URL('./launch-kit-admin.mjs', import.meta.url))
 const TOKEN = 'fake-admin-token-77'
@@ -216,4 +216,44 @@ test('--json-file sends the file as body', async () => {
   const r = await run(['importTenant', '--json-file', f, '--confirm'])
   assert.equal(r.code, 0, r.stderr)
   assert.deepEqual(JSON.parse(requests[0].body), { slug: 'acme', users: [] })
+})
+
+test('webhook callbacks outside paths: are no commands', () => {
+  for (const op of ['flowWebhookPost', 'flowWebhookPut', 'flowWebhookPatch']) assert.equal(OPERATIONS[op], undefined, op)
+  assert.deepEqual(OPERATIONS.exportTenant, ['GET', '/platform/admin/tenants/{id}/export'])
+})
+
+test('setPath creates arrays before numeric keys', () => {
+  const o = {}
+  setPath(o, 'users.0.password', 'p')
+  assert.deepEqual(o, { users: [{ password: 'p' }] })
+})
+
+test('injected secrets are redacted from API errors', async () => {
+  respond = () => [400, JSON.stringify({ error: 'invalid_request', error_description: `bad password ${SMTP_PW}` })]
+  const r = await run(['updateTenant', '--param', 'id=t1', '--confirm', '--json', '{}', '--secret', 'smtp.smtp_password=SMTP_PASSWORD'])
+  assert.equal(r.code, 1)
+  assert.deepEqual(leaks(r), [])
+})
+
+test('plain http is refused except for localhost', async () => {
+  writeAgentEnv({ LAUNCH_KIT_URL: 'http://auth.example.com' })
+  const r = await run(['listTenants'])
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /https/)
+})
+
+test('--secret refuses LAUNCH_KIT_ keys and scrubs echoed values', async () => {
+  const r = await run(['createTenant', '--json', '{}', '--secret', 'name=LAUNCH_KIT_ADMIN_PASSWORD'])
+  assert.match(r.stderr, /cannot inject/)
+  assert.equal(requests.length, 0)
+  respond = (req) => [201, JSON.stringify({ name: SMTP_PW })]
+  const e = await run(['createTenant', '--json', '{"slug":"x"}', '--secret', 'name=SMTP_PASSWORD'])
+  assert.equal(e.code, 0, e.stderr)
+  assert.deepEqual(leaks(e), [])
+})
+
+test('dot segments are refused as path params', async () => {
+  const r = await run(['getTenant', '--param', 'id=..'])
+  assert.match(r.stderr, /bad path param/)
 })

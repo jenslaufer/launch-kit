@@ -17,12 +17,15 @@ const EXCLUDED = new Set(['clearCapturedMails', 'flowTick'])
 // operationId -> [METHOD, path template], read from the spec so commands cannot drift.
 function loadOperations() {
   const ops = {}
-  let p, method
+  let p, method, inPaths = false
   for (const line of fs.readFileSync(new URL('../backend/openapi.yaml', import.meta.url), 'utf8').split('\n')) {
-    p = line.match(/^ {2}(\/\S*):\s*$/)?.[1] ?? p
-    method = line.match(/^ {4}(get|post|put|patch|delete):\s*$/)?.[1] ?? method
+    if (/^\S/.test(line)) inPaths = line.startsWith('paths:')
+    if (!inPaths) continue
+    const np = line.match(/^ {2}(\/\S*):\s*$/)?.[1]
+    if (np) [p, method] = [np, undefined]
+    method = line.match(/^ {4}(get|post|put|patch|delete):\s*(&\w+)?\s*$/)?.[1] ?? method
     const id = line.match(/^ {6}operationId:\s*(\w+)/)?.[1]
-    if (id && (ADMIN_PATH.test(p) || EXTRA.has(id)) && !EXCLUDED.has(id)) ops[id] = [method.toUpperCase(), p]
+    if (id && method && (ADMIN_PATH.test(p) || EXTRA.has(id)) && !EXCLUDED.has(id)) ops[id] = [method.toUpperCase(), p]
   }
   return ops
 }
@@ -53,13 +56,13 @@ function readEnvFile(file) {
 }
 
 function writePrivate(file, data) {
+  if (fs.existsSync(file)) fs.chmodSync(file, 0o600)
   fs.writeFileSync(file, data, { mode: 0o600 })
-  fs.chmodSync(file, 0o600)
 }
 
 async function login(env) {
   const res = await fetch(`${env.LAUNCH_KIT_URL}/t/${encodeURIComponent(env.LAUNCH_KIT_TENANT || 'default')}/auth/login`, {
-    method: 'POST', headers: { 'content-type': 'application/json' },
+    method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error',
     body: JSON.stringify({ email: env.LAUNCH_KIT_ADMIN_EMAIL, password: env.LAUNCH_KIT_ADMIN_PASSWORD }),
   })
   if (!res.ok) throw new Error(`login failed: status ${res.status}${await errorFields(res, [env.LAUNCH_KIT_ADMIN_PASSWORD])}`)
@@ -74,10 +77,11 @@ async function errorFields(res, hide) {
   return ['error', 'error_description'].map((k) => (typeof p[k] === 'string' && p[k] ? ` ${clean(p[k])}` : '')).join('')
 }
 
-function setPath(obj, dotted, value) {
+// Sets obj.a.0.b = value; a missing level becomes an array before a numeric key, else an object.
+export function setPath(obj, dotted, value) {
   const keys = dotted.split('.')
   let o = obj
-  for (const k of keys.slice(0, -1)) o = o[k] ??= {}
+  keys.slice(0, -1).forEach((k, i) => { o = o[k] ??= /^\d+$/.test(keys[i + 1]) ? [] : {} })
   o[keys.at(-1)] = value
 }
 
@@ -103,6 +107,7 @@ async function main() {
   }))
   const path = entry[1].replace(/\{(\w+)\}/g, (_, name) => {
     if (params[name] === undefined) throw new Error(`${op}: missing path param ${name} (--param ${name}=...)`)
+    if (/^\.{1,2}$/.test(params[name])) throw new Error(`${op}: bad path param ${name}`)
     const val = encodeURIComponent(params[name])
     delete params[name]
     return val
@@ -123,11 +128,18 @@ async function main() {
   const missing = ['LAUNCH_KIT_URL', 'LAUNCH_KIT_ADMIN_EMAIL', 'LAUNCH_KIT_ADMIN_PASSWORD'].filter((k) => !env[k])
   if (missing.length) throw new Error(`missing in ${envFile}: ${missing.join(', ')}`)
   env.LAUNCH_KIT_URL = env.LAUNCH_KIT_URL.replace(/\/$/, '')
+  const url = new URL(env.LAUNCH_KIT_URL)
+  if (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+    throw new Error('LAUNCH_KIT_URL must use https (http only for localhost)')
+  }
+  const injected = []
   for (const s of v.secret) {
     const [dotted, key] = s.split('=')
     if (!dotted || !key) throw new Error(`bad --secret ${s}, want path=KEY`)
+    if (key.startsWith('LAUNCH_KIT_')) throw new Error(`--secret cannot inject ${key}`)
     if (!env[key]) throw new Error(`${key} is not set in ${envFile}`)
     setPath(body ??= {}, dotted, env[key])
+    injected.push(env[key])
   }
 
   const cacheFile = `${envFile}.token`
@@ -144,13 +156,13 @@ async function main() {
 
   const qs = new URLSearchParams(params).toString()
   const send = (t) => fetch(`${env.LAUNCH_KIT_URL}${path}${qs ? `?${qs}` : ''}`, {
-    method: entry[0],
+    method: entry[0], redirect: 'error',
     headers: { authorization: `Bearer ${t}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   let res = await send(token)
   if (res.status === 401 && fresh) res = await send(await relogin())
-  if (!res.ok) throw new Error(`${op} failed: status ${res.status}${await errorFields(res, [token, env.LAUNCH_KIT_ADMIN_PASSWORD])}`)
+  if (!res.ok) throw new Error(`${op} failed: status ${res.status}${await errorFields(res, [token, env.LAUNCH_KIT_ADMIN_PASSWORD, ...injected])}`)
 
   const text = await res.text()
   if (v.out) {
@@ -163,7 +175,8 @@ async function main() {
     console.error(`client secret written to ${v['secret-out']}`)
   }
   out = redact(out)
-  console.log(typeof out === 'string' ? out : JSON.stringify(out, null, 2))
+  const printed = typeof out === 'string' ? out : JSON.stringify(out, null, 2)
+  console.log(injected.reduce((a, h) => a.split(h).join('[redacted]'), printed))
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

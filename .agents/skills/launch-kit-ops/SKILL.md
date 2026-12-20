@@ -83,12 +83,12 @@ node tools/launch-kit-admin.mjs exportTenant --param id=<id> --param mode=migrat
 For the target, create a second env file (e.g. `.env.agent.target`, mode 600) as in `launch-kit-setup`, step 7. Show the human the slug and target URL. On their yes:
 
 ```sh
-node tools/launch-kit-admin.mjs importTenant --agent-env .env.agent.target --confirm --json "$(cat ~/launch-kit-exports/<slug>.json)"
+node tools/launch-kit-admin.mjs importTenant --agent-env .env.agent.target --confirm --json-file ~/launch-kit-exports/<slug>.json --out ~/launch-kit-exports/<slug>-import.json
 ```
 
 - 201: check `warnings` in the output; dropped flags and skipped contacts are named there.
 - 409 `conflict`: the slug exists on the target.
-- After a seed import, confidential clients hold new secrets the tool shows redacted. Rotate each on the human's yes: `rotateClientSecret --agent-env .env.agent.target --param slug=<slug> --param id=<client id> --secret-out FILE --confirm`.
+- `--out` keeps the import result in a mode-600 file instead of the output: after a seed import it holds the new secrets of confidential clients. The human hands them to the apps; never print the file.
 
 Then `rm ~/launch-kit-exports/<slug>.json`.
 
