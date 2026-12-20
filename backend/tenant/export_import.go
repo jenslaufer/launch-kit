@@ -41,18 +41,15 @@ type ImportConfig struct {
 // BrandingConfig carries a tenant's branding through export and import. The
 // logo travels base64-encoded.
 type BrandingConfig struct {
-	AppName    string         `json:"app_name"`
-	Theme      branding.Theme `json:"theme"`
-	ImprintURL string         `json:"imprint_url"`
-	PrivacyURL string         `json:"privacy_url"`
-	LogoBase64 string         `json:"logo_base64,omitempty"`
-	LogoType   string         `json:"logo_type,omitempty"`
+	branding.Settings
+	LogoBase64 string `json:"logo_base64,omitempty"`
+	LogoType   string `json:"logo_type,omitempty"`
 }
 
 // decode validates the branding like the API does and returns the settings
 // and logo bytes (nil without logo).
 func (c *BrandingConfig) decode() (branding.Settings, []byte, error) {
-	set, _, errs := branding.Settings{AppName: c.AppName, Theme: c.Theme, ImprintURL: c.ImprintURL, PrivacyURL: c.PrivacyURL}.Validate()
+	set, _, errs := c.Settings.Validate()
 	if len(errs) > 0 {
 		return set, nil, fmt.Errorf("invalid branding: %s: %s", errs[0].Field, errs[0].Message)
 	}
@@ -1003,7 +1000,7 @@ func (h *ExportImportHandler) handleExport(w http.ResponseWriter, r *http.Reques
 	}
 
 	if b, err := h.tenantStore.GetBranding(tn.ID); err == nil && b.Version > 0 {
-		bc := BrandingConfig{AppName: b.AppName, Theme: b.Theme, ImprintURL: b.ImprintURL, PrivacyURL: b.PrivacyURL}
+		bc := BrandingConfig{Settings: b.Settings}
 		if logo, typ, err := h.tenantStore.GetLogo(tn.ID); err == nil {
 			bc.LogoBase64, bc.LogoType = base64.StdEncoding.EncodeToString(logo), typ
 		}

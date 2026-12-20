@@ -37,12 +37,23 @@ var LightDefaults = Theme{
 // Theme maps a role to its validated value.
 type Theme map[string]string
 
-// Settings is what a tenant sets.
+// Settings is what a tenant sets. Locale ("de", "en" or empty for German)
+// picks the language of the hosted auth pages and auth mails.
 type Settings struct {
 	AppName    string `json:"app_name"`
 	ImprintURL string `json:"imprint_url"`
 	PrivacyURL string `json:"privacy_url"`
+	TermsURL   string `json:"terms_url"`
+	Locale     string `json:"locale"`
 	Theme      Theme  `json:"theme"`
+}
+
+// Lang is the page language: "en" or German.
+func (s Settings) Lang() string {
+	if s.Locale == "en" {
+		return "en"
+	}
+	return "de"
 }
 
 // Branding is a tenant's stored branding as the pages need it.
@@ -141,13 +152,17 @@ func checkURL(raw string) error {
 // Validate checks tenant input and returns the normalized settings, warnings
 // (e.g. a replaced font) and field errors. Callers store only error-free input.
 func (s Settings) Validate() (Settings, []string, []FieldError) {
-	out := Settings{AppName: strings.TrimSpace(s.AppName), ImprintURL: strings.TrimSpace(s.ImprintURL), PrivacyURL: strings.TrimSpace(s.PrivacyURL), Theme: Theme{}}
+	out := Settings{AppName: strings.TrimSpace(s.AppName), ImprintURL: strings.TrimSpace(s.ImprintURL), PrivacyURL: strings.TrimSpace(s.PrivacyURL),
+		TermsURL: strings.TrimSpace(s.TermsURL), Locale: strings.TrimSpace(s.Locale), Theme: Theme{}}
 	var warnings []string
 	var errs []FieldError
 	if utf8.RuneCountInString(out.AppName) > maxAppName {
 		errs = append(errs, FieldError{"app_name", fmt.Sprintf("höchstens %d Zeichen", maxAppName)})
 	}
-	for field, v := range map[string]string{"imprint_url": out.ImprintURL, "privacy_url": out.PrivacyURL} {
+	if out.Locale != "" && out.Locale != "de" && out.Locale != "en" {
+		errs = append(errs, FieldError{"locale", `"de" oder "en" angeben`})
+	}
+	for field, v := range map[string]string{"imprint_url": out.ImprintURL, "privacy_url": out.PrivacyURL, "terms_url": out.TermsURL} {
 		if v == "" {
 			continue
 		}

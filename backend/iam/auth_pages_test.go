@@ -338,8 +338,10 @@ func TestRenderAuthPageTemplateErrorReturns500(t *testing.T) {
 
 func TestEveryAuthPageTypeHasTemplate(t *testing.T) {
 	for _, d := range []authPage{loginPageData{}, messagePageData{}, passwordFormData{}, forgotPasswordData{}, logoutConfirmData{}} {
-		if authPages[d.page()] == nil {
-			t.Errorf("no template registered for page %q", d.page())
+		for _, lang := range []string{"de", "en"} {
+			if authPages[lang][d.page()] == nil {
+				t.Errorf("no %s template registered for page %q", lang, d.page())
+			}
 		}
 	}
 }

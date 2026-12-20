@@ -301,3 +301,37 @@ func TestBrandingPreviewRequiresAdmin(t *testing.T) {
 		t.Errorf("user role: %d", code)
 	}
 }
+
+func TestBrandingAPILocaleAndTerms(t *testing.T) {
+	env := newBrandingEnv(t)
+	env.seed(t, "acme")
+	env.seed(t, "beta")
+	tok := env.login(t, "acme", "admin")
+	code, body := env.do(t, "PUT", "/t/acme/auth/admin/branding", tok, "application/json", []byte(`{"locale":"en","terms_url":"https://acme.example/terms"}`))
+	if code != http.StatusOK || body["locale"] != "en" || body["terms_url"] != "https://acme.example/terms" {
+		t.Fatalf("PUT: %d %v", code, body)
+	}
+	if _, b := env.do(t, "GET", "/t/acme/auth/admin/branding", tok, "", nil); b["locale"] != "en" || b["terms_url"] != "https://acme.example/terms" {
+		t.Errorf("GET acme = %v", b)
+	}
+	betaTok := env.login(t, "beta", "admin")
+	if _, b := env.do(t, "GET", "/t/beta/auth/admin/branding", betaTok, "", nil); b["locale"] != "" || b["terms_url"] != "" {
+		t.Errorf("beta sees acme's settings: %v", b)
+	}
+}
+
+func TestBrandingAPIRejectsLocaleAndTerms(t *testing.T) {
+	env := newBrandingEnv(t)
+	env.seed(t, "acme")
+	tok := env.login(t, "acme", "admin")
+	for body, field := range map[string]string{
+		`{"locale":"fr"}`:                       "locale",
+		`{"terms_url":"http://acme.example/t"}`: "terms_url",
+	} {
+		code, resp := env.do(t, "PUT", "/t/acme/auth/admin/branding", tok, "application/json", []byte(body))
+		fields, _ := resp["fields"].([]any)
+		if code != http.StatusBadRequest || resp["error"] != "invalid_request" || len(fields) != 1 || fields[0].(map[string]any)["field"] != field {
+			t.Errorf("%s: %d %v", body, code, resp)
+		}
+	}
+}
