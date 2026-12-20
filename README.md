@@ -100,10 +100,23 @@ the demo admin password once `DEV_MODE` is off.
 Clone the repo, open it in your coding agent and paste this prompt:
 
 ```text
-Set up Launch Kit for production on this server. Use the launch-kit-setup skill in .agents/skills (or follow its steps if you cannot load skills). Ask me for the domain, the admin email and the SMTP provider; I type passwords into the env files myself. Never print secrets.
+Set up Launch Kit for production on this server. Use the launch-kit-setup skill in skills/ (or follow its steps if you cannot load skills). Ask me for the domain, the admin email and the SMTP provider; I type passwords into the env files myself. Never print secrets.
 ```
 
-The skills in `.agents/skills/` (Claude Code reads them via the `.claude/skills` symlink) then cover the rest: `launch-kit-tenant` (tenants, SMTP, branding), `launch-kit-app` (OIDC clients for your apps), `launch-kit-leads` (opt-in forms, segments, contacts), `launch-kit-mail` (mails, campaigns, flows) and `launch-kit-ops` (backup, update, key rotation, export). They call `tools/launch-kit-admin.mjs`, which logs in with the admin credentials in `.env.agent` (mode 600, git-ignored, from `.env.agent.example`). Deletes, sends and changes that can lock people out ask you first. See [AGENTS.md](AGENTS.md).
+The skills in `skills/` (agents that look in `.agents/skills` or `.claude/skills` find them through symlinks) then cover the rest: `launch-kit-tenant` (tenants, SMTP, branding), `launch-kit-app` (OIDC clients for your apps), `launch-kit-leads` (opt-in forms, segments, contacts), `launch-kit-mail` (mails, campaigns, flows) and `launch-kit-ops` (backup, update, key rotation, export). They call `tools/launch-kit-admin.mjs`, which logs in with the admin credentials in `.env.agent` (mode 600, git-ignored, from `.env.agent.example`). Deletes, sends and changes that can lock people out ask you first. See [AGENTS.md](AGENTS.md).
+
+To use the skills outside a clone, for example to manage tenants of a running instance from any project, install the repo as a plugin. It brings the admin tool along; `.env.agent` stays in your working directory. Setting up a new instance still needs a clone.
+
+| Agent | Install |
+|---|---|
+| Claude Code | `/plugin install launch-kit --marketplace jenslaufer/launch-kit` (before 2.1.275: `/plugin marketplace add jenslaufer/launch-kit`, then `/plugin install launch-kit@launch-kit`) |
+| OpenAI Codex | `codex plugin marketplace add jenslaufer/launch-kit`, then `codex plugin add launch-kit@launch-kit` |
+| GitHub Copilot CLI | `copilot plugin marketplace add jenslaufer/launch-kit`, then `copilot plugin install launch-kit@launch-kit` |
+| VS Code (Copilot agent mode) | Command palette: *Chat: Install Plugin from Source*, enter `https://github.com/jenslaufer/launch-kit` |
+| Gemini CLI | `gemini extensions install https://github.com/jenslaufer/launch-kit` |
+| Cursor | *Customize → Plugins*, add from GitHub repository `jenslaufer/launch-kit` |
+
+Inside a clone, agents may list the skills twice (project and plugin); either copy works.
 
 ## Configuration
 

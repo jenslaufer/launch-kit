@@ -5,6 +5,8 @@ description: Set up a Launch Kit instance, either locally for testing or on a pr
 
 # Set up Launch Kit
 
+This skill needs a clone of the repo (`git clone https://github.com/jenslaufer/launch-kit.git`): it uses the Compose files, `deploy/` and `tools/`. Run every command from the clone's root.
+
 Never print secrets. Generate them into the env file without echoing, or let the human type them. Never overwrite a key that already holds a value: a lost `SMTP_ENCRYPTION_KEY` or `KEY_ENCRYPTION_KEY` makes stored SMTP passwords or signing keys unreadable.
 
 ## 1. Preflight

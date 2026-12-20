@@ -167,7 +167,12 @@ async function main() {
   const text = await res.text()
   if (v.out) {
     writePrivate(v.out, text)
-    return console.log(`${op}: status ${res.status}, ${Buffer.byteLength(text)} bytes written to ${v.out}`)
+    console.log(`${op}: status ${res.status}, ${Buffer.byteLength(text)} bytes written to ${v.out}`)
+    // Import results hold new client secrets; only their warnings are safe to show.
+    let warnings
+    try { warnings = JSON.parse(text).warnings } catch { /* not JSON */ }
+    if (warnings !== undefined) console.log(JSON.stringify({ warnings: redact(warnings) }, null, 2))
+    return
   }
   let out = /json/.test(res.headers.get('content-type') || '') && text ? JSON.parse(text) : text
   if (v['secret-out'] && out?.client_secret) {

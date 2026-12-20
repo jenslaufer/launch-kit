@@ -5,7 +5,7 @@ description: Create and configure a Launch Kit tenant - slug, registration, SMTP
 
 # Tenants
 
-A tenant is one app or product: its own users, signing keys, clients, contacts and branding. The issuer is `<LAUNCH_KIT_URL>/t/<slug>`. Every command below runs from the repo root and logs in as the platform admin from `.env.agent`.
+A tenant is one app or product: its own users, signing keys, clients, contacts and branding. The issuer is `<LAUNCH_KIT_URL>/t/<slug>`. Every command below runs from the repo root and logs in as the platform admin from `.env.agent`. Installed as a plugin or extension instead of a clone, the tool sits two folders above this skill's folder: use `<skill folder>/../../tools/launch-kit-admin.mjs` in place of `tools/launch-kit-admin.mjs`; `.env.agent` stays in your working directory.
 
 Never print secrets. The human types passwords into `.env.agent`; you check presence only (`grep -c '^KEY=.' .env.agent` prints `1`).
 

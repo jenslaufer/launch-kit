@@ -17,7 +17,7 @@ func TestLLMSTxtServed(t *testing.T) {
 		t.Errorf("Content-Type = %q", ct)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"https://auth.example.com/platform/openapi.yaml", ".agents/skills/", "client_credentials", "can_use_admin_api"} {
+	for _, want := range []string{"https://auth.example.com/platform/openapi.yaml", "tree/main/skills/", "client_credentials", "can_use_admin_api"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body lacks %q", want)
 		}

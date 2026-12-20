@@ -5,7 +5,7 @@ description: Operate a running Launch Kit instance - health and build commit, ba
 
 # Operate Launch Kit
 
-Production commands run in `deploy/` on the server and always pass `-f docker-compose.prod.yml`: without it Compose picks the repo-root `docker-compose.yml` and acts on another project without an error. **Ask the human first** before any step that changes the server. Never print secrets.
+Tool commands (`node tools/launch-kit-admin.mjs`) run from the repo root; installed as a plugin or extension, use `<skill folder>/../../tools/launch-kit-admin.mjs` instead. Production commands run in `deploy/` on the server and always pass `-f docker-compose.prod.yml`: without it Compose picks the repo-root `docker-compose.yml` and acts on another project without an error. **Ask the human first** before any step that changes the server. Never print secrets.
 
 ## 1. Health and build commit
 
@@ -86,7 +86,7 @@ For the target, create a second env file (e.g. `.env.agent.target`, mode 600) as
 node tools/launch-kit-admin.mjs importTenant --agent-env .env.agent.target --confirm --json-file ~/launch-kit-exports/<slug>.json --out ~/launch-kit-exports/<slug>-import.json
 ```
 
-- 201: check `warnings` in the output; dropped flags and skipped contacts are named there.
+- 201: the tool prints only the `warnings` of the result (dropped flags, skipped contacts); the rest stays in the file.
 - 409 `conflict`: the slug exists on the target.
 - `--out` keeps the import result in a mode-600 file instead of the output: after a seed import it holds the new secrets of confidential clients. The human hands them to the apps; never print the file.
 
