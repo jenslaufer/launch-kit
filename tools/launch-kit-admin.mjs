@@ -40,6 +40,15 @@ const CONFIRM = new Set(['sendCampaign', 'activateFlow', 'rotateClientSecret', '
   'importTenant', 'importTenantBatch', 'importContacts'])
 export const needsConfirm = (op) => CONFIRM.has(op) || op.startsWith('delete') || op === 'removeSegmentContact'
 
+// Replaces every occurrence of the given values in all strings of v. Runs before
+// JSON.stringify, so escaping cannot hide a value from the match.
+export function scrub(v, values) {
+  if (typeof v === 'string') return values.filter(Boolean).reduce((a, h) => a.split(h).join('[redacted]'), v)
+  if (Array.isArray(v)) return v.map((x) => scrub(x, values))
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrub(x, values)]))
+  return v
+}
+
 const SECRET_KEY = /secret|password|token/i
 export function redact(v) {
   if (Array.isArray(v)) return v.map(redact)
@@ -48,8 +57,9 @@ export function redact(v) {
 }
 
 function readEnvFile(file) {
-  const st = fs.statSync(file, { throwIfNoEntry: false })
-  if (!st) throw new Error(`${file} not found: create it from .env.agent.example (repo or plugin root), then chmod 600 ${file}`)
+  const st = fs.lstatSync(file, { throwIfNoEntry: false })
+  if (st?.isSymbolicLink()) throw new Error(`${file} is a symlink: use a regular file`)
+  if (!st) throw new Error(`${path.resolve(file)} not found: mkdir -p ${path.dirname(path.resolve(file))}, copy .env.agent.example (repo or plugin root) there as ${path.basename(file)}, chmod 600 it`)
   if (st.mode & 0o077) throw new Error(`${file} is readable by others: chmod 600 ${file}`)
   const env = {}
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
@@ -60,6 +70,7 @@ function readEnvFile(file) {
 }
 
 function writePrivate(file, data) {
+  if (fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${file} is a symlink: refusing to write`)
   if (fs.existsSync(file)) fs.chmodSync(file, 0o600)
   fs.writeFileSync(file, data, { mode: 0o600 })
 }
@@ -176,7 +187,7 @@ async function main() {
     // Import results hold new client secrets; only their warnings are safe to show.
     let warnings
     try { warnings = JSON.parse(text).warnings } catch { /* not JSON */ }
-    if (warnings !== undefined) console.log(injected.reduce((a, h) => a.split(h).join('[redacted]'), JSON.stringify({ warnings: redact(warnings) }, null, 2)))
+    if (warnings !== undefined) console.log(JSON.stringify({ warnings: scrub(redact(warnings), injected) }, null, 2))
     return
   }
   let out = /json/.test(res.headers.get('content-type') || '') && text ? JSON.parse(text) : text
@@ -184,9 +195,8 @@ async function main() {
     writePrivate(v['secret-out'], `CLIENT_ID=${out.client_id}\nCLIENT_SECRET=${out.client_secret}\n`)
     console.error(`client secret written to ${v['secret-out']}`)
   }
-  out = redact(out)
-  const printed = typeof out === 'string' ? out : JSON.stringify(out, null, 2)
-  console.log(injected.reduce((a, h) => a.split(h).join('[redacted]'), printed))
+  out = scrub(redact(out), injected)
+  console.log(typeof out === 'string' ? out : JSON.stringify(out, null, 2))
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

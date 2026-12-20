@@ -294,7 +294,7 @@ test('a ./.env.agent in the working directory wins over the config dir', async (
 test('a missing env file names the example and chmod', async () => {
   const r = await runIn(fs.mkdtempSync(path.join(os.tmpdir(), 'lk-proj-')), ['listTenants'], { XDG_CONFIG_HOME: path.join(dir, 'none') })
   assert.equal(r.code, 1)
-  assert.match(r.stderr, /\.env\.agent\.example.*chmod 600/)
+  assert.match(r.stderr, /mkdir -p .*none\/launch-kit.*\.env\.agent\.example.*chmod 600/)
 })
 
 test('import warnings are scrubbed of injected secrets', async () => {
@@ -302,4 +302,49 @@ test('import warnings are scrubbed of injected secrets', async () => {
   const r = await run(['importTenant', '--json', '{"slug":"x"}', '--secret', 'smtp.smtp_password=SMTP_PASSWORD', '--confirm', '--out', path.join(dir, 'res.json')])
   assert.equal(r.code, 0, r.stderr)
   assert.deepEqual(leaks(r), [])
+})
+
+test('secrets with quotes or backslashes are scrubbed despite JSON escaping', async () => {
+  const tricky = 'pa"ss\\x-77'
+  writeAgentEnv({ SMTP_PASSWORD: tricky })
+  respond = () => [201, JSON.stringify({ name: tricky, warnings: [`rejected ${tricky}`] })]
+  const a = await run(['createTenant', '--json', '{"slug":"x"}', '--secret', 'name=SMTP_PASSWORD'])
+  const b = await run(['importTenant', '--json', '{"slug":"x"}', '--secret', 'name=SMTP_PASSWORD', '--confirm', '--out', path.join(dir, 'r.json')])
+  for (const r of [a, b]) {
+    assert.equal(r.code, 0, r.stderr)
+    assert.doesNotMatch(r.stdout, /pa\\?"ss/)
+  }
+})
+
+test('--agent-env beats ./.env.agent, and HOME/.config is the fallback', async () => {
+  const other = writeAgentEnv({})
+  fs.renameSync(other, path.join(dir, 'custom.env'))
+  fs.chmodSync(path.join(dir, 'custom.env'), 0o600)
+  fs.writeFileSync(path.join(dir, '.env.agent'), 'LAUNCH_KIT_URL=https://wrong.invalid\n', { mode: 0o600 })
+  const r = await runIn(dir, ['listTenants', '--agent-env', 'custom.env'], {})
+  assert.equal(r.code, 0, r.stderr)
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'lk-home-'))
+  fs.mkdirSync(path.join(home, '.config', 'launch-kit'), { recursive: true })
+  fs.copyFileSync(path.join(dir, 'custom.env'), path.join(home, '.config', 'launch-kit', '.env.agent'))
+  fs.chmodSync(path.join(home, '.config', 'launch-kit', '.env.agent'), 0o600)
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'lk-proj-'))
+  const env = { ...process.env, HOME: home }
+  delete env.XDG_CONFIG_HOME
+  const h = await new Promise((resolve) => execFile('node', [CLI, 'listTenants'], { cwd: project, env }, (err, stdout, stderr) => resolve({ code: err ? err.code : 0, stderr })))
+  assert.equal(h.code, 0, h.stderr)
+  for (const d of [home, project]) fs.rmSync(d, { recursive: true, force: true })
+})
+
+test('symlinked env or token files are refused', async () => {
+  const real = path.join(dir, 'real.env')
+  fs.renameSync(path.join(dir, '.env.agent'), real)
+  fs.symlinkSync(real, path.join(dir, '.env.agent'))
+  const r = await run(['listTenants'])
+  assert.match(r.stderr, /symlink/)
+  fs.rmSync(path.join(dir, '.env.agent'))
+  fs.renameSync(real, path.join(dir, '.env.agent'))
+  fs.symlinkSync(path.join(dir, 'victim'), path.join(dir, '.env.agent.token'))
+  const t = await run(['listTenants'])
+  assert.match(t.stderr, /symlink/)
+  assert.ok(!fs.existsSync(path.join(dir, 'victim')))
 })

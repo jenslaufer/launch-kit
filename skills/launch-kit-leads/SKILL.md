@@ -5,7 +5,7 @@ description: Capture leads on a landing page with double opt-in, and manage cont
 
 # Leads
 
-All commands run from the repo root with `.env.agent` set up (see `.env.agent.example`). Installed as a plugin or extension instead of a clone, the tool sits two folders above this skill's folder: use `<skill folder>/../../tools/launch-kit-admin.mjs` in place of `tools/launch-kit-admin.mjs`. Keep the env file at `~/.config/launch-kit/.env.agent` (from `<skill folder>/../../.env.agent.example`, mode 600), outside any project so no commit picks it up; the tool finds it there, and `.env.agent` below means that file. `<slug>` is the tenant slug. The form posts to a public endpoint; the person joins the segment only after clicking the link in a confirmation mail (GDPR, UWG §7).
+All commands run from the repo root with `.env.agent` set up (see `.env.agent.example`). Installed as a plugin or extension instead of a clone, the tool sits two folders above this skill's folder: use `<skill folder>/../../tools/launch-kit-admin.mjs` in place of `tools/launch-kit-admin.mjs`. Keep the env file outside any project so no commit picks it up: `mkdir -p ~/.config/launch-kit && cp <skill folder>/../../.env.agent.example ~/.config/launch-kit/.env.agent && chmod 600 ~/.config/launch-kit/.env.agent` (`$XDG_CONFIG_HOME/launch-kit/` if that variable is set). The tool finds it there when the working directory has no `.env.agent`; `.env.agent` below means that file, and never create one in the user's project. `<slug>` is the tenant slug. The form posts to a public endpoint; the person joins the segment only after clicking the link in a confirmation mail (GDPR, UWG §7).
 
 ## 1. Prepare
 
