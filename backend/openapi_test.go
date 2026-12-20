@@ -83,6 +83,9 @@ var routeTable = map[string][]string{
 	"/t/{slug}/marketing/admin/debug/sent-mails":                   {"GET", "DELETE"},
 	"/t/{slug}/marketing/admin/debug/flow-tick":                    {"POST"},
 
+	// Agent entry point, served at the root
+	"/llms.txt": {"GET"},
+
 	// Platform, mounted at /platform
 	"/platform/health":                     {"GET"},
 	"/platform/openapi.yaml":               {"GET"},
@@ -103,7 +106,7 @@ var muxPrefix = map[string]string{
 }
 
 // registeredRoutes returns the full path of every mux registration in
-// main.go plus the fixed root callback. A trailing "/" marks a prefix route.
+// main.go plus the fixed root routes (Google callback, /llms.txt). A trailing "/" marks a prefix route.
 func registeredRoutes(t *testing.T) []string {
 	t.Helper()
 	src := readRepoFile(t, "backend/main.go")
@@ -122,6 +125,9 @@ func registeredRoutes(t *testing.T) []string {
 	}
 	if strings.Contains(src, `"/auth/google/callback"`) {
 		out = append(out, "/auth/google/callback")
+	}
+	if strings.Contains(src, `p == "/llms.txt"`) {
+		out = append(out, "/llms.txt")
 	}
 	if len(out) < 50 {
 		t.Fatalf("found %d registrations in main.go, want at least 50 — did the pattern change?", len(out))

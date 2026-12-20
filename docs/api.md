@@ -17,6 +17,7 @@ dispatches based on the URL prefix:
    request).
 3. **Platform (no tenant)** — `/platform/...` for platform-admin operations and
    `/platform/health`.
+4. **Agent entry point** — `GET /llms.txt` (no tenant, no auth): a markdown index for coding agents.
 
 Legacy paths like `/t/{slug}/login` are 308-redirected to `/t/{slug}/auth/login`
 (see `backend/pathutil/legacy.go`) — new integrations should use the domain

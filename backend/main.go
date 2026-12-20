@@ -482,6 +482,7 @@ func main() {
 	platformMux.HandleFunc("/admin/tenants/", exportImportHandler.ExportOrDelete)
 
 	tenantHandler := pathutil.LegacyRedirectMiddleware(tenant.Middleware(tenantStore)(domainRouter))
+	llmsTxtHandler := llmsHandler(issuer)
 	rootHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 
@@ -489,6 +490,11 @@ func main() {
 		// static, so the tenant rides in the signed state, not the URL path.
 		if federationHandler != nil && p == "/auth/google/callback" {
 			federationHandler.Callback(w, r)
+			return
+		}
+
+		if p == "/llms.txt" {
+			llmsTxtHandler.ServeHTTP(w, r)
 			return
 		}
 
