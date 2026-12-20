@@ -70,7 +70,7 @@ put your own proxy in front of it and you must bind port 3000 to loopback and
 switch it to appending (see
 [TRUSTED_PROXIES](docs/deployment.md#trusted_proxies)).
 
-Without `SMTP_HOST`, mails are written to the log instead of being sent.
+Without `SMTP_HOST`, mails are not sent: the log shows recipient, subject, headers and body length, not the content.
 Back up `SMTP_ENCRYPTION_KEY` and `KEY_ENCRYPTION_KEY`: without them, stored
 SMTP passwords and signing keys cannot be read.
 
@@ -194,8 +194,8 @@ The admin UI (`frontend/`, Vue 3 and Tailwind CSS 4) speaks German and English a
 | `{{.Name}}` | Contact name |
 | `{{.Email}}` | Contact email |
 | `{{.UnsubscribeURL}}` | Unsubscribe link |
-| `{{.TrackingPixelURL}}` | Open tracking pixel |
-| `{{.InviteURL}}` | Account activation link |
+| `{{.TrackingPixelURL}}` | Open tracking pixel (campaign sends only) |
+| `{{.InviteURL}}` | Account activation link (campaign sends only) |
 | `{{.ConfirmURL}}` | Double-opt-in confirmation link (only in a segment's confirmation mail) |
 | `{{.Attr.<key>}}` | Contact attribute value (HTML-escaped, single pass). Missing key → empty. Lead capture rejects link-like values; a `_url`-key value renders only when it is an absolute `http(s)` URL, else empty. In an `href`, use only a `_url` key or an ID inside a fixed URL, after its path slash. |
 

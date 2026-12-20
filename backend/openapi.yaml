@@ -3510,8 +3510,9 @@ paths:
       description: |
         The body is an array of import configurations. Each entry is imported
         on its own: one failure does not stop the others. Every failed entry
-        reads `"error": "import failed"`; the reason is not returned. The batch
-        skips the user and branding validation of a single import. An existing
+        reads `"error": "import failed"`; the reason is not returned. Users
+        and branding are validated as in a single import; a failure reads
+        `import failed`. An existing
         slug is skipped; its `tenant_id` is shown only to a platform admin, a
         `tenant:create` service token gets `slug` and `skipped` without it.
       security: *platformAdminOrCreator
@@ -4207,7 +4208,7 @@ components:
             subject: {type: string}
             from_name: {type: string}
             from_email: {type: string}
-            status: {type: string, enum: [draft, sending, sent]}
+            status: {type: string, enum: [draft, sending, sent, failed]}
             sent_at: {type: string, format: date-time}
             created_at: {type: string, format: date-time}
         - $ref: '#/components/schemas/CampaignStats'
@@ -4221,7 +4222,7 @@ components:
         mail_snapshot:
           $ref: '#/components/schemas/Mail'
           description: The content delivered, captured at send time.
-        status: {type: string, enum: [draft, sending, sent]}
+        status: {type: string, enum: [draft, sending, sent, failed]}
         sent_at: {type: string, format: date-time}
         created_at: {type: string, format: date-time}
         segment_ids: {type: array, items: {type: string, format: uuid}}

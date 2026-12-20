@@ -407,7 +407,7 @@ curl -X POST http://localhost:8080/platform/admin/tenants/import \
     "slug": "my-app",
     "name": "My App",
     "registration_enabled": true,
-    "admin": {"email": "admin@my-app.com", "password": "change-me"},
+    "admin": {"email": "<an address you control>", "password": "<8 to 72 bytes>"},
     "clients": [{"name": "My SPA", "redirect_uris": ["https://my-app.com/callback"]}]
   }'
 ```
@@ -419,10 +419,12 @@ curl -X POST http://localhost:8080/platform/admin/tenants/import-batch \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '[
-    {"slug": "app-1", "name": "App One", "admin": {"email": "admin@app1.com", "password": "..."}},
-    {"slug": "app-2", "name": "App Two", "admin": {"email": "admin@app2.com", "password": "..."}}
+    {"slug": "app-1", "name": "App One", "admin": {"email": "<address you control>", "password": "..."}},
+    {"slug": "app-2", "name": "App Two", "admin": {"email": "<address you control>", "password": "..."}}
   ]'
 ```
+
+Use admin addresses you control. An address on a domain nobody owns can be registered by someone else, who then resets the password and takes over the tenant.
 
 ## Security Checklist
 
