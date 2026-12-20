@@ -559,7 +559,7 @@ var validRoles = map[string]bool{"admin": true, "user": true, "member": true}
 
 var validCampaignStatuses = map[string]bool{"draft": true, "sending": true, "sent": true, "failed": true, "": true}
 
-// validateUsers checks for duplicate emails and invalid roles.
+// validateUsers checks emails, names, roles and plaintext password length.
 func validateUsers(users []UserConfig) error {
 	seen := map[string]bool{}
 	for _, u := range users {
@@ -576,6 +576,10 @@ func validateUsers(users []UserConfig) error {
 		}
 		if !validRoles[u.Role] {
 			return fmt.Errorf("invalid role %q for user %s, must be admin or user", u.Role, u.Email)
+		}
+		// A plaintext password follows the sign-up rule; bcrypt rejects more than 72 bytes.
+		if u.PasswordHash == "" && u.Password != "" && (len(u.Password) < 8 || len(u.Password) > 72) {
+			return fmt.Errorf("password for user %s must be 8 to 72 bytes", u.Email)
 		}
 	}
 	return nil
