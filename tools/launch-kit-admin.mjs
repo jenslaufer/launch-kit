@@ -1,0 +1,171 @@
+#!/usr/bin/env node
+// Admin client for a Launch Kit instance. Commands equal OpenAPI operationIds in backend/openapi.yaml.
+// Usage: node tools/launch-kit-admin.mjs <operationId> [--param k=v]... [--json '<body>' | --json-file FILE] [--secret path=KEY]...
+//        [--secret-out FILE] [--out FILE] [--confirm] [--agent-env .env.agent]
+// Logs in as the platform admin from .env.agent (POST /t/<LAUNCH_KIT_TENANT>/auth/login, no client_id) and
+// caches the one-hour token in <agent-env>.token (mode 600). Calls LAUNCH_KIT_URL only.
+// Never prints tokens, passwords or client secrets: they are redacted, written to --secret-out, or read via --secret.
+import fs from 'node:fs'
+import { parseArgs } from 'node:util'
+import { fileURLToPath } from 'node:url'
+
+const ADMIN_PATH = /^\/(t\/\{slug\}\/(auth|marketing)\/admin\/|platform\/admin\/)/
+const EXTRA = new Set(['createClient', 'fireEvent'])
+// Test-only debug routes stay out, except reading captured mails (MAILER_MODE=capture, local tests).
+const EXCLUDED = new Set(['clearCapturedMails', 'flowTick'])
+
+// operationId -> [METHOD, path template], read from the spec so commands cannot drift.
+function loadOperations() {
+  const ops = {}
+  let p, method
+  for (const line of fs.readFileSync(new URL('../backend/openapi.yaml', import.meta.url), 'utf8').split('\n')) {
+    p = line.match(/^ {2}(\/\S*):\s*$/)?.[1] ?? p
+    method = line.match(/^ {4}(get|post|put|patch|delete):\s*$/)?.[1] ?? method
+    const id = line.match(/^ {6}operationId:\s*(\w+)/)?.[1]
+    if (id && (ADMIN_PATH.test(p) || EXTRA.has(id)) && !EXCLUDED.has(id)) ops[id] = [method.toUpperCase(), p]
+  }
+  return ops
+}
+export const OPERATIONS = loadOperations()
+
+// Deletes, sends, secret rotation and changes that can lock people out or overwrite a tenant.
+const CONFIRM = new Set(['sendCampaign', 'activateFlow', 'rotateClientSecret', 'updateTenant', 'updateUser', 'updateClient',
+  'importTenant', 'importTenantBatch', 'importContacts'])
+export const needsConfirm = (op) => CONFIRM.has(op) || op.startsWith('delete') || op === 'removeSegmentContact'
+
+const SECRET_KEY = /secret|password|token/i
+export function redact(v) {
+  if (Array.isArray(v)) return v.map(redact)
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, SECRET_KEY.test(k) && typeof x === 'string' ? '[redacted]' : redact(x)]))
+  return v
+}
+
+function readEnvFile(file) {
+  const st = fs.statSync(file, { throwIfNoEntry: false })
+  if (!st) throw new Error(`${file} not found: cp .env.agent.example .env.agent && chmod 600 .env.agent`)
+  if (st.mode & 0o077) throw new Error(`${file} is readable by others: chmod 600 ${file}`)
+  const env = {}
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    const m = line.match(/^([A-Z0-9_]+)=(.*)$/)
+    if (m) env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2')
+  }
+  return env
+}
+
+function writePrivate(file, data) {
+  fs.writeFileSync(file, data, { mode: 0o600 })
+  fs.chmodSync(file, 0o600)
+}
+
+async function login(env) {
+  const res = await fetch(`${env.LAUNCH_KIT_URL}/t/${encodeURIComponent(env.LAUNCH_KIT_TENANT || 'default')}/auth/login`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: env.LAUNCH_KIT_ADMIN_EMAIL, password: env.LAUNCH_KIT_ADMIN_PASSWORD }),
+  })
+  if (!res.ok) throw new Error(`login failed: status ${res.status}${await errorFields(res, [env.LAUNCH_KIT_ADMIN_PASSWORD])}`)
+  const { access_token: token, expires_in: ttl = 3600 } = await res.json()
+  return { token, exp: Date.now() + ttl * 1000 }
+}
+
+async function errorFields(res, hide) {
+  let p = {}
+  try { p = JSON.parse(await res.text()) } catch { /* not JSON */ }
+  const clean = (s) => hide.filter(Boolean).reduce((a, h) => a.split(h).join('[redacted]'), s)
+  return ['error', 'error_description'].map((k) => (typeof p[k] === 'string' && p[k] ? ` ${clean(p[k])}` : '')).join('')
+}
+
+function setPath(obj, dotted, value) {
+  const keys = dotted.split('.')
+  let o = obj
+  for (const k of keys.slice(0, -1)) o = o[k] ??= {}
+  o[keys.at(-1)] = value
+}
+
+async function main() {
+  const { positionals, values: v } = parseArgs({
+    allowPositionals: true,
+    options: {
+      'agent-env': { type: 'string', default: '.env.agent' }, json: { type: 'string' }, 'json-file': { type: 'string' },
+      param: { type: 'string', multiple: true, default: [] }, secret: { type: 'string', multiple: true, default: [] },
+      'secret-out': { type: 'string' }, out: { type: 'string' }, confirm: { type: 'boolean', default: false },
+    },
+  })
+  const [op] = positionals
+  if (!op) throw new Error('usage: launch-kit-admin.mjs <operationId> [--param k=v] [--json body | --json-file FILE] [--secret path=KEY] [--secret-out FILE] [--out FILE] [--confirm]')
+  const entry = OPERATIONS[op]
+  if (!entry) throw new Error(`unknown operation: ${op} (see the operationIds under /admin/ in backend/openapi.yaml)`)
+  if (needsConfirm(op) && !v.confirm) throw new Error(`${op} changes or deletes data: ask the human, then rerun with --confirm`)
+
+  const params = Object.fromEntries(v.param.map((p) => {
+    const i = p.indexOf('=')
+    if (i < 1) throw new Error(`bad --param ${p}, want k=v`)
+    return [p.slice(0, i), p.slice(i + 1)]
+  }))
+  const path = entry[1].replace(/\{(\w+)\}/g, (_, name) => {
+    if (params[name] === undefined) throw new Error(`${op}: missing path param ${name} (--param ${name}=...)`)
+    const val = encodeURIComponent(params[name])
+    delete params[name]
+    return val
+  })
+  if (v.json !== undefined && v['json-file']) throw new Error('pass --json or --json-file, not both')
+  const raw = v['json-file'] ? fs.readFileSync(v['json-file'], 'utf8') : v.json
+  let body
+  if (raw !== undefined) {
+    try { body = JSON.parse(raw) } catch { throw new Error('invalid --json') } // never echo the input
+  }
+  const issuesSecret = op === 'rotateClientSecret' || (op === 'createClient' && body?.public !== true) ||
+    (op === 'updateClient' && body?.public === false)
+  if (issuesSecret && !v['secret-out']) throw new Error(`${op} returns a client secret shown only once: pass --secret-out FILE`)
+  if (op === 'exportTenant' && !v.out) throw new Error('exportTenant returns users and sealed secrets: pass --out FILE')
+
+  const envFile = v['agent-env']
+  const env = readEnvFile(envFile)
+  const missing = ['LAUNCH_KIT_URL', 'LAUNCH_KIT_ADMIN_EMAIL', 'LAUNCH_KIT_ADMIN_PASSWORD'].filter((k) => !env[k])
+  if (missing.length) throw new Error(`missing in ${envFile}: ${missing.join(', ')}`)
+  env.LAUNCH_KIT_URL = env.LAUNCH_KIT_URL.replace(/\/$/, '')
+  for (const s of v.secret) {
+    const [dotted, key] = s.split('=')
+    if (!dotted || !key) throw new Error(`bad --secret ${s}, want path=KEY`)
+    if (!env[key]) throw new Error(`${key} is not set in ${envFile}`)
+    setPath(body ??= {}, dotted, env[key])
+  }
+
+  const cacheFile = `${envFile}.token`
+  let cached
+  try { cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8')) } catch { /* no cache */ }
+  const fresh = cached?.url === env.LAUNCH_KIT_URL && cached?.email === env.LAUNCH_KIT_ADMIN_EMAIL && cached.exp > Date.now() + 60_000
+  let { token } = fresh ? cached : {}
+  const relogin = async () => {
+    const t = await login(env)
+    writePrivate(cacheFile, JSON.stringify({ url: env.LAUNCH_KIT_URL, email: env.LAUNCH_KIT_ADMIN_EMAIL, ...t }))
+    return t.token
+  }
+  token ??= await relogin()
+
+  const qs = new URLSearchParams(params).toString()
+  const send = (t) => fetch(`${env.LAUNCH_KIT_URL}${path}${qs ? `?${qs}` : ''}`, {
+    method: entry[0],
+    headers: { authorization: `Bearer ${t}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  let res = await send(token)
+  if (res.status === 401 && fresh) res = await send(await relogin())
+  if (!res.ok) throw new Error(`${op} failed: status ${res.status}${await errorFields(res, [token, env.LAUNCH_KIT_ADMIN_PASSWORD])}`)
+
+  const text = await res.text()
+  if (v.out) {
+    writePrivate(v.out, text)
+    return console.log(`${op}: status ${res.status}, ${Buffer.byteLength(text)} bytes written to ${v.out}`)
+  }
+  let out = /json/.test(res.headers.get('content-type') || '') && text ? JSON.parse(text) : text
+  if (v['secret-out'] && out?.client_secret) {
+    writePrivate(v['secret-out'], `CLIENT_ID=${out.client_id}\nCLIENT_SECRET=${out.client_secret}\n`)
+    console.error(`client secret written to ${v['secret-out']}`)
+  }
+  out = redact(out)
+  console.log(typeof out === 'string' ? out : JSON.stringify(out, null, 2))
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main().catch((e) => { console.error(e.message); process.exit(1) })
+}

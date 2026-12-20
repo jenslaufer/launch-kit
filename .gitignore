@@ -8,3 +8,5 @@ frontend/coverage/
 .claude/settings.local.json
 .claude/worktrees/
 .playwright-mcp/
+.env.agent
+.env.agent.token

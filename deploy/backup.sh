@@ -73,7 +73,8 @@ do_backup() {
                        -v "$VOLUME:/data" \
                        -v "$BACKUP_DIR:/backup" \
                        "$SQLITE_IMAGE" \
-                       sqlite3 "/data/$DB_NAME" ".backup '/backup/$BASENAME'" ;;
+                       sh -c "umask 077 && sqlite3 '/data/$DB_NAME' \".backup '/backup/$BASENAME'\" \
+                              && chown $(id -u):$(id -g) '/backup/$BASENAME'" ;;
     esac
 }
 
@@ -110,6 +111,8 @@ main() {
     SQLITE_IMAGE="${SQLITE_IMAGE:-keinos/sqlite3:latest}"
     BACKUP_USE_CONTAINER="${BACKUP_USE_CONTAINER:-0}"
 
+    # Snapshots hold password hashes and sealed secrets: owner-only files.
+    umask 077
     mkdir -p "$BACKUP_DIR"
 
     local timestamp
@@ -122,7 +125,9 @@ main() {
     mount="$(docker volume inspect "$VOLUME" --format '{{ .Mountpoint }}')"
     DB_PATH="$mount/$DB_NAME"
 
-    if [ "$BACKUP_USE_CONTAINER" != "1" ] && command -v sqlite3 >/dev/null 2>&1; then
+    # Host sqlite3 needs read-write access to the volume's files (root, usually).
+    if [ "$BACKUP_USE_CONTAINER" != "1" ] && command -v sqlite3 >/dev/null 2>&1 \
+        && [ -r "$DB_PATH" ] && [ -w "$mount" ]; then
         MODE="host"
     else
         MODE="container"
