@@ -169,6 +169,7 @@ The human copies `ADMIN_PASSWORD` from the server's env file into `LAUNCH_KIT_AD
 ```sh
 fill_admin_pw() { cut -d= -f2- | node -e '
 const fs = require("fs"), f = ".env.agent", v = fs.readFileSync(0, "utf8").replace(/\r?\n$/, "");
+if (!v) { console.error("no ADMIN_PASSWORD found, .env.agent unchanged"); process.exit(1); }
 fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace(/^LAUNCH_KIT_ADMIN_PASSWORD=.*$/m, () => "LAUNCH_KIT_ADMIN_PASSWORD=" + v));'; }
 grep -m1 '^ADMIN_PASSWORD=' .env | fill_admin_pw                                         # local test mode
 grep -m1 '^ADMIN_PASSWORD=' deploy/.env | fill_admin_pw                                  # production, same machine
