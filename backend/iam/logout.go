@@ -81,14 +81,13 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, MaxFormBody)
 	if err := r.ParseForm(); err != nil {
-		RenderMessage(w, r, http.StatusBadRequest, "Abmelden nicht möglich", "Die Anfrage ist ungültig.")
+		authCtxFor(r).message(w, http.StatusBadRequest, "logout.blocked", "logout.bad_request")
 		return
 	}
 	store := h.tenantStore(r)
 	lr, err := h.parseLogout(r, store)
 	if errors.Is(err, errInvalidLogout) {
-		RenderMessage(w, r, http.StatusBadRequest, "Abmelden nicht möglich",
-			"Dieser Abmeldelink ist ungültig. Bitte melde dich in der App ab.")
+		authCtxFor(r).message(w, http.StatusBadRequest, "logout.blocked", "logout.bad_link")
 		return
 	}
 	if err != nil {
@@ -135,7 +134,7 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if lr.redirectURI == "" {
-		RenderMessage(w, r, http.StatusOK, "Abgemeldet", "Du bist jetzt von allen Apps abgemeldet.")
+		authCtxFor(r).message(w, http.StatusOK, "logout.done", "logout.done_body")
 		return
 	}
 	u, _ := url.Parse(lr.redirectURI)
@@ -160,8 +159,9 @@ func (h *Handler) confirmLogout(w http.ResponseWriter, r *http.Request, store *S
 			fields = append(fields, f)
 		}
 	}
+	c := authCtxFor(r)
 	page := logoutConfirmData{
-		Title:  "Abmelden",
+		Title:  c.t.get("sign_out"),
 		Action: h.tenantAuthBase(r) + "/logout",
 		Fields: fields,
 		CSRF:   loginCSRFToken(w, r, tenantctx.SlugFromContext(r.Context())),
@@ -172,13 +172,12 @@ func (h *Handler) confirmLogout(w http.ResponseWriter, r *http.Request, store *S
 	status := http.StatusOK
 	if r.Method == http.MethodPost && r.PostForm.Has(loginCSRFField) {
 		status = http.StatusForbidden
-		page.Error = "Die Abmeldung ist abgelaufen. Bitte versuche es erneut."
+		page.Error = c.t.get("logout.expired")
 	}
-	renderAuthPage(w, r, status, page)
+	c.render(w, status, page)
 }
 
 func (h *Handler) logoutFailed(w http.ResponseWriter, r *http.Request, store *Store, err error) {
 	log.Printf("[iam.logout] tenant=%q: %v", store.TenantID(), err)
-	RenderMessage(w, r, http.StatusInternalServerError, "Abmelden fehlgeschlagen",
-		"Bitte versuche es später erneut.")
+	authCtxFor(r).message(w, http.StatusInternalServerError, "logout.failed", "try_again_later")
 }

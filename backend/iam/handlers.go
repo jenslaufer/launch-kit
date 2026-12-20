@@ -226,7 +226,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	}
 
 	start := time.Now()
-	h.sendSignupMail(r, req.Email, name)
+	h.sendSignupMail(r, authCtxFor(r).t, req.Email, name)
 	padResponse(start)
 	WriteJSON(w, http.StatusAccepted, map[string]string{"status": "verification_sent"})
 }
@@ -385,7 +385,8 @@ func (h *Handler) AuthorizeGET(w http.ResponseWriter, r *http.Request) {
 		redirectToClient(w, r, q.Get("redirect_uri"), "error", "login_required", q.Get("state"))
 		return
 	}
-	renderAuthPage(w, r, http.StatusOK, h.loginPage(w, r, q))
+	c := authCtxFor(r)
+	c.render(w, http.StatusOK, h.loginPage(w, r, c, q))
 }
 
 // auditSignIn records a hosted sign-in that issued a code: the password form
@@ -418,7 +419,7 @@ func (h *Handler) recordAuthorizeAudit(store *Store, e audit.Entry) {
 // loginPage builds the hosted login form from the OIDC params q. AuthorizeGET
 // renders it as is; a failed AuthorizePOST re-renders it with an error, so both
 // carry the same heading, hidden fields, CSRF token and Google button.
-func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request, q url.Values) loginPageData {
+func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request, c authCtx, q url.Values) loginPageData {
 	// The subtitle names the app the user signs into (the OIDC client's
 	// Name); h1 names the action. Both callers validated the client; a client
 	// without a name gets no subtitle.
@@ -443,8 +444,8 @@ func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request, q url.Values
 		fields = append(fields, hiddenField{k, q.Get(k)})
 	}
 	return loginPageData{
-		Title:      "Anmelden",
-		Heading:    "Anmelden",
+		Title:      c.t.get("sign_in"),
+		Heading:    c.t.get("sign_in"),
 		ClientName: clientName,
 		GoogleURL:  googleURL,
 		ForgotURL:  withAuthorizeQuery(h.tenantAuthBase(r)+"/forgot-password", q),
@@ -510,11 +511,10 @@ func (h *Handler) appLoginURL(r *http.Request) string {
 }
 
 // invalidAuthorizeLink rejects a broken authorize request: browsers get a
-// German page on the shared layout, API callers the unchanged OAuth JSON.
+// page in the tenant's language, API callers the unchanged OAuth JSON.
 func invalidAuthorizeLink(w http.ResponseWriter, r *http.Request, desc string) {
 	if IsBrowserForm(r) {
-		RenderMessage(w, r, http.StatusBadRequest, "Anmeldung nicht möglich",
-			"Dieser Anmeldelink ist ungültig. Bitte starte die Anmeldung in der App neu.")
+		authCtxFor(r).message(w, http.StatusBadRequest, "login.blocked", "login.bad_link")
 		return
 	}
 	WriteError(w, http.StatusBadRequest, "invalid_request", desc)
@@ -526,8 +526,7 @@ func (h *Handler) AuthorizePOST(w http.ResponseWriter, r *http.Request) {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			// ParseForm only reads urlencoded bodies, so this is a browser form.
-			RenderMessage(w, r, http.StatusRequestEntityTooLarge, "Anmeldung nicht möglich",
-				"Die Anfrage ist zu groß. Bitte starte die Anmeldung in der App neu.")
+			authCtxFor(r).message(w, http.StatusRequestEntityTooLarge, "login.blocked", "login.too_large")
 			return
 		}
 		WriteError(w, http.StatusBadRequest, "invalid_request", "invalid form data")
@@ -555,7 +554,7 @@ func (h *Handler) AuthorizePOST(w http.ResponseWriter, r *http.Request) {
 	// browser in to the attacker's account — and the SSO session would carry
 	// that account into every app of the tenant.
 	if !validLoginCSRF(r) {
-		h.rerenderLogin(w, r, http.StatusForbidden, "Die Anmeldung ist abgelaufen. Bitte versuche es erneut.", email)
+		h.rerenderLogin(w, r, http.StatusForbidden, "login.expired", email)
 		return
 	}
 
@@ -568,8 +567,7 @@ func (h *Handler) AuthorizePOST(w http.ResponseWriter, r *http.Request) {
 	authTime := time.Now().Unix()
 	sid := startSession(w, r, store, tenantctx.SlugFromContext(r.Context()), user.ID, authTime, h.SessionTTL)
 	if sid == "" {
-		RenderMessage(w, r, http.StatusInternalServerError, "Anmeldung fehlgeschlagen",
-			"Bitte versuche es in einem Moment erneut.")
+		authCtxFor(r).message(w, http.StatusInternalServerError, "login.failed", "try_again_moment")
 		return
 	}
 	if redirectWithCode(w, r, store, r.Form, user.ID, authTime, sid) {
@@ -587,16 +585,17 @@ func (h *Handler) rejectPassword(w http.ResponseWriter, r *http.Request, store *
 		Target: email,
 		Result: audit.ResultFailure,
 	})
-	h.rerenderLogin(w, r, http.StatusUnauthorized, "E-Mail oder Passwort ist falsch.", email)
+	h.rerenderLogin(w, r, http.StatusUnauthorized, "login.wrong", email)
 }
 
 // rerenderLogin answers a failed POST /authorize with the form again: the
-// error, the typed email and the hidden OIDC fields.
+// error (a text key), the typed email and the hidden OIDC fields.
 func (h *Handler) rerenderLogin(w http.ResponseWriter, r *http.Request, status int, msg, email string) {
-	page := h.loginPage(w, r, r.Form)
-	page.Error = msg
+	c := authCtxFor(r)
+	page := h.loginPage(w, r, c, r.Form)
+	page.Error = c.t.get(msg)
 	page.Email = email
-	renderAuthPage(w, r, status, page)
+	c.render(w, status, page)
 }
 
 func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
@@ -1992,11 +1991,7 @@ func parsePasswordFromRequest(w http.ResponseWriter, r *http.Request, retryURL s
 		password = r.FormValue("password")
 		confirm := r.FormValue("confirm")
 		if password != confirm {
-			renderAuthPage(w, r, http.StatusBadRequest, messagePageData{
-				Title:    "",
-				Heading:  "Passwörter stimmen nicht überein",
-				RetryURL: retryURL,
-			})
+			passwordError(w, r, "pw.mismatch", "", retryURL)
 			return "", isJSON, false
 		}
 	}
@@ -2005,12 +2000,7 @@ func parsePasswordFromRequest(w http.ResponseWriter, r *http.Request, retryURL s
 		if isJSON {
 			WriteError(w, http.StatusBadRequest, "invalid_request", "password must be at least 8 characters")
 		} else {
-			renderAuthPage(w, r, http.StatusBadRequest, messagePageData{
-				Title:    "",
-				Heading:  "Passwort zu kurz",
-				Body:     "Das Passwort muss mindestens 8 Zeichen lang sein.",
-				RetryURL: retryURL,
-			})
+			passwordError(w, r, "pw.short", "pw.short_body", retryURL)
 		}
 		return "", isJSON, false
 	}
@@ -2018,16 +2008,18 @@ func parsePasswordFromRequest(w http.ResponseWriter, r *http.Request, retryURL s
 		if isJSON {
 			WriteError(w, http.StatusBadRequest, "invalid_request", "password must not exceed 72 bytes")
 		} else {
-			renderAuthPage(w, r, http.StatusBadRequest, messagePageData{
-				Title:    "",
-				Heading:  "Passwort zu lang",
-				Body:     "Das Passwort darf höchstens 72 Byte lang sein.",
-				RetryURL: retryURL,
-			})
+			passwordError(w, r, "pw.long", "pw.long_body", retryURL)
 		}
 		return "", isJSON, false
 	}
 	return password, isJSON, true
+}
+
+// passwordError answers a rejected password form with a 400 page that links
+// back to the form; heading and body are text keys.
+func passwordError(w http.ResponseWriter, r *http.Request, heading, body, retryURL string) {
+	c := authCtxFor(r)
+	c.render(w, http.StatusBadRequest, messagePageData{Heading: c.t.get(heading), Body: c.t.get(body), RetryURL: retryURL})
 }
 
 // Activate handles the invite activation flow (public, no auth).
@@ -2045,20 +2037,18 @@ func (h *Handler) Activate(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		w.Header().Set("Cache-Control", "no-store") // the URL holds the token
+		c := authCtxFor(r)
 		email, activated, err := store.GetContactByInviteToken(token)
 		if err != nil || activated {
-			renderAuthPage(w, r, http.StatusNotFound, messagePageData{
-				Title:   "",
-				Heading: "Ungültiger oder abgelaufener Einladungslink.",
-			})
+			c.message(w, http.StatusNotFound, "activate.invalid", "")
 			return
 		}
-		renderAuthPage(w, r, http.StatusOK, passwordFormData{
-			Title:         "Konto aktivieren",
-			Heading:       "Konto aktivieren",
+		c.render(w, http.StatusOK, passwordFormData{
+			Title:         c.t.get("activate.title"),
+			Heading:       c.t.get("activate.title"),
 			Email:         email,
-			PasswordLabel: "Passwort",
-			SubmitLabel:   "Aktivieren",
+			PasswordLabel: c.t.get("password"),
+			SubmitLabel:   c.t.get("activate.submit"),
 		})
 
 	case http.MethodPost:
@@ -2072,10 +2062,7 @@ func (h *Handler) Activate(w http.ResponseWriter, r *http.Request) {
 			if isJSON {
 				WriteError(w, http.StatusNotFound, "not_found", "invalid or expired invite")
 			} else {
-				renderAuthPage(w, r, http.StatusNotFound, messagePageData{
-					Title:   "",
-					Heading: "Ungültiger oder abgelaufener Einladungslink.",
-				})
+				authCtxFor(r).message(w, http.StatusNotFound, "activate.invalid", "")
 			}
 			return
 		}
@@ -2083,10 +2070,11 @@ func (h *Handler) Activate(w http.ResponseWriter, r *http.Request) {
 		if isJSON {
 			WriteJSON(w, http.StatusOK, map[string]string{"status": "activated", "user_id": user.ID})
 		} else {
-			renderAuthPage(w, r, http.StatusOK, messagePageData{
-				Title:   "Konto aktiviert",
-				Heading: "Konto aktiviert",
-				Body:    "Dein Konto wurde erstellt. Du kannst dich jetzt anmelden.",
+			c := authCtxFor(r)
+			c.render(w, http.StatusOK, messagePageData{
+				Title:   c.t.get("activate.done"),
+				Heading: c.t.get("activate.done"),
+				Body:    c.t.get("activate.done_body"),
 			})
 		}
 
@@ -2116,9 +2104,10 @@ func cryptoRandDuration(max time.Duration) time.Duration {
 func (h *Handler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		renderAuthPage(w, r, http.StatusOK, forgotPasswordData{
-			Title:   "Passwort vergessen",
-			Heading: "Passwort vergessen",
+		c := authCtxFor(r)
+		c.render(w, http.StatusOK, forgotPasswordData{
+			Title:   c.t.get("forgot.title"),
+			Heading: c.t.get("forgot.title"),
 		})
 		return
 	case http.MethodPost:
@@ -2140,10 +2129,11 @@ func (h *Handler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		padResponse(start)
 		if isForm {
-			renderAuthPage(w, r, http.StatusOK, messagePageData{
-				Title:   "E-Mail unterwegs",
-				Heading: "Postfach prüfen",
-				Body:    "Falls ein Konto existiert, ist eine E-Mail unterwegs.",
+			c := authCtxFor(r)
+			c.render(w, http.StatusOK, messagePageData{
+				Title:   c.t.get("forgot.sent"),
+				Heading: c.t.get("check_inbox"),
+				Body:    c.t.get("forgot.sent_body"),
 			})
 			return
 		}
@@ -2246,20 +2236,18 @@ func (h *Handler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		w.Header().Set("Cache-Control", "no-store") // the URL holds the token
+		c := authCtxFor(r)
 		user, err := store.GetUserByResetToken(token)
 		if err != nil {
-			renderAuthPage(w, r, http.StatusNotFound, messagePageData{
-				Title:   "",
-				Heading: "Ungültiger oder abgelaufener Link zum Zurücksetzen.",
-			})
+			c.message(w, http.StatusNotFound, "reset.invalid", "")
 			return
 		}
-		renderAuthPage(w, r, http.StatusOK, passwordFormData{
-			Title:         "Passwort zurücksetzen",
-			Heading:       "Passwort zurücksetzen",
+		c.render(w, http.StatusOK, passwordFormData{
+			Title:         c.t.get("reset.title"),
+			Heading:       c.t.get("reset.title"),
 			Email:         user.Email,
-			PasswordLabel: "Neues Passwort",
-			SubmitLabel:   "Passwort zurücksetzen",
+			PasswordLabel: c.t.get("reset.new_password"),
+			SubmitLabel:   c.t.get("reset.title"),
 		})
 
 	case http.MethodPost:
@@ -2274,10 +2262,7 @@ func (h *Handler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 			if isJSON {
 				WriteError(w, http.StatusNotFound, "not_found", "invalid or expired reset link")
 			} else {
-				renderAuthPage(w, r, http.StatusNotFound, messagePageData{
-					Title:   "",
-					Heading: "Ungültiger oder abgelaufener Link zum Zurücksetzen.",
-				})
+				authCtxFor(r).message(w, http.StatusNotFound, "reset.invalid", "")
 			}
 			return
 		}
@@ -2297,10 +2282,11 @@ func (h *Handler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		if isJSON {
 			WriteJSON(w, http.StatusOK, map[string]string{"status": "password_reset"})
 		} else {
-			renderAuthPage(w, r, http.StatusOK, messagePageData{
-				Title:    "Passwort zurückgesetzt",
-				Heading:  "Passwort zurückgesetzt",
-				Body:     "Dein Passwort wurde zurückgesetzt. Du kannst dich jetzt anmelden.",
+			c := authCtxFor(r)
+			c.render(w, http.StatusOK, messagePageData{
+				Title:    c.t.get("reset.done"),
+				Heading:  c.t.get("reset.done"),
+				Body:     c.t.get("reset.done_body"),
 				LoginURL: h.appLoginURL(r),
 			})
 		}

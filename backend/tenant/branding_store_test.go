@@ -86,3 +86,22 @@ func TestBrandingUnknownTenant(t *testing.T) {
 		t.Error("SetLogo unknown tenant: no error")
 	}
 }
+
+func TestBrandingLocaleAndTermsRoundTrip(t *testing.T) {
+	s, tn := newBrandingStore(t)
+	other, err := s.Create("other", "Other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateBranding(tn.ID, branding.Settings{Locale: "en", TermsURL: "https://example.com/terms"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := s.GetBranding(tn.ID)
+	if b.Locale != "en" || b.TermsURL != "https://example.com/terms" {
+		t.Errorf("got %+v", b.Settings)
+	}
+	// Tenant isolation: A's locale and terms never reach B.
+	if ob, _ := s.GetBranding(other.ID); ob.Locale != "" || ob.TermsURL != "" || ob.Lang() != "de" {
+		t.Errorf("other tenant = %+v", ob.Settings)
+	}
+}

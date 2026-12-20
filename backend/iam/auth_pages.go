@@ -18,17 +18,23 @@ import (
 //go:embed templates/*.html
 var templatesFS embed.FS
 
-// authPages maps a page name to its parsed template. Each page template defines
-// the "content" block that the shared "layout" renders into. Parsed once at
+// authPages maps a language ("de", "en") and a page name to its parsed
+// template. Each page template defines the "content" block that the shared
+// "layout" renders into; "t" looks up the language's texts. Parsed once at
 // startup; a broken template panics here rather than per request.
-var authPages = func() map[string]*template.Template {
+var authPages = func() map[string]map[string]*template.Template {
 	pages := []string{"login", "message", "password_form", "forgot_password", "logout_confirm", "unsubscribe", "confirm_form", "signup"}
-	m := make(map[string]*template.Template, len(pages))
-	for _, p := range pages {
-		t := template.New(p).Funcs(template.FuncMap{"cssURL": AuthCSSURL, "jsURL": AuthJSURL})
-		m[p] = template.Must(t.ParseFS(templatesFS, "templates/layout.html", "templates/"+p+".html"))
+	all := map[string]map[string]*template.Template{}
+	for _, lang := range []string{"de", "en"} {
+		m := make(map[string]*template.Template, len(pages))
+		funcs := template.FuncMap{"cssURL": AuthCSSURL, "jsURL": AuthJSURL, "t": textsFor(lang).get}
+		for _, p := range pages {
+			t := template.New(p).Funcs(funcs)
+			m[p] = template.Must(t.ParseFS(templatesFS, "templates/layout.html", "templates/"+p+".html"))
+		}
+		all[lang] = m
 	}
-	return m
+	return all
 }()
 
 // hiddenField is one hidden <input> carried through the login form. Values are
@@ -63,6 +69,7 @@ type signupPageData struct {
 	Name       string
 	Email      string
 	LoginURL   string
+	TermsURL   string // the tenant's terms, linked below the submit button
 }
 
 // messagePageData drives templates/message.html (result/notice pages).
@@ -160,9 +167,37 @@ type layoutData struct {
 	InlineThemeCSS template.CSS
 }
 
-// renderAuthPage writes a server-rendered auth page. It renders into a buffer
-// first, so a template error yields a clean 500 instead of half a page.
-// html/template escapes all data values.
+// authCtx is what a hosted page needs from the tenant's branding: its look
+// and its language. Load it once per response with authCtxFor.
+type authCtx struct {
+	lang  string
+	brand brandView
+	t     texts
+}
+
+// authCtxFor loads the request tenant's branding; without one the page is
+// German with the default brand.
+func authCtxFor(r *http.Request) authCtx {
+	b, ok, _ := currentBranding(r)
+	if !ok {
+		return authCtx{lang: "de", brand: brandView{AppName: defaultAppName}, t: textsFor("de")}
+	}
+	return authCtx{lang: b.Lang(), brand: viewFor(r, b), t: textsFor(b.Lang())}
+}
+
+// render writes a hosted page in the tenant's language.
+func (c authCtx) render(w http.ResponseWriter, status int, data authPage) {
+	renderLayout(w, status, layoutData{Title: data.pageTitle(), Lang: c.lang, Brand: c.brand, Page: data})
+}
+
+// message writes a message page; heading and body are text keys.
+func (c authCtx) message(w http.ResponseWriter, status int, heading, body string) {
+	c.render(w, status, messagePageData{Heading: c.t.get(heading), Body: c.t.get(body)})
+}
+
+// renderAuthPage writes a German page. It renders into a buffer first, so a
+// template error yields a clean 500 instead of half a page. html/template
+// escapes all data values.
 func renderAuthPage(w http.ResponseWriter, r *http.Request, status int, data authPage) {
 	renderLocalized(w, r, status, "de", data)
 }
@@ -174,7 +209,7 @@ func renderLocalized(w http.ResponseWriter, r *http.Request, status int, lang st
 func renderLayout(w http.ResponseWriter, status int, ld layoutData) {
 	var buf bytes.Buffer
 	data := ld.Page
-	tmpl, ok := authPages[data.page()]
+	tmpl, ok := authPages[pageLang(ld.Lang)][data.page()]
 	if !ok {
 		log.Printf("[iam.auth_pages] no template for page %q", data.page())
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -197,6 +232,12 @@ func renderLayout(w http.ResponseWriter, status int, ld layoutData) {
 // templates.
 func RenderMessage(w http.ResponseWriter, r *http.Request, status int, heading, body string) {
 	renderAuthPage(w, r, status, messagePageData{Heading: heading, Body: body})
+}
+
+// RenderTooManyRequests writes the rate limiter's page in the tenant's
+// language.
+func RenderTooManyRequests(w http.ResponseWriter, r *http.Request) {
+	authCtxFor(r).message(w, http.StatusTooManyRequests, "rate.heading", "rate.body")
 }
 
 // RenderLocalizedMessage writes a message page in lang ("en", else German).

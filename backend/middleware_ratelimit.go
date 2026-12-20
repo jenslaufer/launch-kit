@@ -383,8 +383,7 @@ func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
 				browserPath := path == "/authorize" || path == ssoAuthorizePath || path == "/logout" || path == confirmPathPrefix
 				formPath := path == "/forgot-password" || path == "/register"
 				if browserPath && iam.IsBrowserForm(r) || formPath && iam.IsFormPost(r) {
-					iam.RenderMessage(w, rl.withTenant(r), http.StatusTooManyRequests, "Bitte kurz warten",
-						"Zu viele Versuche. Bitte in einer Minute erneut versuchen.")
+					iam.RenderTooManyRequests(w, rl.withTenant(r))
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")

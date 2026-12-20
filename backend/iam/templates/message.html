@@ -2,9 +2,9 @@
 <h1>{{.Heading}}</h1>
 {{if .Body}}<p class="mt-3 text-muted">{{.Body}}</p>{{end}}
 {{- if .RetryURL}}
-<p class="mt-8"><a href="{{.RetryURL}}">Erneut versuchen</a></p>
+<p class="mt-8"><a href="{{.RetryURL}}">{{t "retry"}}</a></p>
 {{- end}}
 {{- if .LoginURL}}
-<p class="mt-8"><a href="{{.LoginURL}}">Zurück zur Anmeldung</a></p>
+<p class="mt-8"><a href="{{.LoginURL}}">{{t "back_to_login"}}</a></p>
 {{- end}}
 {{- end}}

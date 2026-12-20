@@ -115,6 +115,18 @@ describe('BrandingView', () => {
     expect(body.app_name).toBe('Kanban')
   })
 
+  // The form has no fields for them, but PUT replaces every setting.
+  it('keeps locale and terms_url on save', async () => {
+    getBranding.mockResolvedValue({ ...STORED, locale: 'en', terms_url: 'https://example.com/terms' })
+    updateBranding.mockResolvedValue({ ...STORED })
+    wrapper = await mountView()
+    await wrapper.find('[data-test="save"]').trigger('click')
+    await flushPromises()
+    const body = updateBranding.mock.calls[0][0]
+    expect(body.locale).toBe('en')
+    expect(body.terms_url).toBe('https://example.com/terms')
+  })
+
   it('shows field errors from save', async () => {
     updateBranding.mockRejectedValue(axiosError(400, { error: 'invalid_request', fields: [{ field: 'theme.primary', message: 'Farbe ungültig' }] }))
     wrapper = await mountView()

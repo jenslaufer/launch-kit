@@ -68,7 +68,7 @@ const pasteResult = ref(null)
 const loaded = ref(false)
 
 function emptyForm() {
-  return { app_name: '', imprint_url: '', privacy_url: '', theme: Object.fromEntries(ROLES.map((r) => [r, ''])) }
+  return { app_name: '', imprint_url: '', privacy_url: '', terms_url: '', locale: '', theme: Object.fromEntries(ROLES.map((r) => [r, ''])) }
 }
 
 const { loading } = useTenantData(getBranding, {
@@ -77,6 +77,9 @@ const { loading } = useTenantData(getBranding, {
     f.app_name = data.app_name || ''
     f.imprint_url = data.imprint_url || ''
     f.privacy_url = data.privacy_url || ''
+    // No fields for these yet; PUT replaces every setting, so carry them along.
+    f.terms_url = data.terms_url || ''
+    f.locale = data.locale || ''
     for (const [role, value] of Object.entries(data.theme || {})) if (role in f.theme) f.theme[role] = value
     form.value = f
     logoUrl.value = data.logo_url || ''
@@ -95,6 +98,8 @@ const settings = computed(() => ({
   app_name: form.value.app_name,
   imprint_url: form.value.imprint_url,
   privacy_url: form.value.privacy_url,
+  terms_url: form.value.terms_url,
+  locale: form.value.locale,
   theme: Object.fromEntries(Object.entries(form.value.theme).filter(([, v]) => v.trim() !== '')),
 }))
 
