@@ -266,3 +266,40 @@ test('--out prints the warnings of a result but not its secrets', async () => {
   assert.match(r.stdout, /skipped 2 contacts/)
   assert.deepEqual(leaks(r), [])
 })
+
+function runIn(cwd, args, env) {
+  return new Promise((resolve) => {
+    execFile('node', [CLI, ...args], { cwd, env: { ...process.env, ...env } }, (err, stdout, stderr) =>
+      resolve({ code: err ? err.code : 0, stdout, stderr }))
+  })
+}
+
+test('without --agent-env and ./.env.agent the config dir is used', async () => {
+  const cfg = path.join(dir, 'cfg')
+  fs.mkdirSync(path.join(cfg, 'launch-kit'), { recursive: true })
+  fs.renameSync(path.join(dir, '.env.agent'), path.join(cfg, 'launch-kit', '.env.agent'))
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'lk-proj-'))
+  const r = await runIn(project, ['listTenants'], { XDG_CONFIG_HOME: cfg })
+  assert.equal(r.code, 0, r.stderr)
+  assert.equal(logins.length, 1)
+  assert.ok(fs.existsSync(path.join(cfg, 'launch-kit', '.env.agent.token')))
+  assert.deepEqual(fs.readdirSync(project), [])
+})
+
+test('a ./.env.agent in the working directory wins over the config dir', async () => {
+  const r = await runIn(dir, ['listTenants'], { XDG_CONFIG_HOME: path.join(dir, 'nope') })
+  assert.equal(r.code, 0, r.stderr)
+})
+
+test('a missing env file names the example and chmod', async () => {
+  const r = await runIn(fs.mkdtempSync(path.join(os.tmpdir(), 'lk-proj-')), ['listTenants'], { XDG_CONFIG_HOME: path.join(dir, 'none') })
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /\.env\.agent\.example.*chmod 600/)
+})
+
+test('import warnings are scrubbed of injected secrets', async () => {
+  respond = () => [201, JSON.stringify({ warnings: [`rejected ${SMTP_PW}`] })]
+  const r = await run(['importTenant', '--json', '{"slug":"x"}', '--secret', 'smtp.smtp_password=SMTP_PASSWORD', '--confirm', '--out', path.join(dir, 'res.json')])
+  assert.equal(r.code, 0, r.stderr)
+  assert.deepEqual(leaks(r), [])
+})

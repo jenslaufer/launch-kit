@@ -1,11 +1,15 @@
 #!/usr/bin/env node
 // Admin client for a Launch Kit instance. Commands equal OpenAPI operationIds in backend/openapi.yaml.
 // Usage: node tools/launch-kit-admin.mjs <operationId> [--param k=v]... [--json '<body>' | --json-file FILE] [--secret path=KEY]...
-//        [--secret-out FILE] [--out FILE] [--confirm] [--agent-env .env.agent]
+//        [--secret-out FILE] [--out FILE] [--confirm] [--agent-env FILE]
+// --agent-env defaults to ./.env.agent if it exists (a clone of the repo), else to
+// ${XDG_CONFIG_HOME:-~/.config}/launch-kit/.env.agent, outside any project (plugin installs).
 // Logs in as the platform admin from .env.agent (POST /t/<LAUNCH_KIT_TENANT>/auth/login, no client_id) and
 // caches the one-hour token in <agent-env>.token (mode 600). Calls LAUNCH_KIT_URL only.
 // Never prints tokens, passwords or client secrets: they are redacted, written to --secret-out, or read via --secret.
 import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { fileURLToPath } from 'node:url'
 
@@ -45,7 +49,7 @@ export function redact(v) {
 
 function readEnvFile(file) {
   const st = fs.statSync(file, { throwIfNoEntry: false })
-  if (!st) throw new Error(`${file} not found: cp .env.agent.example .env.agent && chmod 600 .env.agent`)
+  if (!st) throw new Error(`${file} not found: create it from .env.agent.example (repo or plugin root), then chmod 600 ${file}`)
   if (st.mode & 0o077) throw new Error(`${file} is readable by others: chmod 600 ${file}`)
   const env = {}
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
@@ -89,7 +93,7 @@ async function main() {
   const { positionals, values: v } = parseArgs({
     allowPositionals: true,
     options: {
-      'agent-env': { type: 'string', default: '.env.agent' }, json: { type: 'string' }, 'json-file': { type: 'string' },
+      'agent-env': { type: 'string' }, json: { type: 'string' }, 'json-file': { type: 'string' },
       param: { type: 'string', multiple: true, default: [] }, secret: { type: 'string', multiple: true, default: [] },
       'secret-out': { type: 'string' }, out: { type: 'string' }, confirm: { type: 'boolean', default: false },
     },
@@ -105,7 +109,7 @@ async function main() {
     if (i < 1) throw new Error(`bad --param ${p}, want k=v`)
     return [p.slice(0, i), p.slice(i + 1)]
   }))
-  const path = entry[1].replace(/\{(\w+)\}/g, (_, name) => {
+  const urlPath = entry[1].replace(/\{(\w+)\}/g, (_, name) => {
     if (params[name] === undefined) throw new Error(`${op}: missing path param ${name} (--param ${name}=...)`)
     if (/^\.{1,2}$/.test(params[name])) throw new Error(`${op}: bad path param ${name}`)
     const val = encodeURIComponent(params[name])
@@ -123,7 +127,8 @@ async function main() {
   if (issuesSecret && !v['secret-out']) throw new Error(`${op} returns a client secret shown only once: pass --secret-out FILE`)
   if (op === 'exportTenant' && !v.out) throw new Error('exportTenant returns users and sealed secrets: pass --out FILE')
 
-  const envFile = v['agent-env']
+  const envFile = v['agent-env'] ?? (fs.existsSync('.env.agent') ? '.env.agent'
+    : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'launch-kit', '.env.agent'))
   const env = readEnvFile(envFile)
   const missing = ['LAUNCH_KIT_URL', 'LAUNCH_KIT_ADMIN_EMAIL', 'LAUNCH_KIT_ADMIN_PASSWORD'].filter((k) => !env[k])
   if (missing.length) throw new Error(`missing in ${envFile}: ${missing.join(', ')}`)
@@ -155,7 +160,7 @@ async function main() {
   token ??= await relogin()
 
   const qs = new URLSearchParams(params).toString()
-  const send = (t) => fetch(`${env.LAUNCH_KIT_URL}${path}${qs ? `?${qs}` : ''}`, {
+  const send = (t) => fetch(`${env.LAUNCH_KIT_URL}${urlPath}${qs ? `?${qs}` : ''}`, {
     method: entry[0], redirect: 'error',
     headers: { authorization: `Bearer ${t}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -171,7 +176,7 @@ async function main() {
     // Import results hold new client secrets; only their warnings are safe to show.
     let warnings
     try { warnings = JSON.parse(text).warnings } catch { /* not JSON */ }
-    if (warnings !== undefined) console.log(JSON.stringify({ warnings: redact(warnings) }, null, 2))
+    if (warnings !== undefined) console.log(injected.reduce((a, h) => a.split(h).join('[redacted]'), JSON.stringify({ warnings: redact(warnings) }, null, 2)))
     return
   }
   let out = /json/.test(res.headers.get('content-type') || '') && text ? JSON.parse(text) : text

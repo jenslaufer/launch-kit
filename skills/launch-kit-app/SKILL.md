@@ -5,7 +5,7 @@ description: Connect an application to a Launch Kit tenant through OIDC - create
 
 # Apps (OAuth clients)
 
-Each app signs users in through the tenant's hosted login and validates the tokens itself. The tenant must exist (`launch-kit-tenant`). Commands run from the Launch Kit repo root as the platform admin from `.env.agent`. Installed as a plugin or extension instead of a clone, the tool sits two folders above this skill's folder: use `<skill folder>/../../tools/launch-kit-admin.mjs` in place of `tools/launch-kit-admin.mjs`; `.env.agent` stays in your working directory.
+Each app signs users in through the tenant's hosted login and validates the tokens itself. The tenant must exist (`launch-kit-tenant`). Commands run from the Launch Kit repo root as the platform admin from `.env.agent`. Installed as a plugin or extension instead of a clone, the tool sits two folders above this skill's folder: use `<skill folder>/../../tools/launch-kit-admin.mjs` in place of `tools/launch-kit-admin.mjs`. Keep the env file at `~/.config/launch-kit/.env.agent` (from `<skill folder>/../../.env.agent.example`, mode 600), outside any project so no commit picks it up; the tool finds it there, and `.env.agent` below means that file.
 
 Never print secrets. A client secret goes straight into a file through `--secret-out`; the tool shows it redacted.
 
