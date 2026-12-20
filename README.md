@@ -9,8 +9,10 @@ campaigns and automated email flows.
 
 Everything the admin UI does is an API call, described in one OpenAPI spec.
 A script or an AI agent can therefore set up a tenant, register an OAuth
-client, create a sign-up segment and write a nurture sequence with a
-service token (`client_credentials`) — no clicking required.
+client, create a sign-up segment and write a nurture sequence — no clicking
+required. Apps and machines call the API with service tokens
+(`client_credentials`); the operator tools log in as the platform admin from
+`.env.agent`.
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 
@@ -74,9 +76,7 @@ Without `SMTP_HOST`, mails are not sent: the log shows recipient, subject, heade
 Back up `SMTP_ENCRYPTION_KEY` and `KEY_ENCRYPTION_KEY`: without them, stored
 SMTP passwords and signing keys cannot be read.
 
-For a production server with HTTPS (Caddy, pinned images, backups) see
-[deploy/README.md](deploy/README.md) and the
-[Deployment Guide](docs/deployment.md).
+For a production server with HTTPS see [Run it in production](#run-it-in-production).
 
 ### Demo App (FastAPI + Vue 3)
 
@@ -95,13 +95,38 @@ the demo admin password once `DEV_MODE` is off.
 | Demo Frontend | `:4000` | Example app (register, login, notes) |
 | Demo Backend | internal | FastAPI, validates tokens via JWKS |
 
+## Run it in production
+
+`deploy/` runs Launch Kit behind Caddy with automatic HTTPS and pinned images. You need:
+
+- [ ] A Linux server with Docker Compose v2 and `openssl`.
+- [ ] A domain with an A record pointing at the server, or `<server ip>.sslip.io` for a test.
+- [ ] Ports 80 and 443 open from the internet. A host firewall (ufw, cloud firewall) must allow 80/tcp, 443/tcp and 443/udp; ufw also needs route rules ([details](deploy/README.md#prerequisites)).
+- [ ] An SMTP account for verification and password-reset mails.
+
+On the server:
+
+```bash
+git clone https://github.com/jenslaufer/launch-kit.git /opt/launch-kit && cd /opt/launch-kit/deploy
+cp .env.example .env && chmod 600 .env
+for k in SIGNING_KEY SMTP_ENCRYPTION_KEY KEY_ENCRYPTION_KEY; do sed -i "s|^$k=\$|$k=$(openssl rand -hex 32)|" .env; done
+sed -i "s|^ADMIN_PASSWORD=\$|ADMIN_PASSWORD=$(openssl rand -base64 24)|" .env
+# Set DOMAIN, ADMIN_EMAIL and SMTP_* in .env. LAUNCH_KIT_VERSION is pinned to v1.1.0.
+./deploy.sh
+curl -s https://<domain>/platform/health   # {"commit":"0042390","status":"ok"}; the first certificate takes 1-2 minutes
+```
+
+Step by step, with firewall rules, updates and backups: [deploy/README.md](deploy/README.md). Reverse proxy, SMTP and key handling: [Deployment Guide](docs/deployment.md).
+
 ## Set up with an agent
 
-Clone the repo, open it in your coding agent and paste this prompt:
+Clone the repo, open it in your coding agent and paste this prompt. Pick one target:
 
 ```text
-Set up Launch Kit for production on this server. Use the launch-kit-setup skill in skills/ (or follow its steps if you cannot load skills). Ask me for the domain, the admin email and the SMTP provider; I type passwords into the env files myself. Never print secrets.
+Set up Launch Kit in production on <this server | the server I reach with ssh user@host>. Use the launch-kit-setup skill in skills/ (or follow its steps if you cannot load skills). Ask me for the domain, the admin email and the SMTP provider; I type passwords into the env files myself. Ask me before every change to the host. Never print secrets.
 ```
+
+For a local test instance, write "Set up Launch Kit in local test mode on this machine" instead. The skill builds the images, starts them and connects the admin tool.
 
 The skills in `skills/` (agents that look in `.agents/skills` or `.claude/skills` find them through symlinks) then cover the rest: `launch-kit-tenant` (tenants, SMTP, branding), `launch-kit-app` (OIDC clients for your apps), `launch-kit-leads` (opt-in forms, segments, contacts), `launch-kit-mail` (mails, campaigns, flows) and `launch-kit-ops` (backup, update, key rotation, export). They call `tools/launch-kit-admin.mjs`, which logs in with the admin credentials in `.env.agent` (mode 600, git-ignored, from `.env.agent.example`). Deletes, sends and changes that can lock people out ask you first. See [AGENTS.md](AGENTS.md).
 

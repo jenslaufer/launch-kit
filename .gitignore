@@ -10,3 +10,6 @@ frontend/coverage/
 .playwright-mcp/
 .env.agent*
 !.env.agent.example
+
+# Local Compose overrides (own image names, pinned subnet)
+docker-compose.override.yml

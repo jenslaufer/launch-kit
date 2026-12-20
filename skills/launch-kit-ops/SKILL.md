@@ -16,7 +16,7 @@ curl -s <base>/version.json      # frontend commit
 
 `<base>` is `https://<domain>` in production, `http://localhost:<EXTERNAL_PORT>` locally.
 
-Both commits must match `LAUNCH_KIT_VERSION` in `deploy/.env` (`sha-<commit>`). Different commits mean a partial deploy; the admin sidebar turns amber.
+Both commits must match `LAUNCH_KIT_VERSION` in `deploy/.env`: `sha-<commit>` carries it in the name, a release tag points at it (`v1.1.0` is `0042390`; else `git rev-parse --short=7 '<tag>^{commit}'`). Different commits mean a partial deploy; the admin sidebar turns amber.
 
 ## 2. Startup warnings
 
@@ -50,7 +50,7 @@ It prints `ok` and the tenant slugs. A real restore overwrites the live database
 ## 4. Update or roll back
 
 1. Back up (step 3).
-2. Pick the target tag `sha-<7 hex>` and check it exists for `launch-kit` and `launch-kit-frontend` (`launch-kit-setup`, step 4).
+2. Pick the target tag, a release `vX.Y.Z` or a commit `sha-<7 hex>`, and check it exists for `launch-kit` and `launch-kit-frontend` (`launch-kit-setup`, step 4).
 3. Show the human the old and new value. On their yes, set `LAUNCH_KIT_VERSION` in `deploy/.env` and run `./deploy.sh`.
 4. Check step 1: the commit matches the new tag. Then check step 2.
 
