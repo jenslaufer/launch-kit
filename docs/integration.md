@@ -22,14 +22,15 @@ Step-by-step for a single-page app:
 
 ```bash
 TOKEN=$(curl -s http://localhost:8080/t/my-app/auth/login \
-  -d '{"email":"admin@my-app.com","password":"secret"}' | jq -r .access_token)
+  -H "Content-Type: application/json" \
+  -d '{"email":"<tenant admin email>","password":"<password>"}' | jq -r .access_token)
 
 curl -X POST http://localhost:8080/t/my-app/auth/clients \
-  -H "Authorization: Bearer $TOKEN" \
-  -d '{"name": "My SPA", "redirect_uris": ["http://localhost:4000/callback"]}'
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "My SPA", "public": true, "redirect_uris": ["http://localhost:4000/callback"]}'
 ```
 
-Save the returned `client_id` and `client_secret`.
+Save the returned `client_id`. A public client (SPA, mobile app) gets no secret and must use PKCE. A server backend registers without `"public": true`, stores the `client_secret` from this response (shown only once) and sends it at the token endpoint (`client_secret=...` or HTTP Basic).
 
 ### 2. Generate PKCE Challenge
 
@@ -89,8 +90,11 @@ Response:
 ```bash
 curl -X POST http://localhost:8080/t/my-app/auth/token \
   -d "grant_type=refresh_token" \
-  -d "refresh_token=rt-..."
+  -d "refresh_token=rt-..." \
+  -d "client_id=CLIENT_ID"
 ```
+
+`client_id` is required; a confidential client also sends its `client_secret`.
 
 ## Token Validation
 
@@ -213,7 +217,9 @@ curl -X POST http://localhost:8080/t/my-app/marketing/admin/segments/SEG_ID/cont
 ### Sending Campaigns
 
 Campaigns are `{mail_id, segment_ids}` — the email content (subject, HTML,
-sender, attachments) lives on the `Mail` resource. Create the mail first,
+attachments) lives on the `Mail` resource. The sender comes from the tenant's
+SMTP settings (`smtp_from`, `smtp_from_name`) or the server's `SMTP_FROM`; a
+mail's `from_name` and `from_email` are stored but not used when sending. Create the mail first,
 then reference it from a campaign.
 
 ```bash
@@ -223,9 +229,7 @@ MAIL_ID=$(curl -sX POST http://localhost:8080/t/my-app/marketing/admin/mails \
   -d '{
     "slug": "welcome",
     "subject": "Welcome!",
-    "html_body": "<h1>Hello {{.Name}}</h1><p><a href=\"{{.UnsubscribeURL}}\">Unsubscribe</a></p>",
-    "from_name": "My App",
-    "from_email": "hello@my-app.com"
+    "html_body": "<h1>Hello {{.Name}}</h1><p><a href=\"{{.UnsubscribeURL}}\">Unsubscribe</a></p>"
   }' | jq -r .id)
 
 # 2. Create a campaign targeting a segment
@@ -378,7 +382,7 @@ curl http://localhost:8080/platform/admin/tenants/TENANT_ID/export \
   -H "Authorization: Bearer $PLATFORM_ADMIN_TOKEN"
 ```
 
-Returns the full tenant config (users, clients, segments, contacts, mails, draft campaigns). Passwords and SMTP secrets are never exported.
+Returns the full tenant config (users, clients, segments, contacts, mails, draft campaigns). The default `mode=seed` leaves out passwords, client secrets and the SMTP password. `mode=migration` includes them, sealed with `SMTP_ENCRYPTION_KEY`: the target opens them only with the same key (current or `SMTP_ENCRYPTION_KEY_PREVIOUS`).
 
 ### Import to Another Instance
 
@@ -390,7 +394,7 @@ curl -X POST http://localhost:8080/platform/admin/tenants/import \
   -d @tenant-export.json
 ```
 
-If the slug already exists, the import is skipped and the existing tenant ID is returned.
+If the slug already exists, the import answers 409 `conflict` and changes nothing. Only the batch import skips existing slugs.
 
 ### Batch Migration
 

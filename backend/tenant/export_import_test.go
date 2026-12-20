@@ -1310,8 +1310,8 @@ func TestImport_DuplicateEmailInUsers_ReturnsError(t *testing.T) {
 		"slug": "dupe-email-users",
 		"name": "Duplicate Email Users",
 		"users": []map[string]interface{}{
-			{"email": "dup@example.com", "password": "pass1", "name": "First", "role": "admin"},
-			{"email": "dup@example.com", "password": "pass2", "name": "Second", "role": "member"},
+			{"email": "dup@example.com", "password": "password1", "name": "First", "role": "admin"},
+			{"email": "dup@example.com", "password": "password2", "name": "Second", "role": "member"},
 		},
 	}
 	resp := doImportRaw(t, env, payload, tok)
