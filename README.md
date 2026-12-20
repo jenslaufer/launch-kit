@@ -166,7 +166,7 @@ To switch to Keycloak, Auth0, or any OIDC provider — change these three vars. 
 
 50+ API endpoints covering OIDC/Auth, user management, marketing (contacts, segments, campaigns), and tenant administration.
 
-Every endpoint is described in the OpenAPI 3.1 spec [`backend/openapi.yaml`](backend/openapi.yaml), served at `GET /platform/openapi.yaml`. [API Reference](docs/api.md) explains routing, tokens, errors, rate limits, the flow grammar and template variables.
+Every endpoint is described in the OpenAPI 3.1 spec [`backend/openapi.yaml`](backend/openapi.yaml), served at `GET /platform/openapi.yaml`. Coding agents start at `GET /llms.txt`. [API Reference](docs/api.md) explains routing, tokens, errors, rate limits, the flow grammar and template variables.
 
 ## Admin UI
 
