@@ -5,7 +5,7 @@ description: Operate a running Launch Kit instance - health and build commit, ba
 
 # Operate Launch Kit
 
-Tool commands (`node tools/launch-kit-admin.mjs`) run from the repo root; outside a clone (plugin install) use `node ${CLAUDE_PLUGIN_ROOT}/tools/launch-kit-admin.mjs`. Production commands run in `deploy/` on the server and always pass `-f docker-compose.prod.yml`: without it Compose picks the repo-root `docker-compose.yml` and acts on another project without an error. **Ask the human first** before any step that changes the server. Never print secrets.
+Tool commands (`node tools/launch-kit-admin.mjs`) run from the repo root; installed as a plugin or extension, use `<skill folder>/../../tools/launch-kit-admin.mjs` instead. Production commands run in `deploy/` on the server and always pass `-f docker-compose.prod.yml`: without it Compose picks the repo-root `docker-compose.yml` and acts on another project without an error. **Ask the human first** before any step that changes the server. Never print secrets.
 
 ## 1. Health and build commit
 

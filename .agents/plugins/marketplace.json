@@ -1,0 +1,20 @@
+{
+  "name": "launch-kit",
+  "interface": {
+    "displayName": "Launch Kit"
+  },
+  "plugins": [
+    {
+      "name": "launch-kit",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

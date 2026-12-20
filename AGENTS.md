@@ -18,5 +18,6 @@ Multi-tenant OIDC identity provider and email marketing server. Go backend (SQLi
 
 ## Operate an instance
 
-- Skills in `.agents/skills/` (Agent Skills standard; Claude Code reads them through the `.claude/skills` symlink): `launch-kit-setup`, `launch-kit-tenant`, `launch-kit-app`, `launch-kit-leads`, `launch-kit-mail`, `launch-kit-ops`. Each is plain steps; follow them by hand if your agent cannot load skills. Keep their commands in step with `tools/` and the spec.
+- Skills in `skills/` (Agent Skills standard; `.agents/skills` and `.claude/skills` link there): `launch-kit-setup`, `launch-kit-tenant`, `launch-kit-app`, `launch-kit-leads`, `launch-kit-mail`, `launch-kit-ops`. Each is plain steps; follow them by hand if your agent cannot load skills. Keep their commands in step with `tools/` and the spec.
+- The repo root is also a plugin: `plugin.json` (Agent Plugins: Codex, Copilot, Cursor, VS Code), `.claude-plugin/` (Claude Code), `gemini-extension.json` (Gemini CLI), marketplaces in `.claude-plugin/` and `.agents/plugins/`. Skills must stay in root `skills/`: Agent Plugins and Gemini read only that path.
 - `tools/launch-kit-admin.mjs <operationId>` calls one admin operation. It logs in as the platform admin from `.env.agent` (mode 600, git-ignored, from `.env.agent.example`), which Compose never loads. Deletes, sends, flow activation, secret rotation and tenant, user or client updates need `--confirm`: ask the human first.

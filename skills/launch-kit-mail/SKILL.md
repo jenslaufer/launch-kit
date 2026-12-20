@@ -5,7 +5,7 @@ description: Write mail templates, send campaigns to a segment, and automate mai
 
 # Mail
 
-All commands run from the repo root with `.env.agent` set up (see `.env.agent.example`). Outside a clone of the repo (installed as a Claude Code plugin), run the tool as `node ${CLAUDE_PLUGIN_ROOT}/tools/launch-kit-admin.mjs`; `.env.agent` stays in your working directory. `<slug>` is the tenant slug. A mail is the content; campaigns and flow `send` steps reference it.
+All commands run from the repo root with `.env.agent` set up (see `.env.agent.example`). Installed as a plugin or extension instead of a clone, the tool sits two folders above this skill's folder: use `<skill folder>/../../tools/launch-kit-admin.mjs` in place of `tools/launch-kit-admin.mjs`; `.env.agent` stays in your working directory. `<slug>` is the tenant slug. A mail is the content; campaigns and flow `send` steps reference it.
 
 ## 1. Sender
 
