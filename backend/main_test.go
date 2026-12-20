@@ -5294,8 +5294,8 @@ func TestForgotPasswordSendsEmail(t *testing.T) {
 	if mail.To != "reset@example.com" {
 		t.Errorf("expected email to reset@example.com, got %s", mail.To)
 	}
-	if mail.Subject != "Reset your password" {
-		t.Errorf("expected subject 'Reset your password', got %s", mail.Subject)
+	if mail.Subject != "Passwort zurücksetzen" {
+		t.Errorf("expected subject 'Passwort zurücksetzen', got %s", mail.Subject)
 	}
 	if !strings.Contains(mail.Body, "/reset-password/") {
 		t.Error("expected email body to contain reset link")

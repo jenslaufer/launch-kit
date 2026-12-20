@@ -513,7 +513,7 @@ func TestForgotPasswordMailUsesFixedLinkText(t *testing.T) {
 	if len(mails) != 1 {
 		t.Fatalf("mailer called %d times, want 1", len(mails))
 	}
-	if !regexp.MustCompile(`<a href="[^"]*">Reset password</a>`).MatchString(mails[0].body) {
+	if !regexp.MustCompile(`<a href="[^"]*">Passwort zurücksetzen</a>`).MatchString(mails[0].body) {
 		t.Errorf("mail link text is not the fixed text:\n%s", mails[0].body)
 	}
 }

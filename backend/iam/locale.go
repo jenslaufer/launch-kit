@@ -111,6 +111,12 @@ var authTexts = map[string]texts{
 <p><a href="%s">Passwort zurücksetzen</a></p>
 <p>Wenn du das nicht warst, ignoriere diese E-Mail.</p>
 </body></html>`,
+		"mail.reset.subject": "Passwort zurücksetzen",
+		"mail.reset.body": `<!DOCTYPE html><html><body>
+<p>Klicke auf den Link, um dein Passwort zurückzusetzen:</p>
+<p><a href="%s">Passwort zurücksetzen</a></p>
+<p>Der Link ist 1 Stunde gültig.</p>
+</body></html>`,
 	},
 	"en": {
 		"imprint": "Imprint", "privacy": "Privacy", "terms": "Terms",
@@ -173,6 +179,12 @@ var authTexts = map[string]texts{
 <p>An account already exists for this email address. If you forgot your password, reset it here:</p>
 <p><a href="%s">Reset password</a></p>
 <p>If this was not you, ignore this email.</p>
+</body></html>`,
+		"mail.reset.subject": "Reset your password",
+		"mail.reset.body": `<!DOCTYPE html><html><body>
+<p>Click the link below to reset your password:</p>
+<p><a href="%s">Reset password</a></p>
+<p>This link expires in 1 hour.</p>
 </body></html>`,
 	},
 }

@@ -1607,8 +1607,8 @@ func TestForgotPasswordSendsEmail(t *testing.T) {
 	if sentTo != "user@example.com" {
 		t.Errorf("email sent to %q, want user@example.com", sentTo)
 	}
-	if sentSubject != "Reset your password" {
-		t.Errorf("subject = %q, want 'Reset your password'", sentSubject)
+	if sentSubject != "Passwort zurücksetzen" {
+		t.Errorf("subject = %q, want 'Passwort zurücksetzen'", sentSubject)
 	}
 	// Without a tenant middleware in this test wiring, tenantctx is empty —
 	// document that the mailer still receives a (possibly empty) tenantID so

@@ -192,12 +192,14 @@ func TestGermanAuthMailsUnchanged(t *testing.T) {
 	env, mc := newRecoveryEnv(t)
 	postForm(t, env, "/register", signupForm("Neu", newUser))
 	postForm(t, env, "/register", signupForm("Alt", recoveryUser))
+	postForm(t, env, "/forgot-password", url.Values{"email": {recoveryUser}})
 	subjects := map[string]string{}
 	for _, m := range mc.settled() {
 		subjects[m.subject] = m.body
 	}
 	if !strings.Contains(subjects["Bestätige deine E-Mail-Adresse"], "<p>Der Link ist 24 Stunden gültig. Wenn du dich nicht registriert hast, ignoriere diese E-Mail.</p>") ||
-		!strings.Contains(subjects["Du hast bereits ein Konto"], ">Passwort zurücksetzen</a>") {
+		!strings.Contains(subjects["Du hast bereits ein Konto"], ">Passwort zurücksetzen</a>") ||
+		!strings.Contains(subjects["Passwort zurücksetzen"], "<p>Der Link ist 1 Stunde gültig.</p>") {
 		t.Errorf("German mails changed: %v", subjects)
 	}
 }
