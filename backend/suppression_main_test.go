@@ -386,8 +386,19 @@ func TestSuppressionAdmin_CreateFromRelayAndExisting(t *testing.T) {
 	if got.Reason != suppression.ReasonBounce || got.MessageID != "ses-1" {
 		t.Errorf("existing entry = %+v, want the first report unchanged", got)
 	}
-	if entries, _ := e.audit.Query(e.platform.ID, string(audit.ActionSuppressionCreate), 10); len(entries) != 1 {
-		t.Errorf("%d create audits, want 1 (none for the existing address)", len(entries))
+	entries, _ := e.audit.Query(e.platform.ID, string(audit.ActionSuppressionCreate), 10)
+	if len(entries) != 1 {
+		t.Fatalf("%d create audits, want 1 (none for the existing address)", len(entries))
+	}
+	if d := entries[0].Detail; !strings.Contains(d, "source=postmark") || !strings.Contains(d, "message_id=pm-1") {
+		t.Errorf("create audit detail = %q, want source and message id", d)
+	}
+
+	// A relay's message id stays out of the log of a tenant whose send is skipped.
+	newTenantAwareMailer(nil, &marketing.CaptureMailer{}, nil, e.guard)(e.acme.ID, "r@example.com", "s", "b")
+	skipped, _ := e.audit.Query(e.acme.ID, string(audit.ActionMailSuppressed), 10)
+	if len(skipped) != 1 || strings.Contains(skipped[0].Detail, "pm-1") {
+		t.Errorf("tenant audit = %+v, want one mail_suppressed without the relay's message id", skipped)
 	}
 }
 
@@ -409,6 +420,9 @@ func TestSuppressionAdmin_CreateRejectsBadInput(t *testing.T) {
 		`{"email":"a@example.com","detail":"` + long + `"}`,
 		`{"email":"a@example.com","message_id":"` + long + `"}`,
 		`{"email":"a@example.com","ses_message_id":"x"}`,
+		`{"email":"a@example.com","message_id":"a b"}`,
+		`{"email":"a@example.com","message_id":"a\nsource=ses"}`,
+		`{"email":"a@example.com","message_id":"é"}`,
 		`{"email":"a@example.com"} {"email":"b@example.com"}`,
 	} {
 		if rec := doAdminJSON(mux, http.MethodPost, "/admin/suppressions", tok, body); rec.Code != http.StatusBadRequest {
@@ -419,7 +433,7 @@ func TestSuppressionAdmin_CreateRejectsBadInput(t *testing.T) {
 		t.Errorf("%d entries after bad input, want only the seeded one", len(page))
 	}
 	big := `{"email":"a@example.com","detail":"` + strings.Repeat("a", 8<<10) + `"}`
-	if rec := doAdminJSON(mux, http.MethodPost, "/admin/suppressions", tok, big); rec.Code != http.StatusRequestEntityTooLarge && rec.Code != http.StatusBadRequest {
-		t.Errorf("oversized body: status = %d, want 413 or 400", rec.Code)
+	if rec := doAdminJSON(mux, http.MethodPost, "/admin/suppressions", tok, big); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversized body: status = %d, want 413", rec.Code)
 	}
 }

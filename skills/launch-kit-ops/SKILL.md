@@ -110,10 +110,10 @@ node tools/launch-kit-admin.mjs deleteSuppression --param email=<address> --conf
 
 The address gets mail at once; the removal is audited as `suppression_delete`.
 
-Block an address by hand when the human asks (e.g. a recipient asked by mail to get nothing more):
+Block an address by hand only when the human asks (e.g. a recipient asked by mail to get nothing more): it stops mail from every tenant. **Ask the human first.** On their yes:
 
 ```sh
-node tools/launch-kit-admin.mjs createSuppression --json '{"email":"<address>","reason":"manual","detail":"<why>"}'
+node tools/launch-kit-admin.mjs createSuppression --confirm --json '{"email":"<address>","reason":"manual","detail":"<why>"}'
 ```
 
 201 adds it (audited as `suppression_create`); 200 means it was already listed and keeps its first report.

@@ -35,9 +35,10 @@ function loadOperations() {
 }
 export const OPERATIONS = loadOperations()
 
-// Deletes, sends, secret rotation and changes that can lock people out or overwrite a tenant.
+// Deletes, sends, secret rotation, changes that can lock people out or overwrite a tenant,
+// and createSuppression, which stops mail to an address from every tenant.
 const CONFIRM = new Set(['sendCampaign', 'activateFlow', 'rotateClientSecret', 'updateTenant', 'updateUser', 'updateClient',
-  'importTenant', 'importTenantBatch', 'importContacts'])
+  'importTenant', 'importTenantBatch', 'importContacts', 'createSuppression'])
 export const needsConfirm = (op) => CONFIRM.has(op) || op.startsWith('delete') || op === 'removeSegmentContact'
 
 // Replaces every occurrence of the given values in all strings of v. Runs before

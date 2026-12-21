@@ -82,7 +82,7 @@ tags:
   - name: platform-tenants
     description: Tenant management. Platform admin token; some operations also take a `tenant:create` service token. No tenant middleware runs in front of these routes.
   - name: platform-suppressions
-    description: Addresses Amazon SES reported as hard-bounced or complained. One list for all tenants; no path sends mail to them. The admin routes take a platform admin token; the SNS endpoint is public and signature-checked.
+    description: Addresses that hard-bounced, complained or were blocked by an admin. One list for all tenants; no path sends mail to them. Amazon SES feeds it through the public, signature-checked SNS endpoint; other providers through a relay calling createSuppression. The admin routes take a platform admin token.
   - name: platform
     description: Health, this spec and the shared assets of the hosted pages.
 
@@ -4039,9 +4039,9 @@ components:
       properties:
         email: {type: string, format: email, description: One bare address; stored trimmed and lowercase.}
         reason: {type: string, enum: [bounce, complaint, manual], default: manual}
-        detail: {type: string, maxLength: 200}
+        detail: {type: string, description: At most 200 bytes.}
         source: {type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', default: manual}
-        message_id: {type: string, maxLength: 200}
+        message_id: {type: string, pattern: '^[\x21-\x7e]*$', maxLength: 200, description: 'Visible ASCII, no spaces. Logged only in the platform tenant''s audit, never in the `mail_suppressed` entries of other tenants.'}
     SNSMessage:
       type: object
       required: [Type, MessageId, TopicArn, Timestamp, SignatureVersion, Signature, SigningCertURL]

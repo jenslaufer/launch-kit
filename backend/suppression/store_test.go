@@ -111,8 +111,10 @@ func TestGuard_SkipsSuppressedAndAudits(t *testing.T) {
 		t.Fatalf("%d audit entries, want 1", len(got))
 	}
 	a := got[0]
-	if a.TargetID != entry.ID || !strings.Contains(a.Detail, "ses-77") || !strings.Contains(a.Detail, ReasonBounce) {
-		t.Errorf("audit = %+v, want target id %s and the SES message id", a, entry.ID)
+	// The entry lands in the sending tenant's log, which may be another
+	// tenant than the one whose mail was reported: no message id there.
+	if a.TargetID != entry.ID || strings.Contains(a.Detail, "ses-77") || !strings.Contains(a.Detail, "reason="+ReasonBounce) || !strings.Contains(a.Detail, "source="+SourceSES) {
+		t.Errorf("audit = %+v, want target id %s, reason and source, no message id", a, entry.ID)
 	}
 	if strings.Contains(a.Actor+a.Target+a.Detail, "x@example.com") {
 		t.Errorf("audit entry names the address: %+v", a)
@@ -182,5 +184,16 @@ func TestNewStore_MigratesSESColumn(t *testing.T) {
 	}
 	if got, _ := s.Get("new@example.com"); got == nil || got.Source != SourceManual {
 		t.Errorf("new row after migration = %+v, want source manual", got)
+	}
+
+	// A rollback to the first release must keep working: its queries name
+	// ses_message_id and know nothing of source and message_id.
+	var old string
+	if err := db.QueryRow(`SELECT ses_message_id FROM email_suppressions WHERE email = 'old@example.com'`).Scan(&old); err != nil || old != "ses-old" {
+		t.Errorf("old release read = %q, %v; want ses-old", old, err)
+	}
+	if _, err := db.Exec(`INSERT INTO email_suppressions (email, id, reason, detail, ses_message_id, created_at)
+		VALUES ('rollback@example.com', 'id-2', 'bounce', '', 'ses-rb', '2026-12-21 09:00:00')`); err != nil {
+		t.Errorf("old release insert: %v", err)
 	}
 }

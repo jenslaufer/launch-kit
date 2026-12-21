@@ -58,7 +58,9 @@ type Store struct {
 }
 
 // NewStore creates the table when missing and migrates the first release's
-// table (ses_message_id, no source; every row came from SES).
+// table (ses_message_id, no source; every row came from SES). The migration
+// only adds columns: ses_message_id stays, so a rollback to that release
+// still reads and writes the table.
 func NewStore(db *sql.DB) (*Store, error) {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS email_suppressions (
 		email TEXT PRIMARY KEY,
@@ -79,8 +81,8 @@ func NewStore(db *sql.DB) (*Store, error) {
 }
 
 func migrateSESColumns(db *sql.DB) error {
-	var legacy int
-	if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info('email_suppressions') WHERE name = 'ses_message_id'`).Scan(&legacy); err != nil || legacy == 0 {
+	var current int
+	if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info('email_suppressions') WHERE name = 'message_id'`).Scan(&current); err != nil || current > 0 {
 		return err
 	}
 	tx, err := db.Begin()
@@ -89,8 +91,9 @@ func migrateSESColumns(db *sql.DB) error {
 	}
 	defer tx.Rollback()
 	for _, stmt := range []string{
-		`ALTER TABLE email_suppressions RENAME COLUMN ses_message_id TO message_id`,
-		`ALTER TABLE email_suppressions ADD COLUMN source TEXT NOT NULL DEFAULT '` + SourceSES + `'`,
+		`ALTER TABLE email_suppressions ADD COLUMN source TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE email_suppressions ADD COLUMN message_id TEXT NOT NULL DEFAULT ''`,
+		`UPDATE email_suppressions SET source = '` + SourceSES + `', message_id = ses_message_id`,
 	} {
 		if _, err := tx.Exec(stmt); err != nil {
 			return err
@@ -128,7 +131,8 @@ func ValidReason(r string) bool {
 	return r == ReasonBounce || r == ReasonComplaint || r == ReasonManual
 }
 
-// auditDetail describes an entry for audit logs, without the address.
+// auditDetail describes an entry for the platform tenant's audit log,
+// without the address.
 func (e *Entry) auditDetail() string {
 	return "reason=" + e.Reason + " source=" + e.Source + " message_id=" + e.MessageID
 }
@@ -197,7 +201,9 @@ func (g *Guard) Suppressed(tenantID, to string) (bool, error) {
 		if err := g.Audit.Record(audit.Entry{
 			TenantID: tenantID, Actor: "system", Action: audit.ActionMailSuppressed,
 			Target: "suppression", TargetID: e.ID, Result: audit.ResultSuccess,
-			Detail: e.auditDetail(),
+			// The sending tenant may not be the one whose mail was reported:
+			// no message id here, it can name another tenant's domain.
+			Detail: "reason=" + e.Reason + " source=" + e.Source,
 		}); err != nil {
 			log.Printf("suppression: audit skipped send tenant=%q: %v", tenantID, err)
 		}

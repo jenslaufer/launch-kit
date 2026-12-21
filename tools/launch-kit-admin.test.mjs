@@ -70,7 +70,7 @@ test('operations come from the spec and cover only admin routes', () => {
 })
 
 test('deletes, sends and lockout-prone changes need confirm', () => {
-  for (const op of ['deleteTenant', 'deleteUser', 'sendCampaign', 'activateFlow', 'rotateClientSecret', 'updateTenant', 'updateUser', 'importTenant']) assert.ok(needsConfirm(op), op)
+  for (const op of ['deleteTenant', 'deleteUser', 'sendCampaign', 'activateFlow', 'rotateClientSecret', 'updateTenant', 'updateUser', 'importTenant', 'createSuppression']) assert.ok(needsConfirm(op), op)
   for (const op of ['listTenants', 'createSegment', 'createMail', 'getCampaignStats']) assert.ok(!needsConfirm(op), op)
 })
 

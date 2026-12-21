@@ -92,10 +92,15 @@ func intParam(r *http.Request, name string, def, lo, hi int) (int, bool) {
 const (
 	maxCreateBytes = 4 << 10
 	maxFieldLen    = 200
+	errTooLarge    = "request body too large"
 )
 
 // sourcePattern keeps a relay's provider name a short lowercase word.
 var sourcePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+
+// messageIDPattern allows visible ASCII only, so the id cannot add fields
+// to the audit detail.
+var messageIDPattern = regexp.MustCompile(`^[\x21-\x7e]*$`)
 
 type createRequest struct {
 	Email     string `json:"email"`
@@ -111,7 +116,11 @@ type createRequest struct {
 func (h *AdminHandler) create(w http.ResponseWriter, r *http.Request, user *iam.User) {
 	var req createRequest
 	if msg := decodeCreate(w, r, &req); msg != "" {
-		iam.WriteError(w, http.StatusBadRequest, "invalid_request", msg)
+		status := http.StatusBadRequest
+		if msg == errTooLarge {
+			status = http.StatusRequestEntityTooLarge
+		}
+		iam.WriteError(w, status, "invalid_request", msg)
 		return
 	}
 	added, err := h.Store.Add(Entry{Email: req.Email, Reason: req.Reason, Detail: req.Detail, Source: req.Source, MessageID: req.MessageID})
@@ -140,6 +149,10 @@ func decodeCreate(w http.ResponseWriter, r *http.Request, req *createRequest) st
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxCreateBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(req); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			return errTooLarge
+		}
 		return "body must be one JSON object with email and optional reason, detail, source, message_id"
 	}
 	if dec.More() {
@@ -163,6 +176,9 @@ func decodeCreate(w http.ResponseWriter, r *http.Request, req *createRequest) st
 	}
 	if len(req.Detail) > maxFieldLen || len(req.MessageID) > maxFieldLen {
 		return "detail and message_id must be at most 200 bytes"
+	}
+	if !messageIDPattern.MatchString(req.MessageID) {
+		return "message_id must be visible ASCII without spaces"
 	}
 	return ""
 }

@@ -33,7 +33,7 @@ backend/
   tenantctx/
     tenantctx.go           Request context helpers (tenant ID + slug)
   audit/                   Append-only admin action log (audit_logs table)
-  suppression/             SES bounce/complaint list, SNS feedback endpoint, send guard
+  suppression/             Suppression list, send guard, admin API; ses.go: SES/SNS adapter
   csrf/                    Double-submit CSRF token middleware for cookie sessions
   urlguard/                SSRF guard for outbound webhook URLs
   pathutil/                Tenant/domain URL prefix stripping helpers
