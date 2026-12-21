@@ -45,6 +45,7 @@ See [.env.example](../.env.example) for all supported variables with description
 | `AWS_ACCESS_KEY_ID` | — | AWS credentials (default chain) |
 | `AWS_SECRET_ACCESS_KEY` | — | AWS credentials (default chain) |
 | `EXTERNAL_PORT` | `3000` | Host port for the frontend |
+| `SES_SNS_TOPIC_ARN` | — | Comma list of SNS topic ARNs whose SES feedback `/platform/ses-feedback` accepts; unset turns the endpoint off (404) — see [below](#ses-bounces-and-complaints) |
 
 ### SMTP_ENCRYPTION_KEY
 
@@ -330,6 +331,61 @@ Each tenant can have its own SMTP configuration. Set via the tenant import API:
 ```
 
 If a tenant has no SMTP config, the global SMTP settings are used. If no global SMTP is configured, emails are logged to stdout.
+
+### SES bounces and complaints
+
+Amazon SES reviews an account at about 5 % hard bounces or 0.1 % complaints
+and can pause sending. A pause stops the mail of every tenant at once. So
+Launch Kit keeps one suppression list for all tenants: SES reports a
+permanent bounce or a complaint to `POST /platform/ses-feedback` through
+Amazon SNS, and no path mails that address again (campaigns, flows, double
+opt-in, sign-up and password reset). Each skipped send writes the audit entry
+`mail_suppressed`; a campaign recipient gets status `suppressed`. Transient
+bounces are logged, never suppressed.
+
+The endpoint accepts only messages with a valid SNS signature (version 1 or
+2) and fetches the signing certificate only from
+`https://sns.<region>.amazonaws.com`. Launch Kit creates no AWS resources; set
+them up by hand once per SES account and region, in the region of your SES
+identity:
+
+1. **SNS topic.** SNS console → Topics → Create topic → type *Standard*,
+   name e.g. `launch-kit-ses-feedback`. Note the topic ARN.
+2. **HTTPS subscription.** On the topic: Create subscription → protocol
+   *HTTPS* → endpoint `https://<your-domain>/platform/ses-feedback`. Leave
+   *raw message delivery* off: raw messages carry no signature and get 403.
+   Launch Kit confirms the subscription itself; after a few seconds its
+   status is *Confirmed*, and the log shows
+   `ses feedback: confirmed subscription to <topic ARN>`. A subscription
+   stuck at *Pending confirmation* means SNS cannot reach the URL, or the
+   topic is missing from `SES_SNS_TOPIC_ARN`.
+3. **SES notifications.** SES console → Identities → your domain or address
+   (every identity you send from, including each tenant's own `smtp_from`
+   domain if it uses the same SES account) → Notifications → Edit → set
+   *Bounce feedback* and *Complaint feedback* to the topic. *Include original
+   headers* may be on or off. Leave *Delivery feedback* empty; it is ignored
+   anyway. Email feedback forwarding can stay on.
+   SES event publishing via a configuration set with an SNS destination for
+   *Hard bounces* and *Complaints* works too.
+4. **Restrict the topic.** In `deploy/.env` set
+   `SES_SNS_TOPIC_ARN=<topic ARN>` (several: comma-separated) and restart
+   `launch-kit`. Until it is set, the endpoint answers 404, so do this before
+   step 2. Messages from other topics get 403, even when signed.
+5. **Test** with the SES mailbox simulator. Send one mail each to
+   `bounce@simulator.amazonses.com` and `complaint@simulator.amazonses.com`,
+   for example as contacts in a test segment with a campaign. Within
+   a few minutes both are on the list:
+
+   ```sh
+   node tools/launch-kit-admin.mjs listSuppressions
+   ```
+
+   A second send to either address is skipped and shows up as
+   `mail_suppressed` in the audit log. Remove them afterwards
+   (`deleteSuppression --param email=<address> --confirm`).
+
+An address removed from the list gets mail again at once. Remove only
+addresses you know are deliverable again.
 
 ## SQLite
 

@@ -28,6 +28,7 @@ import (
 	"github.com/jenslaufer/launch-kit/iam"
 	"github.com/jenslaufer/launch-kit/marketing"
 	"github.com/jenslaufer/launch-kit/pathutil"
+	"github.com/jenslaufer/launch-kit/suppression"
 	"github.com/jenslaufer/launch-kit/tenant"
 	_ "modernc.org/sqlite"
 )
@@ -319,9 +320,23 @@ func main() {
 		log.Println("No SMTP_HOST configured, using log-only mailer")
 	}
 
+	auditLog, err := audit.NewLog(db)
+	if err != nil {
+		log.Fatalf("Failed to initialize audit log: %v", err)
+	}
+
+	// Addresses SES reported as hard-bounced or complained get no mail from
+	// any path: campaigns, flows, double opt-in and IAM mail.
+	suppressions, err := suppression.NewStore(db)
+	if err != nil {
+		log.Fatalf("Failed to initialize suppression list: %v", err)
+	}
+	suppressionGuard := &suppression.Guard{Store: suppressions, Audit: auditLog}
+
 	// Start campaign sender worker (with per-tenant SMTP support)
 	sender := marketing.NewCampaignSender(marketingStore, mailer, issuer, smtpRateMS)
 	sender.SetTenantProvider(tenantStore)
+	sender.SetSuppressor(suppressionGuard)
 
 	// S3 attachment support
 	s3Bucket := os.Getenv("S3_BUCKET")
@@ -341,12 +356,7 @@ func main() {
 
 	sender.Start()
 
-	auditLog, err := audit.NewLog(db)
-	if err != nil {
-		log.Fatalf("Failed to initialize audit log: %v", err)
-	}
-
-	iamHandler := newIAMHandler(iamStore, registry, issuer, defaultTenantID, tenantStore, auditLog, mailer, sessionTTL)
+	iamHandler := newIAMHandler(iamStore, registry, issuer, defaultTenantID, tenantStore, auditLog, mailer, suppressionGuard, sessionTTL)
 
 	// Google login (OIDC broker). INERT unless GOOGLE_OAUTH_CLIENT_ID is set:
 	// the Authorize form hides the button and the start/callback routes 404.
@@ -365,6 +375,7 @@ func main() {
 	flowExecutor := marketing.NewFlowExecutor(marketingStore, mailer, issuer)
 	flowExecutor.SetTenantProvider(tenantStore)
 	flowExecutor.SetAuditLog(auditLog)
+	flowExecutor.SetSuppressor(suppressionGuard)
 	flowTrigger := marketing.NewFlowTriggerHandler(marketingStore)
 	// Wire the trigger handler so move/add steps that drop a contact into a
 	// segment cascade into segment_added flows. Without this, cascading
@@ -480,6 +491,16 @@ func main() {
 	platformMux.HandleFunc("/admin/tenants/import", exportImportHandler.Import)
 	platformMux.HandleFunc("/admin/tenants/import-batch", exportImportHandler.ImportBatch)
 	platformMux.HandleFunc("/admin/tenants/", exportImportHandler.ExportOrDelete)
+	suppressionAdmin := &suppression.AdminHandler{Store: suppressions, IAMStore: iamStore, Registry: registry, PlatformTenantID: defaultTenantID, AuditLog: auditLog}
+	platformMux.Handle("/admin/suppressions", suppressionAdmin)
+	platformMux.Handle("/admin/suppressions/", suppressionAdmin)
+	// Public: Amazon SNS posts SES bounces and complaints here. Each message
+	// must carry a valid SNS signature.
+	platformMux.Handle("/ses-feedback", &suppression.FeedbackHandler{
+		Store:     suppressions,
+		Verifier:  &suppression.Verifier{},
+		TopicARNs: suppression.ParseTopicARNs(os.Getenv("SES_SNS_TOPIC_ARN")),
+	})
 
 	tenantHandler := pathutil.LegacyRedirectMiddleware(tenant.Middleware(tenantStore)(domainRouter))
 	llmsTxtHandler := llmsHandler(issuer)
@@ -648,16 +669,23 @@ func resolveTenantSMTP(p smtpConfigProvider, tenantID string) (marketing.SMTPMai
 // newTenantAwareMailer wraps the platform fallback mailer with per-tenant SMTP
 // routing. When a tenant has its own SMTP set, the mail is sent via that
 // tenant's mailer (built by factory); otherwise the platform fallback is used.
-// factory may be nil — defaultSMTPMailerFactory is used in that case.
-func newTenantAwareMailer(p smtpConfigProvider, fallback marketing.Mailer, factory smtpMailerFactory) iam.SendMailFunc {
+// factory may be nil — defaultSMTPMailerFactory is used in that case. The
+// chosen mailer sits behind s (nil: no check); a suppressed recipient gets no
+// mail and the call returns nil, as the skip is audited, not an error.
+func newTenantAwareMailer(p smtpConfigProvider, fallback marketing.Mailer, factory smtpMailerFactory, s marketing.Suppressor) iam.SendMailFunc {
 	if factory == nil {
 		factory = defaultSMTPMailerFactory
 	}
 	return func(tenantID, to, subject, htmlBody string) error {
+		m := fallback
 		if cfg, ok := resolveTenantSMTP(p, tenantID); ok {
-			return marketing.SendMailForTenant(factory(cfg.Host, cfg.Port, cfg.User, cfg.Password, cfg.From, cfg.FromName), tenantID, to, subject, htmlBody, nil, nil)
+			m = factory(cfg.Host, cfg.Port, cfg.User, cfg.Password, cfg.From, cfg.FromName)
 		}
-		return marketing.SendMailForTenant(fallback, tenantID, to, subject, htmlBody, nil, nil)
+		err := marketing.SendMailForTenant(marketing.WithSuppression(m, s), tenantID, to, subject, htmlBody, nil, nil)
+		if errors.Is(err, marketing.ErrSuppressed) {
+			return nil
+		}
+		return err
 	}
 }
 
@@ -683,13 +711,14 @@ func parseTenantConfigs(data []byte) ([]tenant.ImportConfig, error) {
 }
 
 // newIAMHandler builds the OIDC/IAM handler with the tenant registration
-// policy, audit log, tenant-aware mailer and SSO session lifetime.
-func newIAMHandler(iamStore *iam.Store, registry *iam.TokenRegistry, issuer, platformTenantID string, tenantStore *tenant.Store, auditLog *audit.Log, mailer marketing.Mailer, sessionTTL time.Duration) *iam.Handler {
+// policy, audit log, tenant-aware mailer behind the suppression check s, and
+// SSO session lifetime.
+func newIAMHandler(iamStore *iam.Store, registry *iam.TokenRegistry, issuer, platformTenantID string, tenantStore *tenant.Store, auditLog *audit.Log, mailer marketing.Mailer, s marketing.Suppressor, sessionTTL time.Duration) *iam.Handler {
 	h := iam.NewHandler(iamStore, registry, issuer)
 	h.PlatformTenantID = platformTenantID
 	h.Registration = tenantStore
 	h.AuditLog = auditLog
-	h.Mailer = newTenantAwareMailer(&transactionalSMTPAdapter{p: tenantStore}, mailer, nil)
+	h.Mailer = newTenantAwareMailer(&transactionalSMTPAdapter{p: tenantStore}, mailer, nil, s)
 	h.SessionTTL = sessionTTL
 	return h
 }

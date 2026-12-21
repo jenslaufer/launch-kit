@@ -373,6 +373,7 @@ type CampaignSender struct {
 	store          *Store
 	mailer         Mailer
 	tenantProvider TenantProvider
+	suppressor     Suppressor
 	s3Fetcher      S3Fetcher
 	s3Bucket       string
 	issuer         string
@@ -404,15 +405,21 @@ func (cs *CampaignSender) SetTenantProvider(p TenantProvider) {
 	cs.tenantProvider = p
 }
 
-// mailerForTenant returns a tenant-specific SMTPMailer if configured, otherwise the global mailer.
+// SetSuppressor puts the suppression check in front of every campaign send.
+func (cs *CampaignSender) SetSuppressor(s Suppressor) {
+	cs.suppressor = s
+}
+
+// mailerForTenant returns a tenant-specific SMTPMailer if configured, otherwise
+// the global mailer, either behind the suppression check.
 func (cs *CampaignSender) mailerForTenant(tenantID string) (Mailer, int) {
 	if cs.tenantProvider != nil {
 		host, port, user, pass, from, fromName, rateMS, err := cs.tenantProvider.GetSMTPConfig(tenantID)
 		if err == nil && host != "" {
-			return &SMTPMailer{Host: host, Port: port, User: user, Password: pass, From: from, FromName: fromName}, rateMS
+			return WithSuppression(&SMTPMailer{Host: host, Port: port, User: user, Password: pass, From: from, FromName: fromName}, cs.suppressor), rateMS
 		}
 	}
-	return cs.mailer, cs.rateMS
+	return WithSuppression(cs.mailer, cs.suppressor), cs.rateMS
 }
 
 // tenantBaseURL returns the issuer URL with tenant path prefix if applicable.
@@ -585,11 +592,16 @@ func (cs *CampaignSender) processCampaign(campaignID string, tenantID string) {
 
 		subject := mail.Subject
 
-		if err := SendMailForTenant(mailer, tenantID, r.ContactEmail, subject, body, headers, attachments); err != nil {
+		// A suppressed recipient is skipped, not failed: the guard audits it.
+		switch err := SendMailForTenant(mailer, tenantID, r.ContactEmail, subject, body, headers, attachments); {
+		case errors.Is(err, ErrSuppressed):
+			store.UpdateRecipientStatus(r.ID, "suppressed", "")
+			continue
+		case err != nil:
 			log.Printf("Campaign %s: failed to send to %s: %v", campaignID, r.ContactEmail, err)
 			store.UpdateRecipientStatus(r.ID, "failed", err.Error())
 			allSuccess = false
-		} else {
+		default:
 			store.UpdateRecipientStatus(r.ID, "sent", "")
 		}
 

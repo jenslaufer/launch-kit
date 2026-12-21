@@ -28,7 +28,9 @@ changing three env vars.
 **Email Marketing** — Contacts with attributes, segments, campaigns,
 double opt-in lead capture for landing pages, automated flows (send, wait,
 branch, webhook steps) written in YAML, open/click tracking with consent,
-unsubscribe handling, per-tenant SMTP.
+unsubscribe handling, per-tenant SMTP. Addresses Amazon SES reports as
+hard-bounced or complained get no more mail, which protects your SES account
+from a sending pause.
 
 **Multi-Tenant** — A platform admin manages all tenants; a tenant admin sees
 only their own data. Per-tenant branding for the hosted sign-in pages.

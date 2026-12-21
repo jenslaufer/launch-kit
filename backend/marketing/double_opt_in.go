@@ -366,6 +366,11 @@ func (h *Handler) requestConfirmation(store *Store, tenantID string, seg *Segmen
 	if member {
 		return
 	}
+	// Checked before the pending row: a suppressed address leaves no data and
+	// no throttle stamp, so it gets mail at once when removed from the list.
+	if h.flowExecutor != nil && h.flowExecutor.suppressed(tenantID, email) {
+		return
+	}
 
 	token, err := store.UpsertLeadConfirmation(seg.ID, email, name, attrs, time.Now().UTC())
 	if err != nil {
