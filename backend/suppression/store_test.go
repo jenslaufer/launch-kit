@@ -1,0 +1,141 @@
+package suppression
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/jenslaufer/launch-kit/audit"
+)
+
+func TestNormalize(t *testing.T) {
+	if got := Normalize("  X@Example.COM \n"); got != "x@example.com" {
+		t.Errorf("Normalize = %q, want x@example.com", got)
+	}
+}
+
+func TestStore_AddIsIdempotentAndNormalized(t *testing.T) {
+	s := newTestStore(t)
+	added, err := s.Add(Entry{Email: "X@Example.COM ", Reason: ReasonBounce, SESMessageID: "m1"})
+	if err != nil || !added {
+		t.Fatalf("first add = %v, %v; want true", added, err)
+	}
+	added, err = s.Add(Entry{Email: "x@example.com", Reason: ReasonComplaint, SESMessageID: "m2"})
+	if err != nil || added {
+		t.Fatalf("second add = %v, %v; want false", added, err)
+	}
+	got, err := s.Get("x@example.com")
+	if err != nil || got == nil {
+		t.Fatalf("Get: %v %v", got, err)
+	}
+	if got.Email != "x@example.com" || got.Reason != ReasonBounce || got.SESMessageID != "m1" {
+		t.Errorf("entry = %+v, want the first report kept", got)
+	}
+	if got, _ := s.Get(" X@EXAMPLE.com"); got == nil {
+		t.Error("lookup is not normalized")
+	}
+	if got, err := s.Get("other@example.com"); got != nil || err != nil {
+		t.Errorf("unknown address = %v, %v; want nil, nil", got, err)
+	}
+}
+
+func TestStore_AddRejectsBadInput(t *testing.T) {
+	s := newTestStore(t)
+	if _, err := s.Add(Entry{Email: " ", Reason: ReasonBounce}); err == nil {
+		t.Error("empty email accepted")
+	}
+	if _, err := s.Add(Entry{Email: "a@example.com", Reason: "soft"}); err == nil {
+		t.Error("unknown reason accepted")
+	}
+}
+
+func TestStore_ListPagedAndDelete(t *testing.T) {
+	s := newTestStore(t)
+	for _, a := range []string{"a@example.com", "b@example.com", "c@example.com"} {
+		if _, err := s.Add(Entry{Email: a, Reason: ReasonBounce}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := s.List(2, 0)
+	if err != nil || len(page) != 2 {
+		t.Fatalf("page 1 = %v, %v; want 2 entries", page, err)
+	}
+	rest, err := s.List(2, 2)
+	if err != nil || len(rest) != 1 {
+		t.Fatalf("page 2 = %v, %v; want 1 entry", rest, err)
+	}
+	seen := map[string]bool{}
+	for _, e := range append(page, rest...) {
+		seen[e.Email] = true
+	}
+	if len(seen) != 3 {
+		t.Errorf("pages overlap: %v", seen)
+	}
+
+	del, err := s.Delete(" B@Example.com")
+	if err != nil || del == nil || del.Email != "b@example.com" {
+		t.Fatalf("Delete = %+v, %v", del, err)
+	}
+	if got, _ := s.Get("b@example.com"); got != nil {
+		t.Error("still suppressed after delete")
+	}
+	if _, err := s.Delete("b@example.com"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("second delete err = %v, want ErrNotFound", err)
+	}
+	if empty, _ := s.List(10, 10); empty == nil || len(empty) != 0 {
+		t.Errorf("past the end = %#v, want empty non-nil", empty)
+	}
+}
+
+// --- Guard ---
+
+func TestGuard_SkipsSuppressedAndAudits(t *testing.T) {
+	db := newTestDB(t)
+	s, err := NewStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := newAuditLog(t, db)
+	g := &Guard{Store: s, Audit: log}
+	if _, err := s.Add(Entry{Email: "x@example.com", Reason: ReasonBounce, SESMessageID: "ses-77"}); err != nil {
+		t.Fatal(err)
+	}
+	entry, _ := s.Get("x@example.com")
+
+	skip, err := g.Suppressed("tenant-a", "X@Example.COM ")
+	if err != nil || !skip {
+		t.Fatalf("Suppressed = %v, %v; want true", skip, err)
+	}
+	got, _ := log.Query("tenant-a", string(audit.ActionMailSuppressed), 10)
+	if len(got) != 1 {
+		t.Fatalf("%d audit entries, want 1", len(got))
+	}
+	a := got[0]
+	if a.TargetID != entry.ID || !strings.Contains(a.Detail, "ses-77") || !strings.Contains(a.Detail, ReasonBounce) {
+		t.Errorf("audit = %+v, want target id %s and the SES message id", a, entry.ID)
+	}
+	if strings.Contains(a.Actor+a.Target+a.Detail, "x@example.com") {
+		t.Errorf("audit entry names the address: %+v", a)
+	}
+
+	skip, err = g.Suppressed("tenant-a", "ok@example.com")
+	if err != nil || skip {
+		t.Errorf("unlisted address: %v, %v; want false", skip, err)
+	}
+	if got, _ := log.Query("tenant-a", string(audit.ActionMailSuppressed), 10); len(got) != 1 {
+		t.Errorf("%d audit entries after an allowed send, want still 1", len(got))
+	}
+}
+
+// A failed lookup is returned, so the caller sends nothing.
+func TestGuard_LookupErrorReturned(t *testing.T) {
+	db := newTestDB(t)
+	s, err := NewStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if _, err := (&Guard{Store: s}).Suppressed("t", "x@example.com"); err == nil {
+		t.Error("lookup on a closed DB returned no error")
+	}
+}

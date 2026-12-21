@@ -70,6 +70,7 @@ services:
       RATE_LIMIT_LEAD_CONFIRM: "${RATE_LIMIT_LEAD_CONFIRM:-}"
       LEAD_CAPTURE_TENANT_HOURLY: "${LEAD_CAPTURE_TENANT_HOURLY:-}"
       SSO_SESSION_TTL: "${SSO_SESSION_TTL:-}"
+      SES_SNS_TOPIC_ARN: "${SES_SNS_TOPIC_ARN:-}"
     healthcheck:
       test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8080/platform/health || exit 1"]
       interval: 30s

@@ -46,6 +46,7 @@ type FlowExecutor struct {
 	mailer         Mailer
 	trigger        *FlowTriggerHandler
 	tenantProvider TenantProvider
+	suppressor     Suppressor
 	mailerBuilder  func(host, port, user, pass, from, fromName string) Mailer
 	issuer         string
 	syncMode       bool
@@ -115,10 +116,17 @@ func (fe *FlowExecutor) SetMailerBuilder(b func(host, port, user, pass, from, fr
 	fe.mailerBuilder = b
 }
 
+// SetSuppressor puts the suppression check in front of every flow and
+// double-opt-in send.
+func (fe *FlowExecutor) SetSuppressor(s Suppressor) {
+	fe.suppressor = s
+}
+
 // mailerForTenant returns the per-tenant Mailer when the tenant has SMTP
-// configured; otherwise the global fallback. This is the same routing the
-// CampaignSender uses (sender.go:mailerForTenant) — duplicated here on
-// purpose to keep the two pipelines decoupled.
+// configured; otherwise the global fallback; either behind the suppression
+// check. This is the same routing the CampaignSender uses
+// (sender.go:mailerForTenant) — duplicated here on purpose to keep the two
+// pipelines decoupled.
 func (fe *FlowExecutor) mailerForTenant(tenantID string) Mailer {
 	if fe.tenantProvider != nil {
 		host, port, user, pass, from, fromName, _, err := fe.tenantProvider.GetSMTPConfig(tenantID)
@@ -127,10 +135,25 @@ func (fe *FlowExecutor) mailerForTenant(tenantID string) Mailer {
 			if builder == nil {
 				builder = defaultFlowMailerBuilder
 			}
-			return builder(host, port, user, pass, from, fromName)
+			return WithSuppression(builder(host, port, user, pass, from, fromName), fe.suppressor)
 		}
 	}
-	return fe.mailer
+	return WithSuppression(fe.mailer, fe.suppressor)
+}
+
+// suppressed asks the suppression list before a double-opt-in submission
+// stores anything; the list audits the skip. A failed lookup counts as
+// suppressed, so no mail goes out.
+func (fe *FlowExecutor) suppressed(tenantID, to string) bool {
+	if fe.suppressor == nil {
+		return false
+	}
+	skip, err := fe.suppressor.Suppressed(tenantID, to)
+	if err != nil {
+		log.Printf("[FlowExecutor] tenant %s: suppression check: %v", tenantID, err)
+		return true
+	}
+	return skip
 }
 
 // defaultFlowMailerBuilder constructs a real SMTPMailer from per-tenant config.
@@ -171,7 +194,7 @@ func (fe *FlowExecutor) Go(fn func()) {
 // submitter. A failure is logged; the pending row stays, and a repeat
 // submission after the throttle resends.
 func (fe *FlowExecutor) SendLeadConfirmation(tenantID string, seg *Segment, to, name string, attrs map[string]string, token string) {
-	if err := fe.sendLeadConfirmation(tenantID, seg, to, name, attrs, token); err != nil {
+	if err := fe.sendLeadConfirmation(tenantID, seg, to, name, attrs, token); err != nil && !errors.Is(err, ErrSuppressed) {
 		log.Printf("[FlowExecutor] tenant %s: confirmation mail %q not sent: %v", tenantID, seg.ConfirmMailSlug, err)
 	}
 }
@@ -646,6 +669,10 @@ func (fe *FlowExecutor) executeSend(store *Store, e *FlowEnrollment, stepIndex i
 		headers,
 		nil,
 	)
+	if errors.Is(err, ErrSuppressed) {
+		log.Printf("[FlowExecutor] contact %s is suppressed, skipping send", contact.ID)
+		return nil
+	}
 	if err != nil {
 		return err
 	}

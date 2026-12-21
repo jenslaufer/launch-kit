@@ -6793,7 +6793,7 @@ func TestNewTenantAwareMailer_UsesFallbackWhenNoTenantSMTP(t *testing.T) {
 		tenantFactoryCalled = true
 		return &marketing.LogMailer{}
 	}
-	fn := newTenantAwareMailer(&fakeSMTPProvider{}, fallback, factory)
+	fn := newTenantAwareMailer(&fakeSMTPProvider{}, fallback, factory, nil)
 	if err := fn("tid-without-smtp", "to@x.com", "subject", "body"); err != nil {
 		t.Fatalf("send: %v", err)
 	}
@@ -6826,7 +6826,7 @@ func TestNewTenantAwareMailer_UsesTenantSMTPWhenConfigured(t *testing.T) {
 	}{
 		"tid-acme": {"email-smtp.us-east-1.amazonaws.com", "587", "AKIA", "secret", "noreply@acme.example.com", "Acme", 100},
 	}}
-	fn := newTenantAwareMailer(p, fallback, factory)
+	fn := newTenantAwareMailer(p, fallback, factory, nil)
 	if err := fn("tid-acme", "user@example.com", "Reset your password", "<body>"); err != nil {
 		t.Fatalf("send: %v", err)
 	}
@@ -6855,7 +6855,7 @@ func TestNewTenantAwareMailer_FallbackOnProviderError(t *testing.T) {
 		return nil
 	}
 	p := &fakeSMTPProvider{errs: map[string]error{"tid-x": fmt.Errorf("transient")}}
-	fn := newTenantAwareMailer(p, fallback, factory)
+	fn := newTenantAwareMailer(p, fallback, factory, nil)
 	if err := fn("tid-x", "to@x", "s", "b"); err != nil {
 		t.Fatalf("send: %v", err)
 	}
@@ -6869,7 +6869,7 @@ func TestNewTenantAwareMailer_FallbackOnProviderError(t *testing.T) {
 func TestNewTenantAwareMailer_PropagatesFallbackError(t *testing.T) {
 	want := fmt.Errorf("smtp dial refused")
 	fallback := &errMailer{err: want}
-	fn := newTenantAwareMailer(&fakeSMTPProvider{}, fallback, nil)
+	fn := newTenantAwareMailer(&fakeSMTPProvider{}, fallback, nil, nil)
 	if err := fn("", "to@x", "s", "b"); err != want {
 		t.Errorf("err = %v, want %v", err, want)
 	}

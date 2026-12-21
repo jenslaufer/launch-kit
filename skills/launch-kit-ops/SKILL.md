@@ -1,6 +1,6 @@
 ---
 name: launch-kit-ops
-description: Operate a running Launch Kit instance - health and build commit, backups and restore checks, updates and rollbacks, SMTP key rotation, moving a tenant to another instance, reading startup warnings. Use when asked to "check launch kit health", "back up launch kit", "update launch kit", "roll back launch kit", "rotate the SMTP key", or "move a tenant to another instance".
+description: Operate a running Launch Kit instance - health and build commit, backups and restore checks, updates and rollbacks, SMTP key rotation, moving a tenant to another instance, reading startup warnings, listing and removing suppressed (bounced or complained) addresses. Use when asked to "check launch kit health", "back up launch kit", "update launch kit", "roll back launch kit", "rotate the SMTP key", "move a tenant to another instance", or "why does this address get no mail".
 ---
 
 # Operate Launch Kit
@@ -91,5 +91,23 @@ node tools/launch-kit-admin.mjs importTenant --agent-env .env.agent.target --con
 - `--out` keeps the import result in a mode-600 file instead of the output: after a seed import it holds the new secrets of confidential clients. The human hands them to the apps; never print the file.
 
 Then `rm ~/launch-kit-exports/<slug>.json`.
+
+## 7. Suppressed addresses (SES bounces and complaints)
+
+Addresses SES reported as hard-bounced or complained get no mail from any tenant. Setup of the SNS feed: docs/deployment.md, section "SES bounces and complaints".
+
+```sh
+node tools/launch-kit-admin.mjs listSuppressions --param limit=100 --param offset=0
+```
+
+Each entry has `email`, `reason` (`bounce` or `complaint`), `ses_message_id` and `created_at`. A skipped send shows up as audit entry `mail_suppressed` naming the entry `id`.
+
+Remove an address only when the human confirms it is deliverable again (mailbox fixed, complaint withdrawn): SES pauses sending at about 5 % hard bounces or 0.1 % complaints. **Ask the human first.** On their yes:
+
+```sh
+node tools/launch-kit-admin.mjs deleteSuppression --param email=<address> --confirm
+```
+
+The address gets mail at once; the removal is audited as `suppression_delete`.
 
 Next: `launch-kit-tenant`.

@@ -43,6 +43,7 @@ services:
       RATE_LIMIT_LEAD_CONFIRM: "${RATE_LIMIT_LEAD_CONFIRM:-}"
       LEAD_CAPTURE_TENANT_HOURLY: "${LEAD_CAPTURE_TENANT_HOURLY:-}"
       SSO_SESSION_TTL: "${SSO_SESSION_TTL:-}"
+      SES_SNS_TOPIC_ARN: "${SES_SNS_TOPIC_ARN:-}"
       # The backend is reached only through the frontend's Nginx, which sits on
       # the default compose bridge network: trust Docker's default address pool
       # so the rate limiter keys on the client IP from X-Forwarded-For.

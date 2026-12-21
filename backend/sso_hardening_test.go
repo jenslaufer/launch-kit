@@ -119,7 +119,7 @@ func TestNewIAMHandlerWiring(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newIAMHandler(iam.NewStore(db), nil, "https://auth.example", "platform-id", tenants, auditLog, nil, 3*time.Hour)
+	h := newIAMHandler(iam.NewStore(db), nil, "https://auth.example", "platform-id", tenants, auditLog, nil, nil, 3*time.Hour)
 
 	if h.SessionTTL != 3*time.Hour {
 		t.Errorf("SessionTTL = %v, want 3h", h.SessionTTL)

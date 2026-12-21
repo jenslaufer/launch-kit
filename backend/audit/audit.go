@@ -37,6 +37,10 @@ const (
 	ActionSegmentDelete          Action = "segment_delete"
 	ActionSegmentContactRemove   Action = "segment_contact_remove"
 	ActionFlowSegmentRemove      Action = "flow_segment_remove"
+	// ActionMailSuppressed: a mail was not sent because SES reported the
+	// address as bounced or complained. TargetID names the suppression.
+	ActionMailSuppressed    Action = "mail_suppressed"
+	ActionSuppressionDelete Action = "suppression_delete"
 )
 
 type Result string
