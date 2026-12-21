@@ -92,15 +92,15 @@ node tools/launch-kit-admin.mjs importTenant --agent-env .env.agent.target --con
 
 Then `rm ~/launch-kit-exports/<slug>.json`.
 
-## 7. Suppressed addresses (SES bounces and complaints)
+## 7. Suppressed addresses (bounces and complaints)
 
-Addresses SES reported as hard-bounced or complained get no mail from any tenant. Setup of the SNS feed: docs/deployment.md, section "SES bounces and complaints".
+Listed addresses get no mail from any tenant. Amazon SES fills the list through its SNS feed (setup: docs/deployment.md, section "SES bounces and complaints"); other providers through a relay that calls `createSuppression`.
 
 ```sh
 node tools/launch-kit-admin.mjs listSuppressions --param limit=100 --param offset=0
 ```
 
-Each entry has `email`, `reason` (`bounce` or `complaint`), `ses_message_id` and `created_at`. A skipped send shows up as audit entry `mail_suppressed` naming the entry `id`.
+Each entry has `email`, `reason` (`bounce`, `complaint` or `manual`), `source` (`ses`, `manual` or the relay's provider), `message_id` and `created_at`. A skipped send shows up as audit entry `mail_suppressed` naming the entry `id`.
 
 Remove an address only when the human confirms it is deliverable again (mailbox fixed, complaint withdrawn): SES pauses sending at about 5 % hard bounces or 0.1 % complaints. **Ask the human first.** On their yes:
 
@@ -109,5 +109,13 @@ node tools/launch-kit-admin.mjs deleteSuppression --param email=<address> --conf
 ```
 
 The address gets mail at once; the removal is audited as `suppression_delete`.
+
+Block an address by hand when the human asks (e.g. a recipient asked by mail to get nothing more):
+
+```sh
+node tools/launch-kit-admin.mjs createSuppression --json '{"email":"<address>","reason":"manual","detail":"<why>"}'
+```
+
+201 adds it (audited as `suppression_create`); 200 means it was already listed and keeps its first report.
 
 Next: `launch-kit-tenant`.

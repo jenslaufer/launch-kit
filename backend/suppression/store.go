@@ -1,6 +1,8 @@
-// Package suppression keeps the addresses Amazon SES reported as hard-bounced
-// or complained, and stops every mail to them. The list is global, not per
-// tenant: all tenants share the SES sending reputation.
+// Package suppression keeps the addresses that hard-bounced, complained or
+// were blocked by an admin, and stops every mail to them. The list is global,
+// not per tenant: all tenants share the sending reputation of the mail
+// provider. Reports come from provider adapters (ses.go: Amazon SES via SNS)
+// or from the admin API, which any other provider can feed through a relay.
 package suppression
 
 import (
@@ -18,21 +20,31 @@ import (
 const (
 	ReasonBounce    = "bounce"
 	ReasonComplaint = "complaint"
+	ReasonManual    = "manual"
+)
+
+// Sources the code sets itself; a relay names its provider in its own word.
+const (
+	SourceSES    = "ses"
+	SourceManual = "manual"
 )
 
 // ErrNotFound means the address is not on the list.
 var ErrNotFound = errors.New("suppression not found")
 
-// Entry is one suppressed address and the SES report that caused it.
+// Entry is one suppressed address and the report that caused it.
 type Entry struct {
 	ID    string `json:"id"`
 	Email string `json:"email"`
-	// Reason is ReasonBounce (a permanent bounce) or ReasonComplaint.
+	// Reason is ReasonBounce (a permanent bounce), ReasonComplaint or ReasonManual.
 	Reason string `json:"reason"`
-	// Detail is the SES bounce subtype or complaint feedback type.
-	Detail       string    `json:"detail"`
-	SESMessageID string    `json:"ses_message_id"`
-	CreatedAt    time.Time `json:"created_at"`
+	// Detail is the provider's bounce subtype or complaint type.
+	Detail string `json:"detail"`
+	// Source names who reported: SourceSES, SourceManual or a relay's provider.
+	Source string `json:"source"`
+	// MessageID is the provider's id of the mail it reported on.
+	MessageID string    `json:"message_id"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // Normalize trims and lowercases an address, the key of the list.
@@ -45,20 +57,46 @@ type Store struct {
 	db *sql.DB
 }
 
-// NewStore creates the table when missing.
+// NewStore creates the table when missing and migrates the first release's
+// table (ses_message_id, no source; every row came from SES).
 func NewStore(db *sql.DB) (*Store, error) {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS email_suppressions (
 		email TEXT PRIMARY KEY,
 		id TEXT NOT NULL UNIQUE,
 		reason TEXT NOT NULL,
 		detail TEXT NOT NULL DEFAULT '',
-		ses_message_id TEXT NOT NULL DEFAULT '',
+		source TEXT NOT NULL DEFAULT '',
+		message_id TEXT NOT NULL DEFAULT '',
 		created_at DATETIME NOT NULL
 	)`)
 	if err != nil {
 		return nil, err
 	}
+	if err := migrateSESColumns(db); err != nil {
+		return nil, fmt.Errorf("suppression: migrate: %w", err)
+	}
 	return &Store{db: db}, nil
+}
+
+func migrateSESColumns(db *sql.DB) error {
+	var legacy int
+	if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info('email_suppressions') WHERE name = 'ses_message_id'`).Scan(&legacy); err != nil || legacy == 0 {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, stmt := range []string{
+		`ALTER TABLE email_suppressions RENAME COLUMN ses_message_id TO message_id`,
+		`ALTER TABLE email_suppressions ADD COLUMN source TEXT NOT NULL DEFAULT '` + SourceSES + `'`,
+	} {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // Add suppresses e.Email. It reports false when the address was already on
@@ -68,13 +106,16 @@ func (s *Store) Add(e Entry) (bool, error) {
 	if email == "" {
 		return false, errors.New("suppression: empty email")
 	}
-	if e.Reason != ReasonBounce && e.Reason != ReasonComplaint {
+	if !ValidReason(e.Reason) {
 		return false, fmt.Errorf("suppression: unknown reason %q", e.Reason)
 	}
+	if e.Source == "" {
+		e.Source = SourceManual
+	}
 	res, err := s.db.Exec(
-		`INSERT INTO email_suppressions (email, id, reason, detail, ses_message_id, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(email) DO NOTHING`,
-		email, uuid.NewString(), e.Reason, e.Detail, e.SESMessageID, time.Now().UTC())
+		`INSERT INTO email_suppressions (email, id, reason, detail, source, message_id, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(email) DO NOTHING`,
+		email, uuid.NewString(), e.Reason, e.Detail, e.Source, e.MessageID, time.Now().UTC())
 	if err != nil {
 		return false, err
 	}
@@ -82,11 +123,21 @@ func (s *Store) Add(e Entry) (bool, error) {
 	return n > 0, err
 }
 
-const columns = "id, email, reason, detail, ses_message_id, created_at"
+// ValidReason reports whether r is ReasonBounce, ReasonComplaint or ReasonManual.
+func ValidReason(r string) bool {
+	return r == ReasonBounce || r == ReasonComplaint || r == ReasonManual
+}
+
+// auditDetail describes an entry for audit logs, without the address.
+func (e *Entry) auditDetail() string {
+	return "reason=" + e.Reason + " source=" + e.Source + " message_id=" + e.MessageID
+}
+
+const columns = "id, email, reason, detail, source, message_id, created_at"
 
 func scan(row interface{ Scan(...any) error }) (*Entry, error) {
 	var e Entry
-	if err := row.Scan(&e.ID, &e.Email, &e.Reason, &e.Detail, &e.SESMessageID, &e.CreatedAt); err != nil {
+	if err := row.Scan(&e.ID, &e.Email, &e.Reason, &e.Detail, &e.Source, &e.MessageID, &e.CreatedAt); err != nil {
 		return nil, err
 	}
 	return &e, nil
@@ -146,7 +197,7 @@ func (g *Guard) Suppressed(tenantID, to string) (bool, error) {
 		if err := g.Audit.Record(audit.Entry{
 			TenantID: tenantID, Actor: "system", Action: audit.ActionMailSuppressed,
 			Target: "suppression", TargetID: e.ID, Result: audit.ResultSuccess,
-			Detail: "reason=" + e.Reason + " ses_message_id=" + e.SESMessageID,
+			Detail: e.auditDetail(),
 		}); err != nil {
 			log.Printf("suppression: audit skipped send tenant=%q: %v", tenantID, err)
 		}

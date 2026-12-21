@@ -231,7 +231,7 @@ SQLite with WAL mode and foreign keys. Tables:
 | `tracking_events` | id, tenant_id, contact_id, event_type, email_slug, link_url | Open + click tracking |
 | `notifications` | id, tenant_id, contact_id, team, message | Team notifications from flow steps |
 | `audit_logs` | id, tenant_id, actor, action, target, result, detail | Append-only admin action log |
-| `email_suppressions` | email, id, reason, detail, ses_message_id, created_at | Addresses SES reported as hard-bounced or complained; global, no `tenant_id` |
+| `email_suppressions` | email, id, reason, detail, source, message_id, created_at | Addresses that hard-bounced, complained or were blocked by hand; global, no `tenant_id` |
 
 All tables with `tenant_id` are scoped per tenant. Junction tables cascade on delete.
 

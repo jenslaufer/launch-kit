@@ -5,8 +5,8 @@ import (
 	"fmt"
 )
 
-// ErrSuppressed means the recipient is on the suppression list (SES reported
-// a hard bounce or complaint); nothing was sent. Callers treat it as a skip,
+// ErrSuppressed means the recipient is on the suppression list (a hard
+// bounce, a complaint or an admin's entry); nothing was sent. Callers treat it as a skip,
 // not a failure.
 var ErrSuppressed = errors.New("recipient is suppressed")
 

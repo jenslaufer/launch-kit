@@ -18,7 +18,7 @@ func suppressFor(t *testing.T, db *sql.DB, log *audit.Log, addrs ...string) (*su
 		t.Fatal(err)
 	}
 	for _, a := range addrs {
-		if _, err := s.Add(suppression.Entry{Email: a, Reason: suppression.ReasonBounce, SESMessageID: "ses-1"}); err != nil {
+		if _, err := s.Add(suppression.Entry{Email: a, Reason: suppression.ReasonBounce, Source: suppression.SourceSES, MessageID: "ses-1"}); err != nil {
 			t.Fatal(err)
 		}
 	}

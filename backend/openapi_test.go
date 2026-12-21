@@ -97,7 +97,7 @@ var routeTable = map[string][]string{
 	"/platform/admin/tenants/import-batch": {"POST"},
 	"/platform/admin/tenants/{id}":         {"GET", "PUT", "DELETE"},
 	"/platform/admin/tenants/{id}/export":  {"GET"},
-	"/platform/admin/suppressions":         {"GET"},
+	"/platform/admin/suppressions":         {"GET", "POST"},
 	"/platform/admin/suppressions/{email}": {"DELETE"},
 	"/platform/ses-feedback":               {"POST"},
 }

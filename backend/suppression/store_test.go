@@ -16,11 +16,11 @@ func TestNormalize(t *testing.T) {
 
 func TestStore_AddIsIdempotentAndNormalized(t *testing.T) {
 	s := newTestStore(t)
-	added, err := s.Add(Entry{Email: "X@Example.COM ", Reason: ReasonBounce, SESMessageID: "m1"})
+	added, err := s.Add(Entry{Email: "X@Example.COM ", Reason: ReasonBounce, Source: SourceSES, MessageID: "m1"})
 	if err != nil || !added {
 		t.Fatalf("first add = %v, %v; want true", added, err)
 	}
-	added, err = s.Add(Entry{Email: "x@example.com", Reason: ReasonComplaint, SESMessageID: "m2"})
+	added, err = s.Add(Entry{Email: "x@example.com", Reason: ReasonComplaint, Source: SourceSES, MessageID: "m2"})
 	if err != nil || added {
 		t.Fatalf("second add = %v, %v; want false", added, err)
 	}
@@ -28,7 +28,7 @@ func TestStore_AddIsIdempotentAndNormalized(t *testing.T) {
 	if err != nil || got == nil {
 		t.Fatalf("Get: %v %v", got, err)
 	}
-	if got.Email != "x@example.com" || got.Reason != ReasonBounce || got.SESMessageID != "m1" {
+	if got.Email != "x@example.com" || got.Reason != ReasonBounce || got.MessageID != "m1" || got.Source != SourceSES {
 		t.Errorf("entry = %+v, want the first report kept", got)
 	}
 	if got, _ := s.Get(" X@EXAMPLE.com"); got == nil {
@@ -97,7 +97,7 @@ func TestGuard_SkipsSuppressedAndAudits(t *testing.T) {
 	}
 	log := newAuditLog(t, db)
 	g := &Guard{Store: s, Audit: log}
-	if _, err := s.Add(Entry{Email: "x@example.com", Reason: ReasonBounce, SESMessageID: "ses-77"}); err != nil {
+	if _, err := s.Add(Entry{Email: "x@example.com", Reason: ReasonBounce, Source: SourceSES, MessageID: "ses-77"}); err != nil {
 		t.Fatal(err)
 	}
 	entry, _ := s.Get("x@example.com")
@@ -137,5 +137,50 @@ func TestGuard_LookupErrorReturned(t *testing.T) {
 	db.Close()
 	if _, err := (&Guard{Store: s}).Suppressed("t", "x@example.com"); err == nil {
 		t.Error("lookup on a closed DB returned no error")
+	}
+}
+
+func TestStore_ManualReasonAndDefaultSource(t *testing.T) {
+	s := newTestStore(t)
+	if _, err := s.Add(Entry{Email: "m@example.com", Reason: ReasonManual}); err != nil {
+		t.Fatalf("manual reason rejected: %v", err)
+	}
+	got, _ := s.Get("m@example.com")
+	if got == nil || got.Reason != ReasonManual || got.Source != SourceManual || got.MessageID != "" {
+		t.Errorf("entry = %+v, want reason and source manual, no message id", got)
+	}
+}
+
+// A table from the first release has ses_message_id and no source column.
+// NewStore renames the column and marks the old rows as SES reports.
+func TestNewStore_MigratesSESColumn(t *testing.T) {
+	db := newTestDB(t)
+	if _, err := db.Exec(`CREATE TABLE email_suppressions (
+		email TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, reason TEXT NOT NULL,
+		detail TEXT NOT NULL DEFAULT '', ses_message_id TEXT NOT NULL DEFAULT '',
+		created_at DATETIME NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO email_suppressions VALUES ('old@example.com', 'id-1', 'bounce', 'General', 'ses-old', '2026-12-21 08:00:00')`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ { // the second run must change nothing
+		if _, err := NewStore(db); err != nil {
+			t.Fatalf("NewStore run %d: %v", i+1, err)
+		}
+	}
+	s, _ := NewStore(db)
+	got, err := s.Get("old@example.com")
+	if err != nil || got == nil {
+		t.Fatalf("old row lost: %v %v", got, err)
+	}
+	if got.MessageID != "ses-old" || got.Source != SourceSES || got.Detail != "General" {
+		t.Errorf("migrated row = %+v, want message id ses-old, source ses", got)
+	}
+	if _, err := s.Add(Entry{Email: "new@example.com", Reason: ReasonManual}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get("new@example.com"); got == nil || got.Source != SourceManual {
+		t.Errorf("new row after migration = %+v, want source manual", got)
 	}
 }

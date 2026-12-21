@@ -61,7 +61,7 @@ func newSuppressionEnv(t *testing.T) *suppressionEnv {
 			t.Fatal(err)
 		}
 	}
-	if _, err := e.list.Add(suppression.Entry{Email: "x@example.com", Reason: suppression.ReasonBounce, SESMessageID: "ses-1"}); err != nil {
+	if _, err := e.list.Add(suppression.Entry{Email: "x@example.com", Reason: suppression.ReasonBounce, Source: suppression.SourceSES, MessageID: "ses-1"}); err != nil {
 		t.Fatal(err)
 	}
 	return e
@@ -220,7 +220,9 @@ func TestSuppressionAdmin_NeedsPlatformAdmin(t *testing.T) {
 	}{
 		{http.MethodGet, "/admin/suppressions", "", http.StatusUnauthorized},
 		{http.MethodDelete, "/admin/suppressions/x@example.com", "", http.StatusUnauthorized},
+		{http.MethodPost, "/admin/suppressions", "", http.StatusUnauthorized},
 		{http.MethodGet, "/admin/suppressions", tenantAdmin, http.StatusForbidden},
+		{http.MethodPost, "/admin/suppressions", tenantAdmin, http.StatusForbidden},
 		{http.MethodDelete, "/admin/suppressions/x@example.com", tenantAdmin, http.StatusForbidden},
 	} {
 		if rec := doAdmin(mux, c.method, c.path, c.token); rec.Code != c.want {
@@ -234,7 +236,7 @@ func TestSuppressionAdmin_NeedsPlatformAdmin(t *testing.T) {
 
 func TestSuppressionAdmin_ListPaged(t *testing.T) {
 	e := newSuppressionEnv(t)
-	if _, err := e.list.Add(suppression.Entry{Email: "y@example.com", Reason: suppression.ReasonComplaint, SESMessageID: "ses-2"}); err != nil {
+	if _, err := e.list.Add(suppression.Entry{Email: "y@example.com", Reason: suppression.ReasonComplaint, Source: suppression.SourceSES, MessageID: "ses-2"}); err != nil {
 		t.Fatal(err)
 	}
 	mux := e.adminMux()
@@ -246,7 +248,7 @@ func TestSuppressionAdmin_ListPaged(t *testing.T) {
 		t.Fatalf("list = %d %s, want 2 entries", rec.Code, rec.Body)
 	}
 	for _, en := range all {
-		if en.Email == "" || en.Reason == "" || en.SESMessageID == "" || en.CreatedAt.IsZero() {
+		if en.Email == "" || en.Reason == "" || en.MessageID == "" || en.Source == "" || en.CreatedAt.IsZero() {
 			t.Errorf("entry misses fields: %+v", en)
 		}
 	}
@@ -265,8 +267,8 @@ func TestSuppressionAdmin_ListPaged(t *testing.T) {
 			t.Errorf("%s: status = %d, want 400", q, rec.Code)
 		}
 	}
-	if rec := doAdmin(mux, http.MethodPost, "/admin/suppressions", tok); rec.Code != http.StatusMethodNotAllowed {
-		t.Errorf("POST: status = %d, want 405", rec.Code)
+	if rec := doAdmin(mux, http.MethodPut, "/admin/suppressions", tok); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("PUT: status = %d, want 405", rec.Code)
 	}
 }
 
@@ -319,5 +321,105 @@ func TestSESTopicARNsDocumented(t *testing.T) {
 		if !strings.Contains(doc, s) {
 			t.Errorf("docs/deployment.md does not mention %s", s)
 		}
+	}
+}
+
+func doAdminJSON(h http.Handler, method, path, token, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// A manual entry: reason and source default to manual, the address gets no
+// more mail, and the platform tenant's audit log names the admin.
+func TestSuppressionAdmin_CreateManual(t *testing.T) {
+	e := newSuppressionEnv(t)
+	mux := e.adminMux()
+	tok := e.adminToken(t, e.platform)
+
+	rec := doAdminJSON(mux, http.MethodPost, "/admin/suppressions", tok, `{"email":" New@Example.com "}`)
+	var got suppression.Entry
+	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
+		t.Fatalf("create = %d %s, want 201", rec.Code, rec.Body)
+	}
+	if got.Email != "new@example.com" || got.Reason != suppression.ReasonManual || got.Source != suppression.SourceManual || got.ID == "" {
+		t.Errorf("entry = %+v, want new@example.com, reason and source manual", got)
+	}
+	entries, _ := e.audit.Query(e.platform.ID, string(audit.ActionSuppressionCreate), 10)
+	if len(entries) != 1 || entries[0].Target != "new@example.com" || entries[0].Actor != "admin@example.com" || entries[0].TargetID != got.ID {
+		t.Errorf("audit = %+v, want one suppression_create by admin@example.com", entries)
+	}
+
+	mails := &marketing.CaptureMailer{}
+	newTenantAwareMailer(nil, mails, nil, e.guard)(e.acme.ID, "new@example.com", "s", "b")
+	if n := len(mails.GetCaptured()); n != 0 {
+		t.Errorf("%d mails to a manually suppressed address, want 0", n)
+	}
+}
+
+// Another provider's bounce, fed in by a relay, keeps its source and id.
+// A second report for a listed address answers 200 with the first entry.
+func TestSuppressionAdmin_CreateFromRelayAndExisting(t *testing.T) {
+	e := newSuppressionEnv(t)
+	mux := e.adminMux()
+	tok := e.adminToken(t, e.platform)
+
+	rec := doAdminJSON(mux, http.MethodPost, "/admin/suppressions", tok,
+		`{"email":"r@example.com","reason":"bounce","detail":"HardBounce","source":"postmark","message_id":"pm-1"}`)
+	var got suppression.Entry
+	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
+		t.Fatalf("create = %d %s, want 201", rec.Code, rec.Body)
+	}
+	if got.Reason != suppression.ReasonBounce || got.Source != "postmark" || got.MessageID != "pm-1" || got.Detail != "HardBounce" {
+		t.Errorf("entry = %+v, want the relay's fields", got)
+	}
+
+	rec = doAdminJSON(mux, http.MethodPost, "/admin/suppressions", tok, `{"email":"x@example.com","reason":"complaint"}`)
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
+		t.Fatalf("existing = %d %s, want 200", rec.Code, rec.Body)
+	}
+	if got.Reason != suppression.ReasonBounce || got.MessageID != "ses-1" {
+		t.Errorf("existing entry = %+v, want the first report unchanged", got)
+	}
+	if entries, _ := e.audit.Query(e.platform.ID, string(audit.ActionSuppressionCreate), 10); len(entries) != 1 {
+		t.Errorf("%d create audits, want 1 (none for the existing address)", len(entries))
+	}
+}
+
+func TestSuppressionAdmin_CreateRejectsBadInput(t *testing.T) {
+	e := newSuppressionEnv(t)
+	mux := e.adminMux()
+	tok := e.adminToken(t, e.platform)
+	long := strings.Repeat("a", 201)
+	for _, body := range []string{
+		``,
+		`not json`,
+		`{}`,
+		`{"email":"no-at-sign"}`,
+		`{"email":"Name <n@example.com>"}`,
+		`{"email":"a@example.com, b@example.com"}`,
+		`{"email":"a@example.com","reason":"soft"}`,
+		`{"email":"a@example.com","source":"Bad Source!"}`,
+		`{"email":"a@example.com","source":"` + long + `"}`,
+		`{"email":"a@example.com","detail":"` + long + `"}`,
+		`{"email":"a@example.com","message_id":"` + long + `"}`,
+		`{"email":"a@example.com","ses_message_id":"x"}`,
+		`{"email":"a@example.com"} {"email":"b@example.com"}`,
+	} {
+		if rec := doAdminJSON(mux, http.MethodPost, "/admin/suppressions", tok, body); rec.Code != http.StatusBadRequest {
+			t.Errorf("body %q: status = %d, want 400", body, rec.Code)
+		}
+	}
+	if page, _ := e.list.List(10, 0); len(page) != 1 {
+		t.Errorf("%d entries after bad input, want only the seeded one", len(page))
+	}
+	big := `{"email":"a@example.com","detail":"` + strings.Repeat("a", 8<<10) + `"}`
+	if rec := doAdminJSON(mux, http.MethodPost, "/admin/suppressions", tok, big); rec.Code != http.StatusRequestEntityTooLarge && rec.Code != http.StatusBadRequest {
+		t.Errorf("oversized body: status = %d, want 413 or 400", rec.Code)
 	}
 }

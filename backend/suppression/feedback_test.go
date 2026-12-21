@@ -22,7 +22,7 @@ func TestFeedback_ValidV1PermanentBounceSuppresses(t *testing.T) {
 	if err != nil || got == nil {
 		t.Fatalf("x@example.com not suppressed: %v", err)
 	}
-	if got.Reason != ReasonBounce || got.SESMessageID != "ses-0001" || got.ID == "" || got.CreatedAt.IsZero() {
+	if got.Reason != ReasonBounce || got.MessageID != "ses-0001" || got.Source != SourceSES || got.ID == "" || got.CreatedAt.IsZero() {
 		t.Errorf("entry = %+v, want reason bounce, SES message id ses-0001, id and time", got)
 	}
 }
@@ -360,7 +360,7 @@ func TestFeedback_ComplaintSuppresses(t *testing.T) {
 		t.Fatalf("status = %d", rec.Code)
 	}
 	got, _ := e.store.Get("y@example.com")
-	if got == nil || got.Reason != ReasonComplaint || got.SESMessageID != "ses-0010" {
+	if got == nil || got.Reason != ReasonComplaint || got.MessageID != "ses-0010" || got.Source != SourceSES {
 		t.Errorf("entry = %+v, want complaint with ses-0010", got)
 	}
 }
