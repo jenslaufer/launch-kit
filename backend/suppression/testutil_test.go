@@ -194,7 +194,7 @@ func newFeedbackEnv(t *testing.T) *feedbackEnv {
 	t.Helper()
 	f := newSNSFake(t)
 	s := newTestStore(t)
-	return &feedbackEnv{store: s, sns: f, h: &FeedbackHandler{Store: s, Verifier: f.verifier()}}
+	return &feedbackEnv{store: s, sns: f, h: &FeedbackHandler{Store: s, Verifier: f.verifier(), TopicARNs: []string{testTopic}}}
 }
 
 func (e *feedbackEnv) post(t *testing.T, m map[string]string) *httptest.ResponseRecorder {

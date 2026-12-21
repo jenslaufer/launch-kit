@@ -18,7 +18,7 @@ import (
 // maxBodyBytes bounds a feedback POST; SNS messages are at most 256 KB.
 const maxBodyBytes = 512 << 10
 
-// ParseTopicARNs splits SES_SNS_TOPIC_ARN, a comma list; nil means any topic.
+// ParseTopicARNs splits SES_SNS_TOPIC_ARN, a comma list.
 func ParseTopicARNs(s string) []string {
 	var out []string
 	for _, a := range strings.Split(s, ",") {
@@ -36,11 +36,17 @@ func ParseTopicARNs(s string) []string {
 type FeedbackHandler struct {
 	Store    *Store
 	Verifier *Verifier
-	// TopicARNs, when set, is the only topics accepted.
+	// TopicARNs is the only topics accepted. Empty turns the endpoint off
+	// (404): any AWS account could otherwise subscribe it to its own topic
+	// and suppress any address.
 	TopicARNs []string
 }
 
 func (h *FeedbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if len(h.TopicARNs) == 0 {
+		http.NotFound(w, r)
+		return
+	}
 	if r.Method != http.MethodPost {
 		iam.MethodNotAllowed(w)
 		return
@@ -64,7 +70,7 @@ func (h *FeedbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		iam.WriteError(w, http.StatusBadRequest, "invalid_request", "unknown message type")
 		return
 	}
-	if len(h.TopicARNs) > 0 && !slices.Contains(h.TopicARNs, m.TopicArn) {
+	if !slices.Contains(h.TopicARNs, m.TopicArn) {
 		log.Printf("ses feedback: rejected %s from a topic not in SES_SNS_TOPIC_ARN", m.Type)
 		iam.WriteError(w, http.StatusForbidden, "forbidden", "topic not accepted")
 		return

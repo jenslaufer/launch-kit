@@ -245,6 +245,29 @@ func TestFeedback_TopicAllowList(t *testing.T) {
 	}
 }
 
+// Without SES_SNS_TOPIC_ARN the endpoint is off: any AWS account could
+// otherwise subscribe it to its own topic and suppress any address.
+func TestFeedback_OffWithoutTopicList(t *testing.T) {
+	e := newFeedbackEnv(t)
+	e.h.TopicARNs = nil
+
+	for _, m := range []map[string]string{
+		notification(bounceJSON("Permanent", "ses-0010", "x@example.com")),
+		confirmation(e.sns),
+	} {
+		e.sns.sign(t, m, "2")
+		if rec := e.post(t, m); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: status = %d, want 404", m["Type"], rec.Code)
+		}
+	}
+	if n := e.count(t); n != 0 {
+		t.Errorf("%d suppressions without a topic list, want 0", n)
+	}
+	if n := e.sns.certHits.Load(); n != 0 {
+		t.Errorf("%d fetches without a topic list, want 0", n)
+	}
+}
+
 func TestParseTopicARNs(t *testing.T) {
 	if got := ParseTopicARNs(""); got != nil {
 		t.Errorf("empty = %v, want nil", got)

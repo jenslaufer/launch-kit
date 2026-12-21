@@ -3724,8 +3724,9 @@ paths:
         Public; Amazon SNS calls it, never a person. Setup: docs/deployment.md,
         section "SES bounces and complaints". Every message must carry a valid
         SNS signature (`SignatureVersion` 1 or 2); the signing certificate is
-        fetched only from `https://sns.<region>.amazonaws.com`. With
-        `SES_SNS_TOPIC_ARN` set, other topics get 403.
+        fetched only from `https://sns.<region>.amazonaws.com`. Only topics in
+        `SES_SNS_TOPIC_ARN` are accepted, others get 403; unset, the endpoint
+        answers 404.
 
         - `SubscriptionConfirmation`: confirmed by a GET on `SubscribeURL`,
           only on an `sns.<region>.amazonaws.com` host.
@@ -3766,6 +3767,8 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '404':
+          description: '`SES_SNS_TOPIC_ARN` is not set; the endpoint is off.'
         '405': {$ref: '#/components/responses/MethodNotAllowed'}
         '413':
           description: Body over 512 KB (`invalid_request`).

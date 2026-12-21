@@ -45,7 +45,7 @@ See [.env.example](../.env.example) for all supported variables with description
 | `AWS_ACCESS_KEY_ID` | — | AWS credentials (default chain) |
 | `AWS_SECRET_ACCESS_KEY` | — | AWS credentials (default chain) |
 | `EXTERNAL_PORT` | `3000` | Host port for the frontend |
-| `SES_SNS_TOPIC_ARN` | — | Comma list of SNS topic ARNs whose SES feedback `/platform/ses-feedback` accepts; unset accepts any topic with a valid SNS signature — see [below](#ses-bounces-and-complaints) |
+| `SES_SNS_TOPIC_ARN` | — | Comma list of SNS topic ARNs whose SES feedback `/platform/ses-feedback` accepts; unset turns the endpoint off (404) — see [below](#ses-bounces-and-complaints) |
 
 ### SMTP_ENCRYPTION_KEY
 
@@ -369,9 +369,8 @@ identity:
    *Hard bounces* and *Complaints* works too.
 4. **Restrict the topic.** In `deploy/.env` set
    `SES_SNS_TOPIC_ARN=<topic ARN>` (several: comma-separated) and restart
-   `launch-kit`. Messages from other topics then get 403, even when signed.
-   Do not skip this: without it, anyone with an AWS account can subscribe the
-   endpoint to their own topic and put any address on the list.
+   `launch-kit`. Until it is set, the endpoint answers 404, so do this before
+   step 2. Messages from other topics get 403, even when signed.
 5. **Test** with the SES mailbox simulator. Send one mail each to
    `bounce@simulator.amazonses.com` and `complaint@simulator.amazonses.com`,
    for example as contacts in a test segment with a campaign. Within
