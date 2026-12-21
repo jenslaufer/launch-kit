@@ -332,6 +332,18 @@ Each tenant can have its own SMTP configuration. Set via the tenant import API:
 
 If a tenant has no SMTP config, the global SMTP settings are used. If no global SMTP is configured, emails are logged to stdout.
 
+### Bounces and complaints
+
+Launch Kit keeps one suppression list for all tenants, whatever the mail
+provider: no path mails a listed address (campaigns, flows, double opt-in,
+sign-up and password reset). Each skipped send writes the audit entry
+`mail_suppressed`; a campaign recipient gets status `suppressed`. Amazon SES
+fills the list through the built-in adapter below. For any other provider
+(Postmark, SendGrid, Mailgun, Brevo, ...), a small relay verifies that
+provider's bounce webhook and calls the admin operation `createSuppression`
+with `reason`, `source` (the provider's name) and `message_id`. The same
+operation blocks an address by hand (`reason` `manual`).
+
 ### SES bounces and complaints
 
 Amazon SES reviews an account at about 5 % hard bounces or 0.1 % complaints

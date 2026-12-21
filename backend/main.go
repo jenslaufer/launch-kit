@@ -325,8 +325,8 @@ func main() {
 		log.Fatalf("Failed to initialize audit log: %v", err)
 	}
 
-	// Addresses SES reported as hard-bounced or complained get no mail from
-	// any path: campaigns, flows, double opt-in and IAM mail.
+	// Addresses on the suppression list (bounces, complaints, admin entries)
+	// get no mail from any path: campaigns, flows, double opt-in and IAM mail.
 	suppressions, err := suppression.NewStore(db)
 	if err != nil {
 		log.Fatalf("Failed to initialize suppression list: %v", err)

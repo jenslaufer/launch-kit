@@ -82,7 +82,7 @@ tags:
   - name: platform-tenants
     description: Tenant management. Platform admin token; some operations also take a `tenant:create` service token. No tenant middleware runs in front of these routes.
   - name: platform-suppressions
-    description: Addresses Amazon SES reported as hard-bounced or complained. One list for all tenants; no path sends mail to them. The admin routes take a platform admin token; the SNS endpoint is public and signature-checked.
+    description: Addresses that hard-bounced, complained or were blocked by an admin. One list for all tenants; no path sends mail to them. Amazon SES feeds it through the public, signature-checked SNS endpoint; other providers through a relay calling createSuppression. The admin routes take a platform admin token.
   - name: platform
     description: Health, this spec and the shared assets of the hosted pages.
 
@@ -3686,6 +3686,41 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '405': {$ref: '#/components/responses/MethodNotAllowed'}
         '500': {$ref: '#/components/responses/ServerError'}
+    post:
+      operationId: createSuppression
+      tags: [platform-suppressions]
+      summary: Add an address to the suppression list
+      description: |
+        Platform admin only. Blocks an address by hand, or feeds in bounces and
+        complaints from a mail provider without a built-in adapter: a relay
+        verifies that provider's webhook and calls this operation with
+        `reason`, `source` (the provider, e.g. `postmark`) and `message_id`.
+        An address already on the list keeps its first report; the answer is
+        then 200 with that entry and no audit entry. A new entry writes the
+        audit entry `suppression_create` in the platform tenant.
+      security:
+        - userToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SuppressionCreate'}
+      responses:
+        '200':
+          description: Already listed; the existing entry.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Suppression'}
+        '201':
+          description: Added.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Suppression'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/ServerError'}
 
   /platform/admin/suppressions/{email}:
     parameters:
@@ -3702,7 +3737,7 @@ paths:
       description: |
         Platform admin only. The address gets mail again at once. Audit entry
         `suppression_delete` in the platform tenant with the address, its
-        reason and SES message id. Remove only an address you know is
+        reason, source and message id. Remove only an address you know is
         deliverable again: SES pauses sending at about 5 % hard bounces or
         0.1 % complaints.
       security:
@@ -3992,10 +4027,21 @@ components:
       properties:
         id: {type: string, format: uuid, description: 'Named by the `mail_suppressed` audit entries.'}
         email: {type: string, description: Trimmed and lowercase.}
-        reason: {type: string, enum: [bounce, complaint], description: '`bounce` is a permanent SES bounce.'}
-        detail: {type: string, description: 'SES `bounceSubType` or `complaintFeedbackType`.', examples: [General]}
-        ses_message_id: {type: string, description: Message id of the mail SES reported on.}
+        reason: {type: string, enum: [bounce, complaint, manual], description: '`bounce` is a permanent bounce; `manual` an admin''s entry.'}
+        detail: {type: string, description: 'The provider''s bounce subtype or complaint type, e.g. SES `bounceSubType`.', examples: [General]}
+        source: {type: string, description: 'Who reported: `ses` (built-in adapter), `manual`, or the provider a relay named.', examples: [ses]}
+        message_id: {type: string, description: The provider's id of the mail it reported on.}
         created_at: {type: string, format: date-time}
+    SuppressionCreate:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email: {type: string, format: email, description: One bare address; stored trimmed and lowercase.}
+        reason: {type: string, enum: [bounce, complaint, manual], default: manual}
+        detail: {type: string, description: At most 200 bytes.}
+        source: {type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,31}$', default: manual}
+        message_id: {type: string, pattern: '^[\x21-\x7e]*$', maxLength: 200, description: 'Visible ASCII, no spaces. Logged only in the platform tenant''s audit, never in the `mail_suppressed` entries of other tenants.'}
     SNSMessage:
       type: object
       required: [Type, MessageId, TopicArn, Timestamp, SignatureVersion, Signature, SigningCertURL]

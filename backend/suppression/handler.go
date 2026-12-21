@@ -3,11 +3,10 @@ package suppression
 import (
 	"encoding/json"
 	"errors"
-	"io"
 	"log"
 	"net/http"
 	"net/mail"
-	"slices"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -15,176 +14,9 @@ import (
 	"github.com/jenslaufer/launch-kit/iam"
 )
 
-// maxBodyBytes bounds a feedback POST; SNS messages are at most 256 KB.
-const maxBodyBytes = 512 << 10
-
-// ParseTopicARNs splits SES_SNS_TOPIC_ARN, a comma list.
-func ParseTopicARNs(s string) []string {
-	var out []string
-	for _, a := range strings.Split(s, ",") {
-		if a = strings.TrimSpace(a); a != "" {
-			out = append(out, a)
-		}
-	}
-	return out
-}
-
-// FeedbackHandler receives SES bounce and complaint notifications from an
-// SNS HTTPS subscription (POST /platform/ses-feedback). Every message must
-// carry a valid SNS signature. The answer never tells whether an address is
-// suppressed.
-type FeedbackHandler struct {
-	Store    *Store
-	Verifier *Verifier
-	// TopicARNs is the only topics accepted. Empty turns the endpoint off
-	// (404): any AWS account could otherwise subscribe it to its own topic
-	// and suppress any address.
-	TopicARNs []string
-}
-
-func (h *FeedbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if len(h.TopicARNs) == 0 {
-		http.NotFound(w, r)
-		return
-	}
-	if r.Method != http.MethodPost {
-		iam.MethodNotAllowed(w)
-		return
-	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
-	if err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			iam.WriteError(w, http.StatusRequestEntityTooLarge, "invalid_request", "request body too large")
-			return
-		}
-		iam.WriteError(w, http.StatusBadRequest, "invalid_request", "unreadable body")
-		return
-	}
-	var m snsMessage
-	if err := json.Unmarshal(body, &m); err != nil {
-		iam.WriteError(w, http.StatusBadRequest, "invalid_request", "not an SNS message")
-		return
-	}
-	if _, err := m.stringToSign(); err != nil {
-		iam.WriteError(w, http.StatusBadRequest, "invalid_request", "unknown message type")
-		return
-	}
-	if !slices.Contains(h.TopicARNs, m.TopicArn) {
-		log.Printf("ses feedback: rejected %s from a topic not in SES_SNS_TOPIC_ARN", m.Type)
-		iam.WriteError(w, http.StatusForbidden, "forbidden", "topic not accepted")
-		return
-	}
-	if err := h.Verifier.Verify(&m); err != nil {
-		log.Printf("ses feedback: rejected %s %s: %v", m.Type, m.MessageId, err)
-		iam.WriteError(w, http.StatusForbidden, "invalid_signature", "invalid SNS signature")
-		return
-	}
-
-	switch m.Type {
-	case typeSubscribe:
-		if err := h.Verifier.confirm(m.SubscribeURL); err != nil {
-			log.Printf("ses feedback: confirm subscription to %s: %v", m.TopicArn, err)
-			if errors.Is(err, errSubscribeURL) {
-				iam.WriteError(w, http.StatusBadRequest, "invalid_request", "SubscribeURL not accepted")
-			} else {
-				iam.WriteError(w, http.StatusBadGateway, "server_error", "subscription not confirmed")
-			}
-			return
-		}
-		log.Printf("ses feedback: confirmed subscription to %s", m.TopicArn)
-	case typeUnsubscribe:
-		log.Printf("ses feedback: unsubscribed from %s", m.TopicArn)
-	case typeNotification:
-		if err := h.record(&m); err != nil {
-			log.Printf("ses feedback: SNS message %s: %v", m.MessageId, err)
-			iam.WriteError(w, http.StatusInternalServerError, "server_error", "not stored")
-			return
-		}
-	}
-	iam.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-}
-
-type sesRecipient struct {
-	EmailAddress string `json:"emailAddress"`
-}
-
-// sesEvent is the SES notification (notificationType) or event publishing
-// (eventType) JSON in the SNS Message.
-type sesEvent struct {
-	NotificationType string `json:"notificationType"`
-	EventType        string `json:"eventType"`
-	Bounce           *struct {
-		BounceType        string         `json:"bounceType"`
-		BounceSubType     string         `json:"bounceSubType"`
-		BouncedRecipients []sesRecipient `json:"bouncedRecipients"`
-	} `json:"bounce"`
-	Complaint *struct {
-		ComplaintFeedbackType string         `json:"complaintFeedbackType"`
-		ComplainedRecipients  []sesRecipient `json:"complainedRecipients"`
-	} `json:"complaint"`
-	Mail struct {
-		MessageID string `json:"messageId"`
-	} `json:"mail"`
-}
-
-// record suppresses the recipients of a permanent bounce or a complaint.
-// Other events only get a log line without addresses. An error means the
-// list was not written; SNS then retries.
-func (h *FeedbackHandler) record(m *snsMessage) error {
-	var ev sesEvent
-	if err := json.Unmarshal([]byte(m.Message), &ev); err != nil {
-		log.Printf("ses feedback: SNS message %s holds no SES event", m.MessageId)
-		return nil
-	}
-	kind := ev.NotificationType
-	if kind == "" {
-		kind = ev.EventType
-	}
-	msgID := ev.Mail.MessageID
-	if msgID == "" {
-		msgID = m.MessageId
-	}
-
-	var reason, detail string
-	var recips []sesRecipient
-	switch {
-	case kind == "Bounce" && ev.Bounce != nil:
-		if ev.Bounce.BounceType != "Permanent" {
-			log.Printf("ses feedback: %s bounce (%s) for %d recipient(s), SES message %s: not suppressed",
-				ev.Bounce.BounceType, ev.Bounce.BounceSubType, len(ev.Bounce.BouncedRecipients), msgID)
-			return nil
-		}
-		reason, detail, recips = ReasonBounce, ev.Bounce.BounceSubType, ev.Bounce.BouncedRecipients
-	case kind == "Complaint" && ev.Complaint != nil:
-		reason, detail, recips = ReasonComplaint, ev.Complaint.ComplaintFeedbackType, ev.Complaint.ComplainedRecipients
-	default:
-		return nil
-	}
-
-	added := 0
-	for _, r := range recips {
-		addr := r.EmailAddress
-		if a, err := mail.ParseAddress(addr); err == nil {
-			addr = a.Address
-		}
-		if Normalize(addr) == "" {
-			continue
-		}
-		ok, err := h.Store.Add(Entry{Email: addr, Reason: reason, Detail: detail, SESMessageID: msgID})
-		if err != nil {
-			return err
-		}
-		if ok {
-			added++
-		}
-	}
-	log.Printf("ses feedback: %s, SES message %s: %d of %d recipient(s) newly suppressed", reason, msgID, added, len(recips))
-	return nil
-}
-
-// AdminHandler serves GET /admin/suppressions (paged list) and
-// DELETE /admin/suppressions/{email} on the platform mux. Platform admins only.
+// AdminHandler serves GET /admin/suppressions (paged list), POST
+// /admin/suppressions (add one) and DELETE /admin/suppressions/{email} on the
+// platform mux. Platform admins only.
 type AdminHandler struct {
 	Store            *Store
 	IAMStore         *iam.Store
@@ -205,11 +37,14 @@ func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	rest := strings.TrimPrefix(r.URL.Path, "/admin/suppressions")
 	if rest == "" {
-		if r.Method != http.MethodGet {
+		switch r.Method {
+		case http.MethodGet:
+			h.list(w, r)
+		case http.MethodPost:
+			h.create(w, r, user)
+		default:
 			iam.MethodNotAllowed(w)
-			return
 		}
-		h.list(w, r)
 		return
 	}
 	email := strings.TrimPrefix(rest, "/")
@@ -254,6 +89,118 @@ func intParam(r *http.Request, name string, def, lo, hi int) (int, bool) {
 	return n, true
 }
 
+const (
+	maxCreateBytes = 4 << 10
+	maxFieldLen    = 200
+	errTooLarge    = "request body too large"
+)
+
+// sourcePattern keeps a relay's provider name a short lowercase word.
+var sourcePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+
+// messageIDPattern allows visible ASCII only, so the id cannot add fields
+// to the audit detail.
+var messageIDPattern = regexp.MustCompile(`^[\x21-\x7e]*$`)
+
+type createRequest struct {
+	Email     string `json:"email"`
+	Reason    string `json:"reason"`
+	Detail    string `json:"detail"`
+	Source    string `json:"source"`
+	MessageID string `json:"message_id"`
+}
+
+// create adds one address: by hand, or from another provider's bounce and
+// complaint webhook through a relay. An address already on the list keeps
+// its first report; the answer is then 200 with that entry.
+func (h *AdminHandler) create(w http.ResponseWriter, r *http.Request, user *iam.User) {
+	var req createRequest
+	if msg := decodeCreate(w, r, &req); msg != "" {
+		status := http.StatusBadRequest
+		if msg == errTooLarge {
+			status = http.StatusRequestEntityTooLarge
+		}
+		iam.WriteError(w, status, "invalid_request", msg)
+		return
+	}
+	added, err := h.Store.Add(Entry{Email: req.Email, Reason: req.Reason, Detail: req.Detail, Source: req.Source, MessageID: req.MessageID})
+	if err != nil {
+		log.Printf("suppression: create: %v", err)
+		iam.WriteError(w, http.StatusInternalServerError, "server_error", "failed to add suppression")
+		return
+	}
+	e, err := h.Store.Get(req.Email)
+	if err != nil || e == nil {
+		log.Printf("suppression: read after create: %v", err)
+		iam.WriteError(w, http.StatusInternalServerError, "server_error", "failed to add suppression")
+		return
+	}
+	if !added {
+		iam.WriteJSON(w, http.StatusOK, e)
+		return
+	}
+	h.audit(audit.ActionSuppressionCreate, user, e)
+	iam.WriteJSON(w, http.StatusCreated, e)
+}
+
+// decodeCreate reads and checks the body; it returns the error message for
+// a 400, or "" when req is valid. Defaults: reason and source manual.
+func decodeCreate(w http.ResponseWriter, r *http.Request, req *createRequest) string {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxCreateBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(req); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			return errTooLarge
+		}
+		return "body must be one JSON object with email and optional reason, detail, source, message_id"
+	}
+	if dec.More() {
+		return "body must be one JSON object"
+	}
+	req.Email = strings.TrimSpace(req.Email)
+	if a, err := mail.ParseAddress(req.Email); err != nil || a.Name != "" || a.Address != req.Email {
+		return "email must be one bare address"
+	}
+	if req.Reason == "" {
+		req.Reason = ReasonManual
+	}
+	if !ValidReason(req.Reason) {
+		return "reason must be bounce, complaint or manual"
+	}
+	if req.Source == "" {
+		req.Source = SourceManual
+	}
+	if !sourcePattern.MatchString(req.Source) {
+		return "source must be 1-32 lowercase letters, digits, - or _"
+	}
+	if len(req.Detail) > maxFieldLen || len(req.MessageID) > maxFieldLen {
+		return "detail and message_id must be at most 200 bytes"
+	}
+	if !messageIDPattern.MatchString(req.MessageID) {
+		return "message_id must be visible ASCII without spaces"
+	}
+	return ""
+}
+
+// audit records an admin change in the platform tenant's log.
+func (h *AdminHandler) audit(action audit.Action, user *iam.User, e *Entry) {
+	if h.AuditLog == nil {
+		return
+	}
+	entry := audit.Entry{
+		TenantID: h.PlatformTenantID, Action: action,
+		Target: e.Email, TargetID: e.ID, Result: audit.ResultSuccess,
+		Detail: e.auditDetail(),
+	}
+	if user != nil {
+		entry.Actor, entry.ActorID = user.Email, user.ID
+	}
+	if err := h.AuditLog.Record(entry); err != nil {
+		log.Printf("suppression: audit %s: %v", action, err)
+	}
+}
+
 func (h *AdminHandler) delete(w http.ResponseWriter, user *iam.User, email string) {
 	e, err := h.Store.Delete(email)
 	if errors.Is(err, ErrNotFound) {
@@ -265,18 +212,6 @@ func (h *AdminHandler) delete(w http.ResponseWriter, user *iam.User, email strin
 		iam.WriteError(w, http.StatusInternalServerError, "server_error", "failed to delete suppression")
 		return
 	}
-	if h.AuditLog != nil {
-		entry := audit.Entry{
-			TenantID: h.PlatformTenantID, Action: audit.ActionSuppressionDelete,
-			Target: e.Email, TargetID: e.ID, Result: audit.ResultSuccess,
-			Detail: "reason=" + e.Reason + " ses_message_id=" + e.SESMessageID,
-		}
-		if user != nil {
-			entry.Actor, entry.ActorID = user.Email, user.ID
-		}
-		if err := h.AuditLog.Record(entry); err != nil {
-			log.Printf("suppression: audit delete: %v", err)
-		}
-	}
+	h.audit(audit.ActionSuppressionDelete, user, e)
 	iam.WriteJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
