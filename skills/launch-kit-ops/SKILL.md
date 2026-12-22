@@ -1,6 +1,6 @@
 ---
 name: launch-kit-ops
-description: Operate a running Launch Kit instance - health and build commit, backups and restore checks, updates and rollbacks, SMTP key rotation, moving a tenant to another instance, reading startup warnings, listing and removing suppressed (bounced or complained) addresses, turning on two-factor sign-in and removing a user's lost second factor. Use when asked to "check launch kit health", "back up launch kit", "update launch kit", "roll back launch kit", "rotate the SMTP key", "move a tenant to another instance", "why does this address get no mail", "turn on two-factor", or "a user lost their authenticator".
+description: Operate a running Launch Kit instance - health and build commit, backups and restore checks, updates and rollbacks, SMTP key rotation, moving a tenant to another instance, reading startup warnings, listing and removing suppressed (bounced or complained) addresses, turning on two-factor sign-in, removing a user's lost second factor, and giving the admin tool or a bounce relay its own client token instead of the admin password. Use when asked to "check launch kit health", "back up launch kit", "update launch kit", "roll back launch kit", "rotate the SMTP key", "move a tenant to another instance", "why does this address get no mail", "turn on two-factor", "a user lost their authenticator", or "stop using the admin password in the tool".
 ---
 
 # Operate Launch Kit
@@ -121,7 +121,7 @@ node tools/launch-kit-admin.mjs createSuppression --confirm --json '{"email":"<a
 
 ## 8. Two-factor sign-in (TOTP)
 
-`TWO_FACTOR_ENABLED=1` in `deploy/.env` lets users add an authenticator app at `/t/<slug>/auth/two-factor`; unset turns the code step off and keeps the stored secrets. It needs `KEY_ENCRYPTION_KEY`. Follow docs/deployment.md, section "Two-factor sign-in", for the staged rollout. **Ask the human first.** Warn them: an admin with TOTP gets `401 mfa_required` from `/login` and can no longer use the admin UI or `tools/launch-kit-admin.mjs`.
+`TWO_FACTOR_ENABLED=1` in `deploy/.env` lets users add an authenticator app at `/t/<slug>/auth/two-factor`; unset turns the code step off and keeps the stored secrets. It needs `KEY_ENCRYPTION_KEY`. Follow docs/deployment.md, section "Two-factor sign-in", for the staged rollout. **Ask the human first.** Warn them: an admin with TOTP gets `401 mfa_required` from `/login` and can no longer use the admin UI, nor `tools/launch-kit-admin.mjs` with a password. Move the tool to a client first (section 9).
 
 Break-glass, when a user lost the authenticator and the recovery codes. The human checks the person's identity first. **Ask the human first.** On their yes:
 
@@ -130,5 +130,24 @@ docker compose -f docker-compose.prod.yml exec launch-kit /app/launch-kit two-fa
 ```
 
 It prints one line `two-factor sign-in removed for <address> in tenant <slug>` and audits `two_factor_reset` with actor `break-glass`. Exit 1: unknown tenant or user, or no second factor to remove.
+
+## 9. Scoped tokens for the tool and relays
+
+A confidential client of the platform tenant with a capability replaces the admin password: `platform:admin` for this tool, `suppression:write` for a bounce relay (createSuppression only). Details: docs/deployment.md, section "Scoped tokens". **Ask the human first.** On their yes, with the password still in `.env.agent`:
+
+```sh
+node tools/launch-kit-admin.mjs createClient --param slug=<DEFAULT_TENANT> --json '{"name":"admin-tool","redirect_uris":["http://localhost/unused"]}' --secret-out ~/.config/launch-kit/admin-tool.client
+node tools/launch-kit-admin.mjs setClientCapabilities --confirm --param slug=<DEFAULT_TENANT> --param id=<client_id> --json '{"capabilities":["platform:admin"]}'
+```
+
+Move the two values into `.env.agent` without printing them, then delete the file:
+
+```sh
+node -e 'const fs=require("fs"),[src,f]=process.argv.slice(1),v=Object.fromEntries(fs.readFileSync(src,"utf8").trim().split("\n").map(l=>[l.slice(0,l.indexOf("=")),l.slice(l.indexOf("=")+1)]));
+let t=fs.readFileSync(f,"utf8");for(const k of ["CLIENT_ID","CLIENT_SECRET"]){const re=new RegExp("^LAUNCH_KIT_"+k+"=.*$","m");t=re.test(t)?t.replace(re,()=>"LAUNCH_KIT_"+k+"="+v[k]):t+"LAUNCH_KIT_"+k+"="+v[k]+"\n"}fs.writeFileSync(f,t)' ~/.config/launch-kit/admin-tool.client .env.agent
+node tools/launch-kit-admin.mjs listTenants && rm ~/.config/launch-kit/admin-tool.client
+```
+
+Then blank `LAUNCH_KIT_ADMIN_PASSWORD` in `.env.agent`. An empty `--json '{"capabilities":[]}'` revokes the client at once.
 
 Next: `launch-kit-tenant`.

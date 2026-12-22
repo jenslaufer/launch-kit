@@ -37,6 +37,7 @@ var routeTable = map[string][]string{
 	"/t/{slug}/auth/admin/clients":                    {"GET"},
 	"/t/{slug}/auth/admin/clients/{id}":               {"GET", "PUT", "DELETE"},
 	"/t/{slug}/auth/admin/clients/{id}/secret":        {"POST"},
+	"/t/{slug}/auth/admin/clients/{id}/capabilities":  {"PUT"},
 	"/t/{slug}/auth/activate/{token}":                 {"GET", "POST"},
 	"/t/{slug}/auth/forgot-password":                  {"GET", "POST"},
 	"/t/{slug}/auth/reset-password/{token}":           {"GET", "POST"},

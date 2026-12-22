@@ -20,6 +20,14 @@ before(async () => {
   server = http.createServer(async (req, res) => {
     let raw = ''
     for await (const c of req) raw += c
+    if (req.url === '/t/default/auth/token') {
+      const [id, secret] = Buffer.from((req.headers.authorization || '').replace(/^Basic /, ''), 'base64').toString().split(':')
+      logins.push({ grant: new URLSearchParams(raw).get('grant_type'), id, body: raw })
+      const ok = id === 'tool-client' && secret === SECRET
+      res.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' })
+      return res.end(ok ? JSON.stringify({ access_token: TOKEN, token_type: 'Bearer', expires_in: 3600 })
+        : JSON.stringify({ error: 'invalid_client', error_description: 'invalid client credentials' }))
+    }
     if (req.url === '/t/default/auth/login') {
       logins.push(JSON.parse(raw))
       const ok = JSON.parse(raw).password === PASSWORD
@@ -70,7 +78,7 @@ test('operations come from the spec and cover only admin routes', () => {
 })
 
 test('deletes, sends and lockout-prone changes need confirm', () => {
-  for (const op of ['deleteTenant', 'deleteUser', 'sendCampaign', 'activateFlow', 'rotateClientSecret', 'updateTenant', 'updateUser', 'importTenant', 'createSuppression']) assert.ok(needsConfirm(op), op)
+  for (const op of ['deleteTenant', 'deleteUser', 'sendCampaign', 'activateFlow', 'rotateClientSecret', 'updateTenant', 'updateUser', 'importTenant', 'createSuppression', 'setClientCapabilities']) assert.ok(needsConfirm(op), op)
   for (const op of ['listTenants', 'createSegment', 'createMail', 'getCampaignStats']) assert.ok(!needsConfirm(op), op)
 })
 
@@ -347,4 +355,39 @@ test('symlinked env or token files are refused', async () => {
   const t = await run(['listTenants'])
   assert.match(t.stderr, /symlink/)
   assert.ok(!fs.existsSync(path.join(dir, 'victim')))
+})
+
+test('client id and secret in .env.agent take client_credentials, not the password', async () => {
+  writeAgentEnv({ LAUNCH_KIT_CLIENT_ID: 'tool-client', LAUNCH_KIT_CLIENT_SECRET: SECRET, LAUNCH_KIT_ADMIN_EMAIL: '', LAUNCH_KIT_ADMIN_PASSWORD: '' })
+  respond = () => [200, '[]']
+  const r = await run(['listTenants'])
+  assert.equal(r.code, 0, r.stderr)
+  assert.deepEqual(logins.map((l) => [l.grant, l.id]), [['client_credentials', 'tool-client']])
+  assert.ok(!logins[0].body.includes(SECRET), 'secret only in the Basic header')
+  assert.equal(requests[0].auth, `Bearer ${TOKEN}`)
+  assert.deepEqual(leaks(r), [])
+})
+
+test('the client token cache is not reused after switching to the password', async () => {
+  writeAgentEnv({ LAUNCH_KIT_CLIENT_ID: 'tool-client', LAUNCH_KIT_CLIENT_SECRET: SECRET })
+  await run(['listTenants'])
+  writeAgentEnv({})
+  await run(['listTenants'])
+  assert.deepEqual(logins.map((l) => l.grant ?? 'password'), ['client_credentials', 'password'])
+})
+
+test('a wrong client secret names the status but never the secret', async () => {
+  writeAgentEnv({ LAUNCH_KIT_CLIENT_ID: 'tool-client', LAUNCH_KIT_CLIENT_SECRET: 'wrong-secret-123' })
+  const r = await run(['listTenants'])
+  assert.notEqual(r.code, 0)
+  assert.match(r.stderr, /status 401/)
+  assert.ok(!r.stderr.includes('wrong-secret-123'))
+})
+
+test('without a client or the admin password the tool says what is missing', async () => {
+  writeAgentEnv({ LAUNCH_KIT_ADMIN_PASSWORD: '' })
+  const r = await run(['listTenants'])
+  assert.notEqual(r.code, 0)
+  assert.match(r.stderr, /LAUNCH_KIT_CLIENT_ID and LAUNCH_KIT_CLIENT_SECRET, or LAUNCH_KIT_ADMIN_EMAIL and LAUNCH_KIT_ADMIN_PASSWORD/)
+  assert.equal(logins.length, 0)
 })

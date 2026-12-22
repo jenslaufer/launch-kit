@@ -192,6 +192,40 @@ the protection to cover them. Rollback to a version before this change needs
 the pre-upgrade backup: older images cannot read encrypted keys and do not
 start.
 
+### Scoped tokens for the admin tool and relays
+
+`tools/launch-kit-admin.mjs` and a bounce relay need not hold the platform
+admin password. Give them a confidential client of the platform tenant with
+only the capabilities they need:
+
+| Capability | Allows |
+|---|---|
+| `platform:admin` | every platform admin operation on every tenant (the admin tool) |
+| `suppression:write` | `createSuppression` only (a relay for another mail provider) |
+
+The client's `client_credentials` tokens carry the capabilities in `caps`. The
+server checks the stored capabilities on every request, so an empty list
+revokes them at once, also for tokens already issued. Only a human platform
+admin sets them; each change is audited as `client_capability_change`, and
+the audit names the client as actor of what it does.
+
+With the admin password still in `.env.agent`, once:
+
+```sh
+node tools/launch-kit-admin.mjs createClient --param slug=default \
+  --json '{"name":"admin-tool","redirect_uris":["http://localhost/unused"]}' \
+  --secret-out ~/.config/launch-kit/admin-tool.client
+node tools/launch-kit-admin.mjs setClientCapabilities --confirm --param slug=default \
+  --param id=<client_id> --json '{"capabilities":["platform:admin"]}'
+```
+
+`--secret-out` writes `CLIENT_ID=` and `CLIENT_SECRET=` (mode 600). Put them
+into `.env.agent` as `LAUNCH_KIT_CLIENT_ID` and `LAUNCH_KIT_CLIENT_SECRET`
+without printing them, check `listTenants`, then delete the file and blank
+`LAUNCH_KIT_ADMIN_PASSWORD`. The tool now takes the client and falls back to
+the password only when no client is set. A relay gets its own client with
+`suppression:write`.
+
 ### Two-factor sign-in
 
 `TWO_FACTOR_ENABLED=1` (or `true`) lets every user of every tenant add an
@@ -219,9 +253,11 @@ How it works for users:
 
 **Staged rollout.** The JSON endpoint `POST /t/<slug>/auth/login` answers
 `401 mfa_required` for a user with TOTP. The admin UI and
-`tools/launch-kit-admin.mjs` sign in through that endpoint, so **an admin who
-turns on TOTP can no longer use either**. Keep TOTP off for platform and tenant
-admins until scoped service tokens exist. Roll out in this order:
+`tools/launch-kit-admin.mjs` with a password sign in through that endpoint, so
+**an admin who turns on TOTP can no longer use either that way**. Move the tool
+to a client first ([scoped tokens](#scoped-tokens-for-the-admin-tool-and-relays)).
+The admin UI has no code step yet: an admin who needs it keeps TOTP off. Roll
+out in this order:
 
 1. Back up the database (`deploy/backup.sh`).
 2. Set `TWO_FACTOR_ENABLED=1` and restart `launch-kit`. The log shows
@@ -392,8 +428,9 @@ sign-up and password reset). Each skipped send writes the audit entry
 fills the list through the built-in adapter below. For any other provider
 (Postmark, SendGrid, Mailgun, Brevo, ...), a small relay verifies that
 provider's bounce webhook and calls the admin operation `createSuppression`
-with `reason`, `source` (the provider's name) and `message_id`. The same
-operation blocks an address by hand (`reason` `manual`).
+with `reason`, `source` (the provider's name) and `message_id`. Give the relay
+a client with only `suppression:write` ([scoped tokens](#scoped-tokens-for-the-admin-tool-and-relays)).
+The same operation blocks an address by hand (`reason` `manual`).
 
 ### SES bounces and complaints
 
