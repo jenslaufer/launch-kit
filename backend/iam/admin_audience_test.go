@@ -220,6 +220,9 @@ func TestCheckAdmin_TenantAdminOwnAppAudienceRejected(t *testing.T) {
 func TestAdminGuards_ServiceTokenAudience(t *testing.T) {
 	env := newHandlerEnv(t)
 	grantServiceClient(t, env.store, "plat", "svc")
+	if err := env.store.ForTenant("plat").SetClientCanCreateTenants("svc", true); err != nil {
+		t.Fatal(err)
+	}
 	own, _ := env.tokens.CreateServiceToken("svc", "svc", "plat", []string{"tenant:create"})
 	if rr, _, ok := runGuard(env, adminGuards[0], own, ""); !ok {
 		t.Fatalf("CheckAdmin rejected own-tenant service token: %d %s", rr.Code, rr.Body.String())

@@ -398,3 +398,10 @@ test('without a client or the admin password the tool says what is missing', asy
   assert.match(r.stderr, /LAUNCH_KIT_CLIENT_ID and LAUNCH_KIT_CLIENT_SECRET, or LAUNCH_KIT_ADMIN_EMAIL and LAUNCH_KIT_ADMIN_PASSWORD/)
   assert.equal(logins.length, 0)
 })
+
+test('--secret-out into a missing folder fails before any request', async () => {
+  const r = await run(['createClient', '--param', 'slug=acme', '--json', '{"name":"a"}', '--secret-out', path.join(dir, 'missing', 'c')])
+  assert.notEqual(r.code, 0)
+  assert.match(r.stderr, /does not exist/)
+  assert.equal(logins.length + requests.length, 0)
+})

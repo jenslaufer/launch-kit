@@ -43,7 +43,7 @@ func TestSuppressionAdmin_RelayTokenMayOnlyCreate(t *testing.T) {
 		t.Fatalf("relay create = %d %s, want 201", rec.Code, rec.Body)
 	}
 	entries, _ := e.audit.Query(e.platform.ID, string(audit.ActionSuppressionCreate), 10)
-	if len(entries) != 1 || entries[0].ActorID != id || entries[0].Actor != "relay" {
+	if len(entries) != 1 || entries[0].ActorID != id || entries[0].Actor != "client:relay" {
 		t.Errorf("audit = %+v, want one entry naming client %s", entries, id)
 	}
 	for _, c := range []struct{ method, path string }{

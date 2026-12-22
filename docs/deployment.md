@@ -206,16 +206,14 @@ only the capabilities they need:
 The client's `client_credentials` tokens carry the capabilities in `caps`. The
 server checks the stored capabilities on every request, so an empty list
 revokes them at once, also for tokens already issued. Only a human platform
-admin sets them; each change is audited as `client_capability_change`, and
-the audit names the client as actor of what it does. Treat a `platform:admin`
-secret like the admin password: the client can do anything a platform admin
-can, including creating a human admin who grants capabilities. On a leak,
-revoke it, rotate its secret and check the audit log for new admins and
-clients.
+admin sets them; each change is audited as `client_capability_change`. Treat a
+`platform:admin` secret like the admin password: the client can do anything a
+platform admin can, including making a user an admin who grants capabilities.
 
 With the admin password still in `.env.agent`, once:
 
 ```sh
+mkdir -p ~/.config/launch-kit
 node tools/launch-kit-admin.mjs createClient --param slug=default \
   --json '{"name":"admin-tool","redirect_uris":["http://localhost/unused"]}' \
   --secret-out ~/.config/launch-kit/admin-tool.client
@@ -226,9 +224,83 @@ node tools/launch-kit-admin.mjs setClientCapabilities --confirm --param slug=def
 `--secret-out` writes `CLIENT_ID=` and `CLIENT_SECRET=` (mode 600). Put them
 into `.env.agent` as `LAUNCH_KIT_CLIENT_ID` and `LAUNCH_KIT_CLIENT_SECRET`
 without printing them, check `listTenants`, then delete the file and blank
-`LAUNCH_KIT_ADMIN_PASSWORD`. The tool now takes the client and falls back to
-the password only when no client is set. A relay gets its own client with
+`LAUNCH_KIT_ADMIN_PASSWORD`. The tool takes the client when id and secret are
+both set, else the password. A relay gets its own client with
 `suppression:write`.
+
+**Change capabilities later.** The tool's own client gets 403 on
+`setClientCapabilities`; a human admin must do it. Copy `.env.agent` to a
+second file (`cp -p`), blank the two `LAUNCH_KIT_CLIENT_*` lines, fill in
+`LAUNCH_KIT_ADMIN_EMAIL` and `LAUNCH_KIT_ADMIN_PASSWORD`, and pass it as
+`--agent-env FILE`. Afterwards delete `FILE` and the login token next to it,
+`FILE.token`. The login fails with `mfa_required` while that admin has TOTP.
+**Do not delete the working client then**: a new one has no capabilities, and
+no client can grant them. Either grant with another human platform admin
+without TOTP, or remove the factor on the server (`two-factor-reset`, see
+[below](#two-factor-sign-in)), grant, and enroll again.
+
+**A `suppression:write` secret leaked.** Delete the client (`deleteClient`).
+It could only add addresses to the suppression list. List what it added, then
+remove the wrong ones with `deleteSuppression`:
+
+```bash
+docker run --rm -u 0 -v <volume>:/data keinos/sqlite3 sqlite3 /data/launch-kit.db \
+  "SELECT timestamp, target FROM audit_logs WHERE action = 'suppression_create' AND actor_id = '<client_id>';"
+```
+
+#### A platform:admin secret leaked
+
+Treat the instance as taken over and go back to a backup from before the
+leak. Do not try to clean up by hand: the client could change every tenant,
+user, client, flow and SMTP setting, catch password reset mails, and act
+through accounts it took over. The audit log does not show everything (reads,
+flows, mails and campaigns are missing), so a clean log proves nothing.
+
+Replace `<volume>` with the data volume, e.g. `deploy_launch-kit-data`.
+
+1. Take the instance offline and note the time. This stops the attacker, mails
+   and flows at once. Keep a copy of the current database, outside the backup
+   rotation, as evidence and for step 3:
+
+   ```bash
+   cd deploy &&
+   docker compose -f docker-compose.prod.yml stop launch-kit &&
+   VOLUME=<volume> RETENTION_DAYS=36500 ./backup.sh /root/keep
+   ```
+
+2. At each mail provider, replace the SMTP password of **every** tenant. The
+   client could point a tenant's SMTP at its own server, which then received
+   the stored password. A restore does not help against that.
+3. Copy a backup from before the leak to `/root/keep`. If you do not know when
+   the secret leaked, take one from before the client was created. Write it
+   back, delete the leaked client from it, and carry over the unsubscribes and
+   suppressions since then, so nobody gets mail they refused:
+
+   ```bash
+   docker run --rm -u 0 -v <volume>:/data -v /root/keep:/keep alpine sh -c \
+     'cat /keep/<old-backup> > /data/launch-kit.db && rm -f /data/launch-kit.db-wal /data/launch-kit.db-shm' &&
+   docker run --rm -u 0 -v <volume>:/data -v /root/keep:/keep keinos/sqlite3 \
+     sqlite3 -bail /data/launch-kit.db "
+       ATTACH '/keep/<copy-from-step-1>' AS now;
+       DELETE FROM clients WHERE id = '<client_id>';
+       UPDATE contacts SET unsubscribed = 1 WHERE id IN (SELECT id FROM now.contacts WHERE unsubscribed = 1);
+       INSERT OR IGNORE INTO email_suppressions (email, id, reason, detail, source, message_id, created_at)
+         SELECT email, id, reason, detail, source, message_id, created_at FROM now.email_suppressions;"
+   ```
+
+   Everything else since the backup is lost: sign-ups, contacts, settings.
+   Flow and campaign mails sent since then can go out a second time.
+4. Start again one hour after step 1 at the earliest: access tokens live for
+   one hour, and the attacker may hold some.
+   `docker compose -f docker-compose.prod.yml up -d launch-kit`
+5. Set new passwords for all platform admins, enter the new SMTP passwords
+   (`updateTenant`), and create a new client for the tool.
+6. Assume that all users and contacts of all tenants were read. Check your
+   duty to report this and to inform the people concerned; in the EU the
+   deadline for the authority is 72 hours.
+
+No backup from before the leak? Then nothing proves the instance clean. Set up
+a new one and move over only data you have checked.
 
 ### Two-factor sign-in
 

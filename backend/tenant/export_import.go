@@ -643,6 +643,21 @@ type listOrCreateRequest struct {
 	Name string `json:"name"`
 }
 
+// auditTenant records a platform operation on a tenant in the platform
+// tenant's log.
+func (h *ExportImportHandler) auditTenant(admin *iam.User, action audit.Action, slug, id, detail string) {
+	if h.AuditLog == nil {
+		return
+	}
+	if err := h.AuditLog.Record(audit.Entry{
+		TenantID: h.PlatformTenantID, Actor: admin.ActorName(), ActorID: admin.ID,
+		Action: action, Target: slug, TargetID: id,
+		Result: audit.ResultSuccess, Detail: detail,
+	}); err != nil {
+		log.Printf("audit %s: %v", action, err)
+	}
+}
+
 // ListOrCreate handles GET and POST /admin/tenants. Listing is platform-admin
 // only: a tenant:create service token may create tenants but never read the
 // directory with every tenant's SMTP settings (#432, rule from #228).
@@ -651,7 +666,8 @@ func (h *ExportImportHandler) ListOrCreate(w http.ResponseWriter, r *http.Reques
 	if r.Method == http.MethodGet {
 		check = iam.CheckAdminCrossTenant
 	}
-	if _, ok := check(h.registry, h.iamStore, h.PlatformTenantID, w, r); !ok {
+	admin, ok := check(h.registry, h.iamStore, h.PlatformTenantID, w, r)
+	if !ok {
 		return
 	}
 	switch r.Method {
@@ -690,6 +706,7 @@ func (h *ExportImportHandler) ListOrCreate(w http.ResponseWriter, r *http.Reques
 			iam.WriteError(w, http.StatusInternalServerError, "server_error", "failed to create tenant")
 			return
 		}
+		h.auditTenant(admin, audit.ActionTenantCreate, t.Slug, t.ID, "")
 		iam.WriteJSON(w, http.StatusCreated, t)
 	default:
 		iam.MethodNotAllowed(w)
@@ -698,7 +715,8 @@ func (h *ExportImportHandler) ListOrCreate(w http.ResponseWriter, r *http.Reques
 
 // Import handles POST /admin/tenants/import.
 func (h *ExportImportHandler) Import(w http.ResponseWriter, r *http.Request) {
-	if _, ok := iam.CheckPlatformAdminOrTenantCreator(h.registry, h.iamStore, h.PlatformTenantID, w, r); !ok {
+	admin, ok := iam.CheckPlatformAdminOrTenantCreator(h.registry, h.iamStore, h.PlatformTenantID, w, r)
+	if !ok {
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -747,15 +765,7 @@ func (h *ExportImportHandler) Import(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.AuditLog != nil {
-		h.AuditLog.Record(audit.Entry{
-			TenantID: h.PlatformTenantID,
-			Action:   audit.ActionTenantImport,
-			Target:   cfg.Slug,
-			TargetID: result.TenantID,
-			Result:   audit.ResultSuccess,
-		})
-	}
+	h.auditTenant(admin, audit.ActionTenantImport, cfg.Slug, result.TenantID, "")
 
 	iam.WriteJSON(w, http.StatusCreated, importResponse{
 		TenantID: result.TenantID,
@@ -791,7 +801,7 @@ type updateSMTPInput struct {
 	RateMS                *int    `json:"smtp_rate_ms"`
 }
 
-func (h *ExportImportHandler) handleUpdateTenant(w http.ResponseWriter, r *http.Request, id string) {
+func (h *ExportImportHandler) handleUpdateTenant(w http.ResponseWriter, r *http.Request, admin *iam.User, id string) {
 	cur, err := h.tenantStore.GetByID(id)
 	if err != nil {
 		iam.WriteError(w, http.StatusNotFound, "not_found", "tenant not found")
@@ -822,11 +832,21 @@ func (h *ExportImportHandler) handleUpdateTenant(w http.ResponseWriter, r *http.
 		}
 	}
 
+	// Audits what was stored, also when a later write fails. Field names
+	// only: the values include SMTP credentials.
+	var changed []string
+	defer func() {
+		if len(changed) > 0 {
+			h.auditTenant(admin, audit.ActionTenantUpdate, cur.Slug, id, strings.Join(changed, " "))
+		}
+	}()
+
 	if req.Name != nil {
 		if err := h.tenantStore.UpdateName(id, *req.Name); err != nil {
 			iam.WriteError(w, http.StatusInternalServerError, "server_error", "failed to update tenant name")
 			return
 		}
+		changed = append(changed, "name")
 	}
 
 	if req.RegistrationEnabled != nil {
@@ -834,6 +854,7 @@ func (h *ExportImportHandler) handleUpdateTenant(w http.ResponseWriter, r *http.
 			iam.WriteError(w, http.StatusInternalServerError, "server_error", "failed to update registration setting")
 			return
 		}
+		changed = append(changed, fmt.Sprintf("registration_enabled=%t", *req.RegistrationEnabled))
 	}
 
 	if req.SMTP != nil {
@@ -841,6 +862,7 @@ func (h *ExportImportHandler) handleUpdateTenant(w http.ResponseWriter, r *http.
 			iam.WriteError(w, http.StatusInternalServerError, "server_error", "failed to update SMTP settings")
 			return
 		}
+		changed = append(changed, "smtp")
 	}
 
 	// Return updated tenant with sanitized password
@@ -918,9 +940,9 @@ func (h *ExportImportHandler) ImportBatch(w http.ResponseWriter, r *http.Request
 			continue
 		}
 		if result.Skipped {
-			// A tenant:create service token (admin == nil) must not map slugs
-			// to internal IDs; single import answers 409 without one.
-			if admin != nil {
+			// A tenant:create service token must not map slugs to internal
+			// IDs; single import answers 409 without one.
+			if admin.Role == "admin" {
 				entry.TenantID = result.TenantID
 			}
 			entry.Skipped = true
@@ -928,6 +950,7 @@ func (h *ExportImportHandler) ImportBatch(w http.ResponseWriter, r *http.Request
 			continue
 		}
 
+		h.auditTenant(admin, audit.ActionTenantImport, cfg.Slug, result.TenantID, "batch")
 		entry.TenantID = result.TenantID
 		entry.Clients = result.Clients
 		entry.Warnings = result.Warnings
@@ -950,8 +973,10 @@ func (h *ExportImportHandler) ExportOrDelete(w http.ResponseWriter, r *http.Requ
 }
 
 func (h *ExportImportHandler) handleExport(w http.ResponseWriter, r *http.Request, tenantID string) {
-	// Export stays strict — service tokens must never extract tenant data (#228).
-	if _, ok := iam.CheckAdminCrossTenant(h.registry, h.iamStore, h.PlatformTenantID, w, r); !ok {
+	// Export stays strict: a human platform admin or a platform:admin client
+	// (#35). A tenant:create token must never extract tenant data (#228).
+	admin, ok := iam.CheckAdminCrossTenant(h.registry, h.iamStore, h.PlatformTenantID, w, r)
+	if !ok {
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -1278,16 +1303,7 @@ func (h *ExportImportHandler) handleExport(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	if h.AuditLog != nil {
-		h.AuditLog.Record(audit.Entry{
-			TenantID: h.PlatformTenantID,
-			Action:   audit.ActionTenantExport,
-			Target:   tn.Slug,
-			TargetID: tn.ID,
-			Result:   audit.ResultSuccess,
-			Detail:   "mode=" + mode,
-		})
-	}
+	h.auditTenant(admin, audit.ActionTenantExport, tn.Slug, tn.ID, "mode="+mode)
 
 	iam.WriteJSON(w, http.StatusOK, export)
 }
@@ -1296,7 +1312,8 @@ func (h *ExportImportHandler) handleTenantByID(w http.ResponseWriter, r *http.Re
 	// GET/PUT/DELETE on /admin/tenants/{id} need a platform admin: a human or
 	// a platform:admin client (#35). A tenant:create token can create tenants
 	// but never delete or read them (#228).
-	if _, ok := iam.CheckAdminCrossTenant(h.registry, h.iamStore, h.PlatformTenantID, w, r); !ok {
+	admin, ok := iam.CheckAdminCrossTenant(h.registry, h.iamStore, h.PlatformTenantID, w, r)
+	if !ok {
 		return
 	}
 
@@ -1317,11 +1334,15 @@ func (h *ExportImportHandler) handleTenantByID(w http.ResponseWriter, r *http.Re
 		sanitized.SMTP.Password = ""
 		iam.WriteJSON(w, http.StatusOK, &sanitized)
 	case http.MethodPut:
-		h.handleUpdateTenant(w, r, id)
+		h.handleUpdateTenant(w, r, admin, id)
 	case http.MethodDelete:
 		if id == h.PlatformTenantID {
 			iam.WriteError(w, http.StatusConflict, "conflict", "the platform tenant cannot be deleted")
 			return
+		}
+		slug, err := h.tenantStore.GetTenantSlug(id)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			log.Printf("delete tenant %s: slug: %v", id, err)
 		}
 		if err := h.tenantStore.Delete(id); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -1332,6 +1353,7 @@ func (h *ExportImportHandler) handleTenantByID(w http.ResponseWriter, r *http.Re
 			iam.WriteError(w, http.StatusInternalServerError, "server_error", "tenant delete failed")
 			return
 		}
+		h.auditTenant(admin, audit.ActionTenantDelete, slug, id, "")
 		iam.WriteJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 	default:
 		iam.MethodNotAllowed(w)

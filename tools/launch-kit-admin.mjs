@@ -152,6 +152,10 @@ async function main() {
   const issuesSecret = op === 'rotateClientSecret' || (op === 'createClient' && body?.public !== true) ||
     (op === 'updateClient' && body?.public === false)
   if (issuesSecret && !v['secret-out']) throw new Error(`${op} returns a client secret shown only once: pass --secret-out FILE`)
+  // Checked before the request: a secret shown once must not be lost to a missing folder.
+  if (v['secret-out'] && !fs.existsSync(path.dirname(path.resolve(v['secret-out'])))) {
+    throw new Error(`--secret-out: folder ${path.dirname(path.resolve(v['secret-out']))} does not exist, create it first`)
+  }
   if (op === 'exportTenant' && !v.out) throw new Error('exportTenant returns users and sealed secrets: pass --out FILE')
 
   const envFile = v['agent-env'] ?? (fs.existsSync('.env.agent') ? '.env.agent'

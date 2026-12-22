@@ -1196,7 +1196,8 @@ func (h *Handler) CreateClient(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusMethodNotAllowed, "invalid_request", "method not allowed")
 		return
 	}
-	if _, ok := h.requireAdmin(w, r); !ok {
+	admin, ok := h.requireAdmin(w, r)
+	if !ok {
 		return
 	}
 
@@ -1242,6 +1243,8 @@ func (h *Handler) CreateClient(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusInternalServerError, "server_error", "failed to create client")
 		return
 	}
+	h.auditAdmin(r, admin, audit.ActionClientCreate, client.Name, client.ID, fmt.Sprintf("public=%t can_create_tenants=%t can_use_admin_api=%t redirect_uris=%v",
+		client.Public, client.CanCreateTenants, client.CanUseAdminAPI, client.RedirectURIs))
 
 	WriteTokenJSON(w, http.StatusCreated, ClientCreateResponse{
 		ClientID:               client.ID,
@@ -1587,8 +1590,9 @@ func requireServicePrincipal(store *Store, platformTenantID, tokenTenantID strin
 // (same path as CheckAdminCrossTenant) OR (b) a client_credentials token issued
 // by a platform-tenant client whose "caps" claim contains "tenant:create" (#228).
 // Used ONLY for tenant create/import endpoints — never delete or export.
-// Returns (nil, true) for a tenant:create service token and the service
-// principal for a platform:admin client (#35).
+// A client returns as a service principal; only a platform:admin client has
+// Role "admin" there (#35). The stored client decides, so revoking
+// can_create_tenants or deleting the client stops issued tokens at once.
 func CheckPlatformAdminOrTenantCreator(registry *TokenRegistry, store *Store, platformTenantID string, w http.ResponseWriter, r *http.Request) (*User, bool) {
 	claims, tid, ok := authenticateAdminToken(registry, false, w, r)
 	if !ok {
@@ -1609,11 +1613,18 @@ func CheckPlatformAdminOrTenantCreator(registry *TokenRegistry, store *Store, pl
 		} else if u != nil {
 			return u, true
 		}
-		if !claimHasCap(claims, "tenant:create") {
+		clientID, _ := claims["sub"].(string)
+		client, err := store.ForTenant(tid).GetClient(clientID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			log.Printf("[iam.check_admin] client lookup tenant=%q client=%q: %v", tid, clientID, err)
+			WriteError(w, http.StatusInternalServerError, "server_error", "failed to look up client")
+			return nil, false
+		}
+		if err != nil || client.Public || !client.CanCreateTenants || !claimHasCap(claims, "tenant:create") {
 			WriteError(w, http.StatusForbidden, "insufficient_scope", "platform admin required")
 			return nil, false
 		}
-		return nil, true
+		return &User{ID: client.ID, TenantID: tid, Name: client.Name, Service: true}, true
 	}
 
 	// Human user-admin branch — identical to CheckAdminCrossTenant.
@@ -1798,8 +1809,29 @@ func (h *Handler) AdminListUsers(w http.ResponseWriter, r *http.Request) {
 	WriteList(w, users)
 }
 
+// auditAdmin records what an admin or a service principal did in the routed
+// tenant.
+func (h *Handler) auditAdmin(r *http.Request, admin *User, action audit.Action, target, targetID, detail string) {
+	if h.AuditLog == nil {
+		return
+	}
+	if err := h.AuditLog.Record(audit.Entry{
+		TenantID: tenantctx.FromContext(r.Context()),
+		Actor:    admin.ActorName(),
+		ActorID:  admin.ID,
+		Action:   action,
+		Target:   target,
+		TargetID: targetID,
+		Result:   audit.ResultSuccess,
+		Detail:   detail,
+	}); err != nil {
+		log.Printf("[iam.audit] %s: %v", action, err)
+	}
+}
+
 func (h *Handler) AdminUserByID(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.requireAdmin(w, r); !ok {
+	admin, ok := h.requireAdmin(w, r)
+	if !ok {
 		return
 	}
 
@@ -1836,10 +1868,18 @@ func (h *Handler) AdminUserByID(w http.ResponseWriter, r *http.Request) {
 			WriteError(w, http.StatusBadRequest, "invalid_request", "role must be 'user' or 'admin'")
 			return
 		}
+		before, err := store.GetUserByID(id)
+		if err != nil {
+			writeUserStoreError(w, r, id, err)
+			return
+		}
 		user, err := store.UpdateUser(id, req.Name, req.Role)
 		if err != nil {
 			writeUserStoreError(w, r, id, err)
 			return
+		}
+		if user.Role != before.Role {
+			h.auditAdmin(r, admin, audit.ActionUserRoleChange, user.Email, user.ID, "role "+before.Role+" -> "+user.Role)
 		}
 		WriteJSON(w, http.StatusOK, user)
 
@@ -1863,6 +1903,8 @@ func (h *Handler) AdminUserByID(w http.ResponseWriter, r *http.Request) {
 			writeUserStoreError(w, r, id, err)
 			return
 		}
+		// The id only: a deletion must not store the address anew.
+		h.auditAdmin(r, admin, audit.ActionUserDelete, "", id, "")
 		WriteJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 
 	default:
@@ -1894,7 +1936,10 @@ func (h *Handler) AdminClientByID(w http.ResponseWriter, r *http.Request) {
 	}
 	id := strings.TrimPrefix(r.URL.Path, "/admin/clients/")
 	id, rotate := strings.CutSuffix(id, "/secret")
-	id, capabilities := strings.CutSuffix(id, "/capabilities")
+	capabilities := false
+	if !rotate { // one sub-path only; a stacked one fails the UUID check
+		id, capabilities = strings.CutSuffix(id, "/capabilities")
+	}
 	if id == "" {
 		WriteError(w, http.StatusBadRequest, "invalid_request", "client id required")
 		return
@@ -1928,10 +1973,16 @@ func (h *Handler) AdminClientByID(w http.ResponseWriter, r *http.Request) {
 		h.updateClient(w, r, store, admin, id)
 
 	case http.MethodDelete:
+		client, err := store.GetClient(id)
+		if err != nil {
+			writeClientStoreError(w, r, id, err)
+			return
+		}
 		if err := store.DeleteClient(id); err != nil {
 			writeClientStoreError(w, r, id, err)
 			return
 		}
+		h.auditAdmin(r, admin, audit.ActionClientDelete, client.Name, client.ID, "")
 		WriteJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 
 	default:
@@ -1997,25 +2048,22 @@ func (h *Handler) updateClient(w http.ResponseWriter, r *http.Request, store *St
 		CanCreateTenants:       req.CanCreateTenants,
 		CanUseAdminAPI:         canUseAdminAPI,
 	}
+	// Turning public drops the platform capabilities in the same write (#35).
+	var dropped []string
+	if public && !before.Public {
+		if dropped, err = store.ClientCapabilities(id); err != nil {
+			writeClientStoreError(w, r, id, err)
+			return
+		}
+	}
 	client, secret, err := changeClientFn(store, before, u)
 	if err != nil {
 		writeClientStoreError(w, r, id, err)
 		return
 	}
 	h.auditClientChange(r, admin, before, client, u)
-	// A public client gets no client_credentials token: its platform
-	// capabilities go with the switch (#35).
-	if client.Public && !before.Public {
-		if caps, err := store.ClientCapabilities(id); err != nil || len(caps) > 0 {
-			if err == nil {
-				err = store.SetClientCapabilities(id, nil)
-			}
-			if err != nil {
-				log.Printf("[iam.update_client] drop capabilities of %s: %v", id, err)
-			} else {
-				h.auditCapabilities(admin, id, caps, []string{})
-			}
-		}
+	if len(dropped) > 0 {
+		h.auditCapabilities(r, admin, id, dropped, []string{})
 	}
 	if secret == "" {
 		WriteJSON(w, http.StatusOK, client)
@@ -2027,23 +2075,24 @@ func (h *Handler) updateClient(w http.ResponseWriter, r *http.Request, store *St
 	}{client, secret})
 }
 
-// auditClientChange records a type and a capability change u made, one entry
-// each. A change u did not ask for came from a concurrent request.
+// auditClientChange records what u changed: one entry each for the type, each
+// capability, and name and URIs together. A change u did not ask for came from a concurrent request.
 func (h *Handler) auditClientChange(r *http.Request, admin *User, before, after *Client, u ClientUpdate) {
-	if h.AuditLog == nil {
-		return
-	}
 	record := func(action audit.Action, detail string) {
-		h.AuditLog.Record(audit.Entry{
-			TenantID: tenantctx.FromContext(r.Context()),
-			Actor:    admin.ActorName(),
-			ActorID:  admin.ID,
-			Action:   action,
-			Target:   after.Name,
-			TargetID: after.ID,
-			Result:   audit.ResultSuccess,
-			Detail:   detail,
-		})
+		h.auditAdmin(r, admin, action, after.Name, after.ID, detail)
+	}
+	var changes []string
+	if before.Name != after.Name {
+		changes = append(changes, fmt.Sprintf("name %q -> %q", before.Name, after.Name))
+	}
+	if !slices.Equal(before.RedirectURIs, after.RedirectURIs) {
+		changes = append(changes, fmt.Sprintf("redirect_uris %v -> %v", before.RedirectURIs, after.RedirectURIs))
+	}
+	if !slices.Equal(before.PostLogoutRedirectURIs, after.PostLogoutRedirectURIs) {
+		changes = append(changes, fmt.Sprintf("post_logout_redirect_uris %v -> %v", before.PostLogoutRedirectURIs, after.PostLogoutRedirectURIs))
+	}
+	if len(changes) > 0 {
+		record(audit.ActionClientUpdate, strings.Join(changes, "; "))
 	}
 	if u.Public != nil && *u.Public != before.Public {
 		record(audit.ActionClientTypeChange, clientType(before.Public)+" -> "+clientType(after.Public))
@@ -2104,25 +2153,14 @@ func (h *Handler) setClientCapabilities(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if !slices.Equal(before, after) {
-		h.auditCapabilities(admin, id, before, after)
+		h.auditCapabilities(r, admin, id, before, after)
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{"client_id": id, "capabilities": after})
 }
 
 // auditCapabilities records a change of a platform client's capabilities.
-func (h *Handler) auditCapabilities(admin *User, id string, before, after []string) {
-	if h.AuditLog == nil {
-		return
-	}
-	h.AuditLog.Record(audit.Entry{
-		TenantID: h.PlatformTenantID,
-		Actor:    admin.ActorName(),
-		ActorID:  admin.ID,
-		Action:   audit.ActionClientCapabilityChange,
-		TargetID: id,
-		Result:   audit.ResultSuccess,
-		Detail:   fmt.Sprintf("capabilities %v -> %v", before, after),
-	})
+func (h *Handler) auditCapabilities(r *http.Request, admin *User, id string, before, after []string) {
+	h.auditAdmin(r, admin, audit.ActionClientCapabilityChange, "", id, fmt.Sprintf("capabilities %v -> %v", before, after))
 }
 
 // rotateClientSecret serves POST /admin/clients/{id}/secret: a confidential
@@ -2146,17 +2184,7 @@ func (h *Handler) rotateClientSecret(w http.ResponseWriter, r *http.Request, sto
 		writeClientStoreError(w, r, id, err)
 		return
 	}
-	if h.AuditLog != nil {
-		h.AuditLog.Record(audit.Entry{
-			TenantID: tenantctx.FromContext(r.Context()),
-			Actor:    admin.ActorName(),
-			ActorID:  admin.ID,
-			Action:   audit.ActionClientSecretRotate,
-			Target:   client.Name,
-			TargetID: client.ID,
-			Result:   audit.ResultSuccess,
-		})
-	}
+	h.auditAdmin(r, admin, audit.ActionClientSecretRotate, client.Name, client.ID, "")
 	WriteTokenJSON(w, http.StatusOK, map[string]string{"client_id": client.ID, "client_secret": secret})
 }
 

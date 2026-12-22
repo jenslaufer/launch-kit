@@ -18,11 +18,12 @@ type User struct {
 	Service bool `json:"-"`
 }
 
-// ActorName names the user in audit entries: the email, or the client name
-// for a service principal.
+// ActorName names the user in audit entries: the email, or "client:" and the
+// client name for a service principal, so a client named like an email never
+// passes for that person.
 func (u *User) ActorName() string {
 	if u.Service {
-		return u.Name
+		return "client:" + u.Name
 	}
 	return u.Email
 }

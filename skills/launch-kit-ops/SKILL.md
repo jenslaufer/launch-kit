@@ -136,6 +136,7 @@ It prints one line `two-factor sign-in removed for <address> in tenant <slug>` a
 A confidential client of the platform tenant with a capability replaces the admin password: `platform:admin` for this tool, `suppression:write` for a bounce relay (createSuppression only). Details: docs/deployment.md, section "Scoped tokens". **Ask the human first.** On their yes, with the password still in `.env.agent`:
 
 ```sh
+mkdir -p ~/.config/launch-kit
 node tools/launch-kit-admin.mjs createClient --param slug=<DEFAULT_TENANT> --json '{"name":"admin-tool","redirect_uris":["http://localhost/unused"]}' --secret-out ~/.config/launch-kit/admin-tool.client
 node tools/launch-kit-admin.mjs setClientCapabilities --confirm --param slug=<DEFAULT_TENANT> --param id=<client_id> --json '{"capabilities":["platform:admin"]}'
 ```
@@ -148,6 +149,12 @@ let t=fs.readFileSync(f,"utf8");for(const k of ["CLIENT_ID","CLIENT_SECRET"]){co
 node tools/launch-kit-admin.mjs listTenants && rm ~/.config/launch-kit/admin-tool.client
 ```
 
-Then blank `LAUNCH_KIT_ADMIN_PASSWORD` in `.env.agent`. An empty `--json '{"capabilities":[]}'` revokes the client at once.
+Then blank `LAUNCH_KIT_ADMIN_PASSWORD` in `.env.agent`.
+
+Only the human admin changes capabilities; the tool's own client gets 403. For a later `setClientCapabilities`: `cp -p .env.agent FILE`, blank its two `LAUNCH_KIT_CLIENT_*` lines, the human fills in the admin email and password; pass it with `--agent-env FILE`, then delete `FILE` and `FILE.token`. `mfa_required`: the admin has TOTP. Do not delete the working client, a new one cannot get capabilities; follow docs/deployment.md, "Change capabilities later". `--json '{"capabilities":[]}'` revokes at once.
+
+Leaked `suppression:write` secret: **ask the human**, then `deleteClient --confirm --param slug=<DEFAULT_TENANT> --param id=<client_id>`.
+
+Leaked `platform:admin` secret: tell the human at once that the instance counts as taken over. Deleting the client is not enough. Go through docs/deployment.md, section "A platform:admin secret leaked" (offline, restore, new passwords), with the human. **Ask before each step**: it stops the service and loses data.
 
 Next: `launch-kit-tenant`.

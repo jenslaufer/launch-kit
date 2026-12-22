@@ -86,6 +86,9 @@ func TestCheckPlatformAdminOrTenantCreator_ServiceTokenWithCap(t *testing.T) {
 	env := newHandlerEnv(t)
 	registry := NewStaticTokenRegistry(env.tokens)
 
+	if err := env.store.ForTenant("plat").CreateClientWithID(&Client{ID: "capable-client", SecretHash: "unused", Name: "capable", RedirectURIs: []string{}, CanCreateTenants: true}); err != nil {
+		t.Fatal(err)
+	}
 	token, err := env.tokens.CreateServiceToken("capable-client", "capable-client", "plat", []string{"tenant:create"})
 	if err != nil {
 		t.Fatal(err)
@@ -98,9 +101,28 @@ func TestCheckPlatformAdminOrTenantCreator_ServiceTokenWithCap(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected ok=true, body=%s", rr.Body.String())
 	}
-	if user != nil {
-		t.Errorf("expected nil user for service-token branch, got %v", user)
+	if user == nil || !user.Service || user.ID != "capable-client" || user.Role == "admin" {
+		t.Errorf("user = %+v, want the client as principal without the admin role", user)
 	}
+
+	// The stored client decides: an issued token stops working once the
+	// client loses the right, and once it is gone.
+	s := env.store.ForTenant("plat")
+	refused := func(when string) {
+		t.Helper()
+		rr := httptest.NewRecorder()
+		if _, ok := CheckPlatformAdminOrTenantCreator(registry, env.store, "plat", rr, req); ok || rr.Code != http.StatusForbidden {
+			t.Errorf("%s: ok=%v status=%d, want 403", when, ok, rr.Code)
+		}
+	}
+	if err := s.SetClientCanCreateTenants("capable-client", false); err != nil {
+		t.Fatal(err)
+	}
+	refused("right revoked")
+	if err := s.DeleteClient("capable-client"); err != nil {
+		t.Fatal(err)
+	}
+	refused("client deleted")
 }
 
 func TestCheckPlatformAdminOrTenantCreator_ServiceTokenWithoutCap(t *testing.T) {

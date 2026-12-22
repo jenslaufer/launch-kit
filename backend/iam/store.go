@@ -619,19 +619,32 @@ func (s *Store) saveClient(read, c *Client) error {
 			c.Name, string(urisJSON), string(postLogoutJSON), c.ID, s.tenantID,
 		).Scan(&c.Public, &c.CanCreateTenants, &c.CanUseAdminAPI, &c.SecretHash)
 	}
-	result, err := s.db.Exec("UPDATE clients SET name = ?, redirect_uris = ?, post_logout_redirect_uris = ?, public = ?, can_create_tenants = ?, can_use_admin_api = ?, secret_hash = ? WHERE id = ? AND tenant_id = ? AND public = ? AND can_create_tenants = ? AND can_use_admin_api = ? AND secret_hash = ?",
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec("UPDATE clients SET name = ?, redirect_uris = ?, post_logout_redirect_uris = ?, public = ?, can_create_tenants = ?, can_use_admin_api = ?, secret_hash = ? WHERE id = ? AND tenant_id = ? AND public = ? AND can_create_tenants = ? AND can_use_admin_api = ? AND secret_hash = ?",
 		c.Name, string(urisJSON), string(postLogoutJSON), c.Public, c.CanCreateTenants, c.CanUseAdminAPI, c.SecretHash, c.ID, s.tenantID,
 		read.Public, read.CanCreateTenants, read.CanUseAdminAPI, read.SecretHash)
 	if err != nil {
 		return err
 	}
 	if rows, _ := result.RowsAffected(); rows == 0 {
+		tx.Rollback()
 		if _, err := s.GetClient(c.ID); err != nil {
 			return err
 		}
 		return ErrClientChanged
 	}
-	return nil
+	// Platform capabilities belong to confidential clients only (#35): they
+	// go in the same transaction, so none is left to come back later.
+	if c.Public {
+		if _, err := tx.Exec("DELETE FROM client_capabilities WHERE client_id = ?", c.ID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) DeleteClient(id string) error {

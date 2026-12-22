@@ -447,3 +447,82 @@ func TestPlatformAdminToken_ListsUsersOverHTTP(t *testing.T) {
 		}
 	}
 }
+
+// The switch to public and the capability drop are one write: when the drop
+// fails, the client stays confidential and keeps its capabilities.
+func TestCapabilities_PublicSwitchIsAtomic(t *testing.T) {
+	env, tok, _ := capabilityAPIEnv(t)
+	id := confidentialClient(t, env.store, harnessTenantID, CapPlatformAdmin)
+	if _, err := env.store.db.Exec(`CREATE TRIGGER keep_caps BEFORE DELETE ON client_capabilities BEGIN SELECT RAISE(ABORT, 'no'); END`); err != nil {
+		t.Fatal(err)
+	}
+	resp := doReq(t, env, http.MethodPut, "/admin/clients/"+id, tok, `{"public":true}`)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500", resp.StatusCode)
+	}
+	c, err := env.store.GetClient(id)
+	if err != nil || c.Public {
+		t.Errorf("client = %+v, %v; want it still confidential", c, err)
+	}
+	if got, _ := env.store.ClientCapabilities(id); !slices.Equal(got, []string{CapPlatformAdmin}) {
+		t.Errorf("caps = %v, want [platform:admin]", got)
+	}
+}
+
+// What a leaked platform:admin secret could do is in the audit log with the
+// client as actor (#35).
+func TestIAMAdminAudit_NamesTheClient(t *testing.T) {
+	env, _, log := capabilityAPIEnv(t)
+	svc := confidentialClient(t, env.store, harnessTenantID, CapPlatformAdmin)
+	tok := serviceToken(t, env, svc, harnessTenantID)
+	u := seedUser(t, env, "u@example.com", "password-1", "U")
+	victim := confidentialClient(t, env.store, harnessTenantID)
+
+	for _, c := range []struct {
+		method, path, body string
+		action             audit.Action
+		targetID, detail   string
+	}{
+		{http.MethodPut, "/admin/users/" + u.ID, `{"role":"admin"}`, audit.ActionUserRoleChange, u.ID, "role user -> admin"},
+		{http.MethodDelete, "/admin/users/" + u.ID, "", audit.ActionUserDelete, u.ID, ""},
+		{http.MethodPost, "/clients", `{"name":"new","redirect_uris":["https://a.example/cb"]}`, audit.ActionClientCreate, "", "public=false can_create_tenants=false can_use_admin_api=false redirect_uris=[https://a.example/cb]"},
+		{http.MethodPut, "/admin/clients/" + victim, `{"redirect_uris":["https://evil.example/cb"]}`, audit.ActionClientUpdate, victim, "redirect_uris [] -> [https://evil.example/cb]"},
+		{http.MethodDelete, "/admin/clients/" + victim, "", audit.ActionClientDelete, victim, ""},
+	} {
+		resp := doReq(t, env, c.method, c.path, tok, c.body)
+		resp.Body.Close()
+		if resp.StatusCode >= 300 {
+			t.Errorf("%s %s = %d", c.method, c.path, resp.StatusCode)
+			continue
+		}
+		got, err := log.Query(harnessTenantID, string(c.action), 10)
+		if err != nil || len(got) != 1 || got[0].Actor != "client:svc" || got[0].ActorID != svc || got[0].Detail != c.detail ||
+			got[0].TargetID == "" || (c.targetID != "" && got[0].TargetID != c.targetID) {
+			t.Errorf("%s: audit = %+v, %v", c.action, got, err)
+		}
+	}
+}
+
+// A name change alone is no role change.
+func TestIAMAdminAudit_RenameIsNoRoleChange(t *testing.T) {
+	env, tok, log := capabilityAPIEnv(t)
+	u := seedUser(t, env, "u@example.com", "password-1", "U")
+	resp := doReq(t, env, http.MethodPut, "/admin/users/"+u.ID, tok, `{"name":"New"}`)
+	resp.Body.Close()
+	if got, _ := log.Query(harnessTenantID, string(audit.ActionUserRoleChange), 10); len(got) != 0 {
+		t.Errorf("audit = %+v, want none", got)
+	}
+}
+
+func TestAdminClientByID_RefusesStackedSubPaths(t *testing.T) {
+	env, tok, _ := capabilityAPIEnv(t)
+	id := confidentialClient(t, env.store, harnessTenantID)
+	before, _ := env.store.GetClient(id)
+	resp := doReq(t, env, http.MethodPost, "/admin/clients/"+id+"/capabilities/secret", tok, "")
+	resp.Body.Close()
+	after, _ := env.store.GetClient(id)
+	if resp.StatusCode != http.StatusBadRequest || before.SecretHash != after.SecretHash {
+		t.Errorf("status = %d, rotated = %v; want 400 and no rotation", resp.StatusCode, before.SecretHash != after.SecretHash)
+	}
+}
