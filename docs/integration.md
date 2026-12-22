@@ -382,7 +382,7 @@ curl http://localhost:8080/platform/admin/tenants/TENANT_ID/export \
   -H "Authorization: Bearer $PLATFORM_ADMIN_TOKEN"
 ```
 
-Returns the tenant config. The default `mode=seed` holds users, clients, segments, contacts, mails and draft campaigns, without passwords, client secrets or the SMTP password. `mode=migration` adds every campaign with its status and recipients, the SMTP password, and the password and client-secret hashes, sealed with `SMTP_ENCRYPTION_KEY` when it is set (unsealed without it): the target opens them only with the same key (current or `SMTP_ENCRYPTION_KEY_PREVIOUS`).
+Returns the tenant config. The default `mode=seed` holds users, clients, segments, contacts, mails and draft campaigns, without passwords, client secrets or the SMTP password. `mode=migration` adds every campaign with its status and recipients, the SMTP password, and the password and client-secret hashes, sealed with `SMTP_ENCRYPTION_KEY` when it is set (unsealed without it): the target opens them only with the same key (current or `SMTP_ENCRYPTION_KEY_PREVIOUS`) and in the field they were exported in. Keep `smtp_host`, `smtp_port` and `smtp_user` as exported, or the SMTP password does not open; change them after the import. Import into the same or a newer version: an older one does not know the seal format.
 
 ### Import to Another Instance
 

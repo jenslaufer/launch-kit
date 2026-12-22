@@ -79,7 +79,7 @@ mkdir -p ~/launch-kit-exports && chmod 700 ~/launch-kit-exports
 node tools/launch-kit-admin.mjs exportTenant --param id=<id> --param mode=migration --out ~/launch-kit-exports/<slug>.json
 ```
 
-`mode=migration` includes the SMTP password, password hashes, client secrets and contact history, sealed with `SMTP_ENCRYPTION_KEY`. The target opens them only with the same key as `SMTP_ENCRYPTION_KEY` or `SMTP_ENCRYPTION_KEY_PREVIOUS`. Otherwise use `mode=seed` (default): it leaves those out, so users reset their passwords and the tenant re-enters SMTP.
+`mode=migration` includes the SMTP password, password hashes, client secrets and contact history, sealed with `SMTP_ENCRYPTION_KEY`. The target must run the same or a newer version, and opens them only with the same key as `SMTP_ENCRYPTION_KEY` or `SMTP_ENCRYPTION_KEY_PREVIOUS`. Otherwise use `mode=seed` (default): it leaves those out, so users reset their passwords and the tenant re-enters SMTP.
 
 For the target, create a second env file (e.g. `.env.agent.target`, mode 600) as in `launch-kit-setup`, step 7. Show the human the slug and target URL. On their yes:
 
@@ -151,9 +151,9 @@ node tools/launch-kit-admin.mjs listTenants && rm ~/.config/launch-kit/admin-too
 
 Then blank `LAUNCH_KIT_ADMIN_PASSWORD` in `.env.agent`.
 
-Only the human admin changes capabilities; the tool's own client gets 403. For a later `setClientCapabilities`: `cp -p .env.agent FILE`, blank its two `LAUNCH_KIT_CLIENT_*` lines, the human fills in the admin email and password; pass it with `--agent-env FILE`, then delete `FILE` and `FILE.token`. `mfa_required`: the admin has TOTP. Do not delete the working client, a new one cannot get capabilities; follow docs/deployment.md, "Change capabilities later". `--json '{"capabilities":[]}'` revokes at once.
+Only the human admin changes capabilities; the tool's own client gets 403. For a later `setClientCapabilities`: `cp -p .env.agent .env.agent.human` (git ignores that name), blank its two `LAUNCH_KIT_CLIENT_*` lines, the human fills in the admin email and password; pass it with `--agent-env .env.agent.human`, then delete `.env.agent.human` and `.env.agent.human.token`. `mfa_required`: the admin has TOTP. Do not delete the working client, a new one cannot get capabilities; follow docs/deployment.md, "Change capabilities later". `--json '{"capabilities":[]}'` revokes at once.
 
-Leaked `suppression:write` secret: **ask the human**, then `deleteClient --confirm --param slug=<DEFAULT_TENANT> --param id=<client_id>`.
+Leaked `suppression:write` secret: **ask the human**, then `deleteClient --confirm --param slug=<DEFAULT_TENANT> --param id=<client_id>`. Then remove the addresses it added: docs/deployment.md, "A `suppression:write` secret leaked".
 
 Leaked `platform:admin` secret: tell the human at once that the instance counts as taken over. Deleting the client is not enough. Go through docs/deployment.md, section "A platform:admin secret leaked" (offline, restore, new passwords), with the human. **Ask before each step**: it stops the service and loses data.
 
