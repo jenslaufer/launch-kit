@@ -206,16 +206,14 @@ only the capabilities they need:
 The client's `client_credentials` tokens carry the capabilities in `caps`. The
 server checks the stored capabilities on every request, so an empty list
 revokes them at once, also for tokens already issued. Only a human platform
-admin sets them; each change is audited as `client_capability_change`, and
-the audit names the client as actor of what it does. Treat a `platform:admin`
-secret like the admin password: the client can do anything a platform admin
-can, including creating a human admin who grants capabilities. On a leak,
-revoke it, rotate its secret and check the audit log for new admins and
-clients.
+admin sets them; each change is audited as `client_capability_change`. Treat a
+`platform:admin` secret like the admin password: the client can do anything a
+platform admin can, including making a user an admin who grants capabilities.
 
 With the admin password still in `.env.agent`, once:
 
 ```sh
+mkdir -p ~/.config/launch-kit
 node tools/launch-kit-admin.mjs createClient --param slug=default \
   --json '{"name":"admin-tool","redirect_uris":["http://localhost/unused"]}' \
   --secret-out ~/.config/launch-kit/admin-tool.client
@@ -226,9 +224,29 @@ node tools/launch-kit-admin.mjs setClientCapabilities --confirm --param slug=def
 `--secret-out` writes `CLIENT_ID=` and `CLIENT_SECRET=` (mode 600). Put them
 into `.env.agent` as `LAUNCH_KIT_CLIENT_ID` and `LAUNCH_KIT_CLIENT_SECRET`
 without printing them, check `listTenants`, then delete the file and blank
-`LAUNCH_KIT_ADMIN_PASSWORD`. The tool now takes the client and falls back to
-the password only when no client is set. A relay gets its own client with
+`LAUNCH_KIT_ADMIN_PASSWORD`. The tool takes the client when id and secret are
+both set, else the password. A relay gets its own client with
 `suppression:write`.
+
+**Change capabilities later.** The tool's own client gets 403 on
+`setClientCapabilities`. Use the human admin: a second env file (mode 600)
+with `LAUNCH_KIT_ADMIN_EMAIL` and `LAUNCH_KIT_ADMIN_PASSWORD` and no client,
+passed as `--agent-env FILE`. Delete that file afterwards. With TOTP on, that
+login answers `mfa_required`; delete the client and create a new one instead.
+
+**A secret leaked.**
+
+1. Delete the client: `deleteClient --confirm --param slug=default --param
+   id=<client_id>`. This works with the client's own token and stops every
+   token it was issued.
+2. Read the audit log of the platform tenant and of every tenant (table
+   `audit_logs`, actor `client:<name>`, `actor_id` = client id):
+   `user_role_change`, `client_create`, `client_secret_rotate`,
+   `client_capability_change`, `tenant_import`, `tenant_export` and
+   `tenant_update`.
+3. Compare `listUsers` (role `admin`) and `listClients` of the platform tenant
+   with what you expect. Accounts that signed up themselves are audited as
+   `register`.
 
 ### Two-factor sign-in
 

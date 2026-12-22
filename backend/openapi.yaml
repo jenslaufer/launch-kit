@@ -54,9 +54,9 @@ tags:
   - name: auth
     description: OIDC provider, hosted sign-in pages and account self-service.
   - name: admin-users
-    description: Tenant users. Admin user token only; service tokens without `platform:admin` get 403.
+    description: Tenant users. Admin user token; service tokens without `platform:admin` get 403.
   - name: admin-clients
-    description: OAuth clients of the tenant. Admin user token only; service tokens without `platform:admin` get 403.
+    description: OAuth clients of the tenant. Admin user token; service tokens without `platform:admin` get 403.
   - name: branding
     description: Look of the hosted auth pages, and the public assets they load.
   - name: contacts
@@ -82,7 +82,7 @@ tags:
   - name: platform-tenants
     description: Tenant management. Platform admin token (a user, or a client with `platform:admin`); some operations also take a `tenant:create` service token. No tenant middleware runs in front of these routes.
   - name: platform-suppressions
-    description: Addresses that hard-bounced, complained or were blocked by an admin. One list for all tenants; no path sends mail to them. Amazon SES feeds it through the public, signature-checked SNS endpoint; other providers through a relay calling createSuppression. The admin routes take a platform admin token.
+    description: Addresses that hard-bounced, complained or were blocked by an admin. One list for all tenants; no path sends mail to them. Amazon SES feeds it through the public, signature-checked SNS endpoint; other providers through a relay calling createSuppression. The admin routes take a platform admin token; createSuppression also takes a client with `suppression:write`.
   - name: platform
     description: Health, this spec and the shared assets of the hosted pages.
 
@@ -917,6 +917,7 @@ paths:
         none. `public` appears only when `true`.
       security:
         - userToken: []
+        - serviceToken: []
       requestBody:
         required: true
         content:
@@ -1006,6 +1007,7 @@ paths:
       description: Admin user token (`aud` = tenant issuer) or a platform admin; service tokens without `platform:admin` get 403.
       security:
         - userToken: []
+        - serviceToken: []
       responses:
         '200':
           description: All users.
@@ -1029,6 +1031,7 @@ paths:
       description: An id that is no UUID answers 400, an unknown user 404.
       security:
         - userToken: []
+        - serviceToken: []
       responses:
         '200':
           description: The user.
@@ -1047,6 +1050,7 @@ paths:
       description: An omitted or empty `name` or `role` keeps the stored value. `role` must be `user` or `admin`.
       security:
         - userToken: []
+        - serviceToken: []
       requestBody:
         required: true
         content:
@@ -1076,6 +1080,7 @@ paths:
       description: Deleting yourself answers 400 `invalid_request`. Ends all SSO sessions of the user and revokes the refresh tokens issued under them.
       security:
         - userToken: []
+        - serviceToken: []
       responses:
         '200': {$ref: '#/components/responses/Deleted'}
         '400': {$ref: '#/components/responses/BadRequest'}
@@ -1095,6 +1100,7 @@ paths:
       description: Admin user token or a platform admin; service tokens without `platform:admin` get 403. Never contains secrets.
       security:
         - userToken: []
+        - serviceToken: []
       responses:
         '200':
           description: All clients.
@@ -1118,6 +1124,7 @@ paths:
       description: Shaped like a list entry; never contains the secret. An id that is no UUID answers 400, an unknown client 404.
       security:
         - userToken: []
+        - serviceToken: []
       responses:
         '200':
           description: The client.
@@ -1172,6 +1179,7 @@ paths:
         `post_logout_redirect_uris`.
       security:
         - userToken: []
+        - serviceToken: []
       requestBody:
         required: true
         content:
@@ -1197,6 +1205,7 @@ paths:
       description: 'Admin user token; service tokens without `platform:admin` get 403. The client''s secret stops working at once. An id that is no UUID answers 400, an unknown client 404.'
       security:
         - userToken: []
+        - serviceToken: []
       responses:
         '200': {$ref: '#/components/responses/Deleted'}
         '400': {$ref: '#/components/responses/BadRequest'}
@@ -1222,6 +1231,7 @@ paths:
         A public client answers 400 and stays unchanged.
       security:
         - userToken: []
+        - serviceToken: []
       responses:
         '200':
           description: The new secret.
@@ -3579,6 +3589,7 @@ paths:
         service token without `platform:admin` gets 403. SMTP passwords are never shown.
       security:
         - userToken: []
+        - serviceToken: []
       responses:
         '200':
           description: All tenants.
@@ -3739,6 +3750,7 @@ paths:
       description: Platform admin only; service tokens without `platform:admin` get 403. The SMTP password is redacted.
       security:
         - userToken: []
+        - serviceToken: []
       responses:
         '200':
           description: The tenant.
@@ -3763,6 +3775,7 @@ paths:
         (port `25` with a host set) answer 400 before anything is written.
       security:
         - userToken: []
+        - serviceToken: []
       requestBody:
         required: true
         content:
@@ -3796,6 +3809,7 @@ paths:
       description: Platform admin only. Cascades to every row of the tenant, its sessions and its attachment objects in S3. The platform tenant cannot be deleted (409).
       security:
         - userToken: []
+        - serviceToken: []
       responses:
         '200': {$ref: '#/components/responses/Deleted'}
         '400': {$ref: '#/components/responses/BadRequest'}
@@ -3817,7 +3831,8 @@ paths:
       tags: [platform-tenants]
       summary: Export a tenant's configuration
       description: |
-        Platform admin only; service tokens never extract tenant data.
+        Platform admin only: a user, or a client with `platform:admin`; no
+        other service token extracts tenant data.
         `mode=seed` (default) leaves out the SMTP password, user password
         hashes, client secrets, sent campaigns and contact history.
         `mode=migration` includes them, the secrets sealed with the instance
@@ -3828,6 +3843,7 @@ paths:
         `tenant_export`.
       security:
         - userToken: []
+        - serviceToken: []
       parameters:
         - {name: mode, in: query, schema: {type: string, enum: [seed, migration], default: seed}}
       responses:
@@ -3856,6 +3872,7 @@ paths:
         `suppressed`, and the skip does not fail the campaign.
       security:
         - userToken: []
+        - serviceToken: []
       parameters:
         - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500, default: 100}}
         - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
@@ -3931,6 +3948,7 @@ paths:
         0.1 % complaints.
       security:
         - userToken: []
+        - serviceToken: []
       responses:
         '200': {$ref: '#/components/responses/Deleted'}
         '401': {$ref: '#/components/responses/Unauthorized'}
@@ -4076,7 +4094,8 @@ components:
       bearerFormat: JWT
       description: |
         Access token from the `client_credentials` grant (`type:
-        client_credentials`, no user). It acts only on its own tenant: the
+        client_credentials`, no user). Without a platform capability it acts
+        only on its own tenant: the
         marketing admin APIs, branding and `/events`. It gets 403
         `insufficient_scope` on user endpoints and the IAM admin APIs. A
         platform-tenant client with `can_create_tenants` gets `caps:

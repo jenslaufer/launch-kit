@@ -210,6 +210,7 @@ SQLite with WAL mode and foreign keys. Tables:
 | `tenants` | id, slug, name, registration_enabled, smtp_* | Tenant registry |
 | `users` | id, tenant_id, email, password_hash, name, role, reset_token, email_verified | User accounts |
 | `clients` | id, tenant_id, name, redirect_uris, post_logout_redirect_uris, public, can_create_tenants | OAuth2 clients |
+| `client_capabilities` | client_id, capability | Platform capabilities of default-tenant clients (`platform:admin`, `suppression:write`) |
 | `auth_codes` | code, tenant_id, client_id, user_id, code_challenge, auth_time, session_id | Authorization codes (PKCE) |
 | `refresh_tokens` | token, tenant_id, client_id, user_id, revoked, auth_time, session_id | Refresh tokens (`session_id`: SSO session, revoked on logout) |
 | `sessions` | id_hash, tenant_id, user_id, auth_time, expires_at | SSO sessions (SHA-256 of the `lk_session` cookie) |

@@ -136,6 +136,7 @@ It prints one line `two-factor sign-in removed for <address> in tenant <slug>` a
 A confidential client of the platform tenant with a capability replaces the admin password: `platform:admin` for this tool, `suppression:write` for a bounce relay (createSuppression only). Details: docs/deployment.md, section "Scoped tokens". **Ask the human first.** On their yes, with the password still in `.env.agent`:
 
 ```sh
+mkdir -p ~/.config/launch-kit
 node tools/launch-kit-admin.mjs createClient --param slug=<DEFAULT_TENANT> --json '{"name":"admin-tool","redirect_uris":["http://localhost/unused"]}' --secret-out ~/.config/launch-kit/admin-tool.client
 node tools/launch-kit-admin.mjs setClientCapabilities --confirm --param slug=<DEFAULT_TENANT> --param id=<client_id> --json '{"capabilities":["platform:admin"]}'
 ```
@@ -148,6 +149,16 @@ let t=fs.readFileSync(f,"utf8");for(const k of ["CLIENT_ID","CLIENT_SECRET"]){co
 node tools/launch-kit-admin.mjs listTenants && rm ~/.config/launch-kit/admin-tool.client
 ```
 
-Then blank `LAUNCH_KIT_ADMIN_PASSWORD` in `.env.agent`. An empty `--json '{"capabilities":[]}'` revokes the client at once.
+Then blank `LAUNCH_KIT_ADMIN_PASSWORD` in `.env.agent`.
+
+Only the human admin changes capabilities; the tool's own client gets 403. For a later `setClientCapabilities` the human fills a second env file (mode 600) with the admin email and password and no client; pass it with `--agent-env FILE` and delete it afterwards. `--json '{"capabilities":[]}'` revokes at once.
+
+Leaked secret: **ask the human**, then delete the client. This also works with the client's own token:
+
+```sh
+node tools/launch-kit-admin.mjs deleteClient --confirm --param slug=<DEFAULT_TENANT> --param id=<client_id>
+```
+
+Then follow docs/deployment.md, "A secret leaked": audit log, admins, clients.
 
 Next: `launch-kit-tenant`.

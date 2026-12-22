@@ -1196,7 +1196,8 @@ func (h *Handler) CreateClient(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusMethodNotAllowed, "invalid_request", "method not allowed")
 		return
 	}
-	if _, ok := h.requireAdmin(w, r); !ok {
+	admin, ok := h.requireAdmin(w, r)
+	if !ok {
 		return
 	}
 
@@ -1242,6 +1243,7 @@ func (h *Handler) CreateClient(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusInternalServerError, "server_error", "failed to create client")
 		return
 	}
+	h.auditAdmin(r, admin, audit.ActionClientCreate, client.Name, client.ID, "")
 
 	WriteTokenJSON(w, http.StatusCreated, ClientCreateResponse{
 		ClientID:               client.ID,
@@ -1798,8 +1800,29 @@ func (h *Handler) AdminListUsers(w http.ResponseWriter, r *http.Request) {
 	WriteList(w, users)
 }
 
+// auditAdmin records what an admin or a service principal did in the routed
+// tenant.
+func (h *Handler) auditAdmin(r *http.Request, admin *User, action audit.Action, target, targetID, detail string) {
+	if h.AuditLog == nil {
+		return
+	}
+	if err := h.AuditLog.Record(audit.Entry{
+		TenantID: tenantctx.FromContext(r.Context()),
+		Actor:    admin.ActorName(),
+		ActorID:  admin.ID,
+		Action:   action,
+		Target:   target,
+		TargetID: targetID,
+		Result:   audit.ResultSuccess,
+		Detail:   detail,
+	}); err != nil {
+		log.Printf("[iam.audit] %s: %v", action, err)
+	}
+}
+
 func (h *Handler) AdminUserByID(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.requireAdmin(w, r); !ok {
+	admin, ok := h.requireAdmin(w, r)
+	if !ok {
 		return
 	}
 
@@ -1836,10 +1859,18 @@ func (h *Handler) AdminUserByID(w http.ResponseWriter, r *http.Request) {
 			WriteError(w, http.StatusBadRequest, "invalid_request", "role must be 'user' or 'admin'")
 			return
 		}
+		before, err := store.GetUserByID(id)
+		if err != nil {
+			writeUserStoreError(w, r, id, err)
+			return
+		}
 		user, err := store.UpdateUser(id, req.Name, req.Role)
 		if err != nil {
 			writeUserStoreError(w, r, id, err)
 			return
+		}
+		if user.Role != before.Role {
+			h.auditAdmin(r, admin, audit.ActionUserRoleChange, user.Email, user.ID, "role "+before.Role+" -> "+user.Role)
 		}
 		WriteJSON(w, http.StatusOK, user)
 
@@ -1859,10 +1890,16 @@ func (h *Handler) AdminUserByID(w http.ResponseWriter, r *http.Request) {
 			WriteError(w, http.StatusBadRequest, "invalid_request", "cannot delete yourself")
 			return
 		}
+		user, err := store.GetUserByID(id)
+		if err != nil {
+			writeUserStoreError(w, r, id, err)
+			return
+		}
 		if err := store.DeleteUser(id); err != nil {
 			writeUserStoreError(w, r, id, err)
 			return
 		}
+		h.auditAdmin(r, admin, audit.ActionUserDelete, user.Email, user.ID, "")
 		WriteJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 
 	default:
@@ -1894,7 +1931,10 @@ func (h *Handler) AdminClientByID(w http.ResponseWriter, r *http.Request) {
 	}
 	id := strings.TrimPrefix(r.URL.Path, "/admin/clients/")
 	id, rotate := strings.CutSuffix(id, "/secret")
-	id, capabilities := strings.CutSuffix(id, "/capabilities")
+	capabilities := false
+	if !rotate { // one sub-path only; a stacked one fails the UUID check
+		id, capabilities = strings.CutSuffix(id, "/capabilities")
+	}
 	if id == "" {
 		WriteError(w, http.StatusBadRequest, "invalid_request", "client id required")
 		return
@@ -1928,10 +1968,16 @@ func (h *Handler) AdminClientByID(w http.ResponseWriter, r *http.Request) {
 		h.updateClient(w, r, store, admin, id)
 
 	case http.MethodDelete:
+		client, err := store.GetClient(id)
+		if err != nil {
+			writeClientStoreError(w, r, id, err)
+			return
+		}
 		if err := store.DeleteClient(id); err != nil {
 			writeClientStoreError(w, r, id, err)
 			return
 		}
+		h.auditAdmin(r, admin, audit.ActionClientDelete, client.Name, client.ID, "")
 		WriteJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 
 	default:
@@ -1997,25 +2043,22 @@ func (h *Handler) updateClient(w http.ResponseWriter, r *http.Request, store *St
 		CanCreateTenants:       req.CanCreateTenants,
 		CanUseAdminAPI:         canUseAdminAPI,
 	}
+	// Turning public drops the platform capabilities in the same write (#35).
+	var dropped []string
+	if public && !before.Public {
+		if dropped, err = store.ClientCapabilities(id); err != nil {
+			writeClientStoreError(w, r, id, err)
+			return
+		}
+	}
 	client, secret, err := changeClientFn(store, before, u)
 	if err != nil {
 		writeClientStoreError(w, r, id, err)
 		return
 	}
 	h.auditClientChange(r, admin, before, client, u)
-	// A public client gets no client_credentials token: its platform
-	// capabilities go with the switch (#35).
-	if client.Public && !before.Public {
-		if caps, err := store.ClientCapabilities(id); err != nil || len(caps) > 0 {
-			if err == nil {
-				err = store.SetClientCapabilities(id, nil)
-			}
-			if err != nil {
-				log.Printf("[iam.update_client] drop capabilities of %s: %v", id, err)
-			} else {
-				h.auditCapabilities(admin, id, caps, []string{})
-			}
-		}
+	if len(dropped) > 0 {
+		h.auditCapabilities(r, admin, id, dropped, []string{})
 	}
 	if secret == "" {
 		WriteJSON(w, http.StatusOK, client)
@@ -2104,25 +2147,14 @@ func (h *Handler) setClientCapabilities(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if !slices.Equal(before, after) {
-		h.auditCapabilities(admin, id, before, after)
+		h.auditCapabilities(r, admin, id, before, after)
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{"client_id": id, "capabilities": after})
 }
 
 // auditCapabilities records a change of a platform client's capabilities.
-func (h *Handler) auditCapabilities(admin *User, id string, before, after []string) {
-	if h.AuditLog == nil {
-		return
-	}
-	h.AuditLog.Record(audit.Entry{
-		TenantID: h.PlatformTenantID,
-		Actor:    admin.ActorName(),
-		ActorID:  admin.ID,
-		Action:   audit.ActionClientCapabilityChange,
-		TargetID: id,
-		Result:   audit.ResultSuccess,
-		Detail:   fmt.Sprintf("capabilities %v -> %v", before, after),
-	})
+func (h *Handler) auditCapabilities(r *http.Request, admin *User, id string, before, after []string) {
+	h.auditAdmin(r, admin, audit.ActionClientCapabilityChange, "", id, fmt.Sprintf("capabilities %v -> %v", before, after))
 }
 
 // rotateClientSecret serves POST /admin/clients/{id}/secret: a confidential

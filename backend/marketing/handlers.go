@@ -478,7 +478,8 @@ func (h *Handler) AdminContactByID(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) AdminImportContacts(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	admin, ok := iam.CheckAdmin(h.registry, h.iamStore, h.PlatformTenantID, w, r)
+	if !ok {
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -551,14 +552,7 @@ func (h *Handler) AdminImportContacts(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if h.AuditLog != nil {
-		h.AuditLog.Record(audit.Entry{
-			TenantID: tenantctx.FromContext(r.Context()),
-			Action:   audit.ActionContactImport,
-			Result:   audit.ResultSuccess,
-			Detail:   fmt.Sprintf("imported=%d skipped=%d", imported, skipped),
-		})
-	}
+	h.auditAdmin(r, admin, audit.ActionContactImport, "", "", fmt.Sprintf("imported=%d skipped=%d", imported, skipped))
 
 	iam.WriteJSON(w, http.StatusCreated, map[string]int{
 		"imported": imported,
@@ -666,7 +660,7 @@ func (h *Handler) AdminSegmentByID(w http.ResponseWriter, r *http.Request) {
 		if seg, err := store.GetSegmentByID(segmentID); err == nil {
 			segName = seg.Name
 		}
-		h.auditSegment(r, admin, audit.ActionSegmentContactRemove, segName, segmentID, "contact="+contactID)
+		h.auditAdmin(r, admin, audit.ActionSegmentContactRemove, segName, segmentID, "contact="+contactID)
 		iam.WriteJSON(w, http.StatusOK, map[string]string{"status": "removed"})
 		return
 	}
@@ -802,7 +796,7 @@ func (h *Handler) AdminSegmentByID(w http.ResponseWriter, r *http.Request) {
 			iam.WriteError(w, http.StatusInternalServerError, "server_error", "failed to delete segment")
 			return
 		}
-		h.auditSegment(r, admin, audit.ActionSegmentDelete, d.Name, segmentID,
+		h.auditAdmin(r, admin, audit.ActionSegmentDelete, d.Name, segmentID,
 			fmt.Sprintf("memberships=%d campaign_targets=%d", d.Memberships, d.CampaignTargets))
 		iam.WriteJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 
@@ -811,9 +805,10 @@ func (h *Handler) AdminSegmentByID(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// auditSegment records an admin's segment delete or membership removal. A
-// service token (client_credentials) has no user, so it is named "service".
-func (h *Handler) auditSegment(r *http.Request, admin *iam.User, action audit.Action, segName, segID, detail string) {
+// auditAdmin records what an admin did: segment deletes, membership removals,
+// contact imports. A service token with only can_use_admin_api has no
+// principal, so it is named "service".
+func (h *Handler) auditAdmin(r *http.Request, admin *iam.User, action audit.Action, target, targetID, detail string) {
 	if h.AuditLog == nil {
 		return
 	}
@@ -824,7 +819,7 @@ func (h *Handler) auditSegment(r *http.Request, admin *iam.User, action audit.Ac
 	h.AuditLog.Record(audit.Entry{
 		TenantID: tenantctx.FromContext(r.Context()),
 		Actor:    actor, ActorID: actorID,
-		Action: action, Target: segName, TargetID: segID,
+		Action: action, Target: target, TargetID: targetID,
 		Result: audit.ResultSuccess, Detail: detail,
 	})
 }

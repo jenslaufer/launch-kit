@@ -14,6 +14,8 @@
 |---|---|---|
 | Tenant service token | `client_credentials` grant of a confidential client that has `can_use_admin_api` | That tenant only: marketing admin, branding, `/events` |
 | Creator service token | Default-tenant client with `can_create_tenants` (claim `caps: ["tenant:create"]`) | `createTenant`, `importTenant`, `importTenantBatch`. Cannot list, read, update, export or delete tenants |
+| Platform service token | Default-tenant client with the capability `platform:admin` (operation `setClientCapabilities`) | Everything a platform admin reaches, on every tenant, except granting capabilities |
+| Relay service token | Default-tenant client with the capability `suppression:write` | `createSuppression` only |
 | Admin user token | `POST /t/{slug}/auth/login` without `client_id` (`aud` = issuer), role `admin` | IAM admin (users, clients), and on the default tenant the platform list/get/update/delete/export |
 
 ## Docs

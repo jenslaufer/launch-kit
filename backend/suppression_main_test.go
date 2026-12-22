@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +21,7 @@ import (
 // tenant "acme" (registration on), an admin in each, and the suppression
 // list with x@example.com on it.
 type suppressionEnv struct {
+	db       *sql.DB
 	tenants  *tenant.Store
 	iam      *iam.Store
 	registry *iam.TokenRegistry
@@ -36,7 +38,7 @@ func newSuppressionEnv(t *testing.T) *suppressionEnv {
 	if err := migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	e := &suppressionEnv{tenants: tenant.NewStore(db), iam: iam.NewStore(db)}
+	e := &suppressionEnv{db: db, tenants: tenant.NewStore(db), iam: iam.NewStore(db)}
 	var err error
 	if e.audit, err = audit.NewLog(db); err != nil {
 		t.Fatal(err)

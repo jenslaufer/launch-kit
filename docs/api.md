@@ -73,10 +73,15 @@ Tokens expire after 1 hour. A token from tenant A fails signature validation on 
 
 `caps` appears only when the client has a capability (see the `token`
 operation in the [OpenAPI spec](#endpoint-reference)). Service tokens get `403 insufficient_scope` on
-user endpoints (`/password`) and on the IAM admin APIs.
+user endpoints (`/password`) and, without `platform:admin`, on the IAM admin APIs.
 
-A service token reaches the tenant's marketing and branding admin API only
-when its client has `can_use_admin_api`. New clients start without it; set it
+A client of the platform tenant can carry [platform
+capabilities](deployment.md#scoped-tokens-for-the-admin-tool-and-relays):
+`platform:admin` acts as the platform admin on every tenant,
+`suppression:write` allows `createSuppression` only.
+
+Any other service token reaches the tenant's marketing and branding admin API
+only when its client has `can_use_admin_api`. New clients start without it; set it
 on `POST /clients` or `PUT /admin/clients/{id}`, or with the toggle in the
 admin UI. The server reads the client on every request: turning the grant off
 or deleting the client stops tokens already issued (`403` or `401`). Give the

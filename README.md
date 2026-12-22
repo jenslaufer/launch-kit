@@ -11,8 +11,8 @@ Everything the admin UI does is an API call, described in one OpenAPI spec.
 A script or an AI agent can therefore set up a tenant, register an OAuth
 client, create a sign-up segment and write a nurture sequence — no clicking
 required. Apps and machines call the API with service tokens
-(`client_credentials`); the operator tools log in as the platform admin from
-`.env.agent`.
+(`client_credentials`); the operator tools use a platform client or the
+platform admin login from `.env.agent`.
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 
