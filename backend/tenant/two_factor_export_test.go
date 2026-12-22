@@ -107,6 +107,13 @@ func TestMigrationExportCarriesSealedTOTPAndImportRestoresIt(t *testing.T) {
 	if err := env.tenantStore.Delete(tn.ID); err != nil {
 		t.Fatal(err)
 	}
+	// Moved to another user, the sealed TOTP secret does not open.
+	moved := map[string]any{"slug": "totp-moved", "name": "totp-moved", "users": []map[string]any{
+		{"email": "other@totp-mig.com", "name": "Other", "role": "user", "two_factor": sealed}}}
+	if status, body := importStatus(t, env, "/admin/tenants/import", moved, tok); status != http.StatusBadRequest || !strings.Contains(body, "two-factor") {
+		t.Errorf("TOTP secret of another user: %d %s", status, body)
+	}
+
 	resp := doImportRaw(t, env, export, tok)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusCreated {

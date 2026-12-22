@@ -79,7 +79,7 @@ mkdir -p ~/launch-kit-exports && chmod 700 ~/launch-kit-exports
 node tools/launch-kit-admin.mjs exportTenant --param id=<id> --param mode=migration --out ~/launch-kit-exports/<slug>.json
 ```
 
-`mode=migration` includes the SMTP password, password hashes, client secrets and contact history, sealed with `SMTP_ENCRYPTION_KEY`. The target must run the same or a newer version, and opens them only with the same key as `SMTP_ENCRYPTION_KEY` or `SMTP_ENCRYPTION_KEY_PREVIOUS`. Otherwise use `mode=seed` (default): it leaves those out, so users reset their passwords and the tenant re-enters SMTP.
+`mode=migration` includes the SMTP password, password hashes, client secrets and contact history, sealed with `SMTP_ENCRYPTION_KEY`. The target must run the same or a newer version, and opens them only with the same key as `SMTP_ENCRYPTION_KEY` or `SMTP_ENCRYPTION_KEY_PREVIOUS`. Do not edit user emails, client IDs or the SMTP host, port and user in the file: the sealed values then do not open. Otherwise use `mode=seed` (default): it leaves those out, so users reset their passwords and the tenant re-enters SMTP.
 
 For the target, create a second env file (e.g. `.env.agent.target`, mode 600) as in `launch-kit-setup`, step 7. Show the human the slug and target URL. On their yes:
 
