@@ -13,8 +13,12 @@ func SetEncryptionKeyForTest(key []byte) { encryptionKey = key }
 func ClearEncryptionKeyForTest() { encryptionKey = nil }
 
 // SealExportSecretForTest and UnsealExportSecretForTest expose the seal helpers.
-func SealExportSecretForTest(plain string) (string, error)  { return sealExportSecret(plain) }
-func UnsealExportSecretForTest(sealed string) (string, error) { return unsealExportSecret(sealed) }
+func SealExportSecretForTest(plain string) (string, error) {
+	return sealExportSecret(sealSMTPPassword, plain)
+}
+func UnsealExportSecretForTest(sealed string) (string, error) {
+	return unsealExportSecret(sealSMTPPassword, sealed)
+}
 
 // ExportSealPrefix is the marker prepended to sealed export secrets.
 const ExportSealPrefix = exportSealPrefix

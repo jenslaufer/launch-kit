@@ -20,7 +20,7 @@ func TestSealExportSecret_RoundTrip(t *testing.T) {
 	tenant.SetEncryptionKeyForTest(tenant.GenerateEncryptionKey())
 	t.Cleanup(tenant.ClearEncryptionKeyForTest)
 
-	const secret = "$2a$10$abcdefghijklmnopqrstuv"
+	const secret = "smtp-pass-1"
 	sealed, err := tenant.SealExportSecretForTest(secret)
 	if err != nil {
 		t.Fatalf("seal: %v", err)
@@ -182,6 +182,47 @@ func TestMigrationExport_SealedRoundTrip(t *testing.T) {
 	for _, c := range destClients {
 		if want, ok := srcHash[c.Name]; ok && c.SecretHash != want {
 			t.Errorf("client %q secret_hash changed after sealed round-trip", c.Name)
+		}
+	}
+}
+
+// The import refuses a sealed password hash put into the SMTP password, in
+// the current and in the old format, and leaves no tenant behind.
+func TestImport_RefusesASealedHashAsSMTPPassword(t *testing.T) {
+	key := tenant.GenerateEncryptionKey()
+	tenant.SetEncryptionKeyForTest(key)
+	t.Cleanup(tenant.ClearEncryptionKeyForTest)
+	env := newExportEnv(t)
+	tn, tok := seedMigrationTenant(t, env, "seal-source")
+
+	resp := doMigrationExport(t, env, tn.ID, tok)
+	defer resp.Body.Close()
+	var exp tenant.ImportConfig
+	if err := json.NewDecoder(resp.Body).Decode(&exp); err != nil || len(exp.Users) == 0 {
+		t.Fatalf("export: %v, %d users", err, len(exp.Users))
+	}
+	users, err := env.iamStore.ForTenant(tn.ID).ExportUsers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := tenant.Encrypt(users[0].PasswordHash, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The sealed SMTP password does not follow an edited host either.
+	moved := *exp.SMTP
+	moved.Host = "evil.example"
+	if _, err := tenant.ImportTenantConfig(env.tenantStore, env.iamStore, env.mktStore, tenant.ImportConfig{Slug: "moved", Name: "moved", SMTP: &moved}); err == nil {
+		t.Error("import opened the SMTP password for another host")
+	}
+	for name, sealed := range map[string]string{"v2": exp.Users[0].PasswordHash, "v1": "sealed:v1:" + old} {
+		slug := "relabel-" + name
+		cfg := tenant.ImportConfig{Slug: slug, Name: slug, SMTP: &tenant.SMTPConfig{Host: "smtp.example.com", Port: "587", Password: sealed}}
+		if _, err := tenant.ImportTenantConfig(env.tenantStore, env.iamStore, env.mktStore, cfg); err == nil {
+			t.Errorf("%s: import opened a password hash as SMTP password", name)
+		}
+		if _, err := env.tenantStore.GetBySlug(slug); err == nil {
+			t.Errorf("%s: the refused import left a tenant", name)
 		}
 	}
 }

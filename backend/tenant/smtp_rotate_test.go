@@ -118,16 +118,16 @@ func TestSetPreviousEncryptionKey_RejectsWrongLength(t *testing.T) {
 func TestUnsealExportSecret_AcceptsPreviousKey(t *testing.T) {
 	oldKey := GenerateEncryptionKey()
 	withKey(t, oldKey)
-	sealed, err := sealExportSecret("secret")
+	sealed, err := sealExportSecret(sealSMTPPassword, "secret")
 	if err != nil {
 		t.Fatal(err)
 	}
 	withKey(t, GenerateEncryptionKey())
-	if _, err := unsealExportSecret(sealed); err == nil {
+	if _, err := unsealExportSecret(sealSMTPPassword, sealed); err == nil {
 		t.Fatal("want error without the previous key")
 	}
 	withPreviousKey(t, oldKey)
-	got, err := unsealExportSecret(sealed)
+	got, err := unsealExportSecret(sealSMTPPassword, sealed)
 	if err != nil || got != "secret" {
 		t.Fatalf("unseal with previous key = %q, %v", got, err)
 	}
