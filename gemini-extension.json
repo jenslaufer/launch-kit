@@ -1,5 +1,5 @@
 {
   "name": "launch-kit",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Set up and operate a Launch Kit instance (multi-tenant OIDC identity and email marketing): tenants, OIDC clients, double opt-in lead capture, mails, campaigns, flows, backups and updates."
 }

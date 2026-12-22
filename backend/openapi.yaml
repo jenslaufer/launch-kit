@@ -3670,7 +3670,8 @@ paths:
           applies the attribute limits of lead capture but not the link rule).
           `warnings` is omitted when empty.
         - `migration` exports carry sealed secrets; an instance with the same
-          instance key restores them.
+          instance key and the same or a newer version restores them. A sealed
+          value opens only in the field it was exported in.
 
         Audit entry `tenant_import`.
       security: *platformAdminOrCreator

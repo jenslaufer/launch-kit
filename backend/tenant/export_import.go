@@ -213,7 +213,7 @@ func ImportTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marke
 		smtp = *cfg.SMTP
 		// A migration export seals the SMTP password; unseal it back to plaintext
 		// before CreateWithSMTP re-encrypts it at rest.
-		plain, err := unsealExportSecret(smtp.Password)
+		plain, err := unsealExportSecret(sealSMTPPassword, smtp.Password)
 		if err != nil {
 			return nil, fmt.Errorf("unseal smtp password: %w", err)
 		}
@@ -269,7 +269,7 @@ func ImportTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marke
 				// the hash, so unseal it before storing. A user with neither
 				// (default export) gets an empty hash like a federated user: no
 				// password sign-in until a password reset sets one.
-				hash, err := unsealExportSecret(u.PasswordHash)
+				hash, err := unsealExportSecret(sealPasswordHash, u.PasswordHash)
 				if err != nil {
 					return nil, fmt.Errorf("unseal password hash for %s: %w", u.Email, err)
 				}
@@ -330,7 +330,7 @@ func ImportTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marke
 			} else if c.ClientID != "" && c.SecretHash != "" {
 				// Migration mode: preserve client ID and secret hash. The export
 				// seals the hash, so unseal it before storing.
-				if client.SecretHash, err = unsealExportSecret(c.SecretHash); err != nil {
+				if client.SecretHash, err = unsealExportSecret(sealSecretHash, c.SecretHash); err != nil {
 					return nil, fmt.Errorf("unseal client secret hash for %s: %w", c.Name, err)
 				}
 				err = scopedIAM.CreateClientWithID(client)
@@ -1020,7 +1020,7 @@ func (h *ExportImportHandler) handleExport(w http.ResponseWriter, r *http.Reques
 			"smtp_rate_ms":   tn.SMTP.RateMS,
 		}
 		if migration {
-			sealed, err := sealExportSecret(tn.SMTP.Password)
+			sealed, err := sealExportSecret(sealSMTPPassword, tn.SMTP.Password)
 			if err != nil {
 				iam.WriteError(w, http.StatusInternalServerError, "server_error", "seal smtp password")
 				return
@@ -1044,7 +1044,7 @@ func (h *ExportImportHandler) handleExport(w http.ResponseWriter, r *http.Reques
 		if err == nil && len(users) > 0 {
 			var exportUsers []map[string]interface{}
 			for _, u := range users {
-				sealedHash, err := sealExportSecret(u.PasswordHash)
+				sealedHash, err := sealExportSecret(sealPasswordHash, u.PasswordHash)
 				if err != nil {
 					iam.WriteError(w, http.StatusInternalServerError, "server_error", "seal password hash")
 					return
@@ -1101,7 +1101,7 @@ func (h *ExportImportHandler) handleExport(w http.ResponseWriter, r *http.Reques
 		if err == nil && len(clients) > 0 {
 			var exportClients []map[string]interface{}
 			for _, c := range clients {
-				sealedSecret, err := sealExportSecret(c.SecretHash)
+				sealedSecret, err := sealExportSecret(sealSecretHash, c.SecretHash)
 				if err != nil {
 					iam.WriteError(w, http.StatusInternalServerError, "server_error", "seal client secret")
 					return
@@ -1374,7 +1374,7 @@ func exportTwoFactor(store *iam.Store, userID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return sealExportSecret(string(b))
+	return sealExportSecret(sealTwoFactor, string(b))
 }
 
 // importTwoFactor restores the TOTP a migration export carries for u, sealed
@@ -1383,7 +1383,7 @@ func importTwoFactor(store *iam.Store, u UserConfig) error {
 	if u.TwoFactor == "" {
 		return nil
 	}
-	plain, err := unsealExportSecret(u.TwoFactor)
+	plain, err := unsealExportSecret(sealTwoFactor, u.TwoFactor)
 	if err != nil {
 		return fmt.Errorf("unseal two-factor secret for %s: %w", u.Email, err)
 	}

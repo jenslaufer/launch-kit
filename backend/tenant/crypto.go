@@ -6,10 +6,15 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
+
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/jenslaufer/launch-kit/iam"
 )
 
 // encryptionKey holds the AES-256 key for SMTP password encryption.
@@ -127,6 +132,12 @@ func GenerateEncryptionKey() []byte {
 // Encrypt encrypts plaintext using AES-256-GCM. Returns base64-encoded ciphertext.
 // Empty plaintext is returned as-is.
 func Encrypt(plaintext string, key []byte) (string, error) {
+	return encryptBound(plaintext, key, nil)
+}
+
+// encryptBound is Encrypt with additional data: decryptBound opens the result
+// only with the same aad.
+func encryptBound(plaintext string, key, aad []byte) (string, error) {
 	if plaintext == "" {
 		return "", nil
 	}
@@ -142,12 +153,17 @@ func Encrypt(plaintext string, key []byte) (string, error) {
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return "", err
 	}
-	ciphertext := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
+	ciphertext := gcm.Seal(nonce, nonce, []byte(plaintext), aad)
 	return base64.StdEncoding.EncodeToString(ciphertext), nil
 }
 
 // Decrypt decrypts base64-encoded AES-256-GCM ciphertext.
 func Decrypt(encoded string, key []byte) (string, error) {
+	return decryptBound(encoded, key, nil)
+}
+
+// decryptBound opens what encryptBound sealed with the same aad.
+func decryptBound(encoded string, key, aad []byte) (string, error) {
 	if encoded == "" {
 		return "", nil
 	}
@@ -167,7 +183,7 @@ func Decrypt(encoded string, key []byte) (string, error) {
 	if len(data) < nonceSize {
 		return "", errors.New("ciphertext too short")
 	}
-	plaintext, err := gcm.Open(nil, data[:nonceSize], data[nonceSize:], nil)
+	plaintext, err := gcm.Open(nil, data[:nonceSize], data[nonceSize:], aad)
 	if err != nil {
 		return "", err
 	}
@@ -318,47 +334,94 @@ func looksLikeCiphertext(s string) bool {
 // exportSealPrefix tags a value sealed for a migration export. It is distinct
 // from smtpCryptoVersion so a sealed export secret can never be mistaken for an
 // at-rest SMTP ciphertext (they may use the same key but travel different paths).
-const exportSealPrefix = "sealed:v1:"
+// exportSealPrefixV1 marks exports from before values were bound to their field.
+const (
+	exportSealPrefix   = "sealed:v2:"
+	exportSealPrefixV1 = "sealed:v1:"
+)
+
+// sealField names the export field a sealed value belongs to. It is part of
+// the authenticated data, so a value opens only in its own field: a password
+// hash moved into the SMTP password would otherwise be sent out in plaintext.
+type sealField string
+
+const (
+	sealSMTPPassword sealField = "smtp_password"
+	sealPasswordHash sealField = "password_hash"
+	sealSecretHash   sealField = "secret_hash"
+	sealTwoFactor    sealField = "two_factor"
+)
+
+func (f sealField) aad() []byte { return []byte("launch-kit export:" + string(f)) }
+
+// fits reports whether plain has the shape of the field. It guards v1 values,
+// which carry no binding.
+func (f sealField) fits(plain string) bool {
+	_, err := bcrypt.Cost([]byte(plain))
+	isHash := err == nil
+	var tf iam.TwoFactorExport
+	isTwoFactor := json.Unmarshal([]byte(plain), &tf) == nil && tf.Secret != ""
+	switch f {
+	case sealPasswordHash, sealSecretHash:
+		return isHash
+	case sealTwoFactor:
+		return isTwoFactor
+	default:
+		return !isHash && !isTwoFactor
+	}
+}
 
 // sealExportSecret encrypts a secret for inclusion in a migration export so the
 // export body never carries a plaintext credential (SMTP password) or an
 // offline-crackable hash (password_hash, secret_hash). Import reverses it with
-// unsealExportSecret using the same instance key.
+// unsealExportSecret using the same instance key and the same field.
 //
 // No-op when the value is empty or no encryption key is configured — a keyless
 // deployment already stores these secrets in the clear at rest, so there is
 // nothing stronger to seal them with. Sealing is only as strong as the instance
 // key; production sets SMTP_ENCRYPTION_KEY.
-func sealExportSecret(plain string) (string, error) {
+func sealExportSecret(field sealField, plain string) (string, error) {
 	if encryptionKey == nil || plain == "" {
 		return plain, nil
 	}
-	ciphertext, err := Encrypt(plain, encryptionKey)
+	ciphertext, err := encryptBound(plain, encryptionKey, field.aad())
 	if err != nil {
 		return "", err
 	}
 	return exportSealPrefix + ciphertext, nil
 }
 
-// unsealExportSecret reverses sealExportSecret. A value without the seal prefix
+// unsealExportSecret reverses sealExportSecret. A value without a seal prefix
 // is returned verbatim (a legacy plaintext export, or one produced by a keyless
-// instance). A sealed value MUST decrypt: a missing key or a decrypt failure is
-// surfaced loudly rather than handing back the raw ciphertext.
-func unsealExportSecret(sealed string) (string, error) {
-	rest, ok := strings.CutPrefix(sealed, exportSealPrefix)
-	if !ok {
+// instance). A sealed value MUST decrypt in its field: a missing key, a
+// decrypt failure, an unknown seal version or a v1 value of another field is
+// surfaced loudly rather than handing back a value.
+func unsealExportSecret(field sealField, sealed string) (string, error) {
+	if !strings.HasPrefix(sealed, "sealed:v") {
 		return sealed, nil
 	}
-	if encryptionKey == nil {
-		return "", fmt.Errorf("sealed export secret present but no encryption key configured")
+	rest, bound := strings.CutPrefix(sealed, exportSealPrefix)
+	aad := field.aad()
+	if !bound {
+		var v1 bool
+		if rest, v1 = strings.CutPrefix(sealed, exportSealPrefixV1); !v1 {
+			return "", errors.New("unknown seal version: the export is from a newer Launch Kit")
+		}
+		aad = nil
 	}
-	plain, err := Decrypt(rest, encryptionKey)
+	if encryptionKey == nil {
+		return "", errors.New("sealed export secret present but no encryption key configured")
+	}
+	plain, err := decryptBound(rest, encryptionKey, aad)
 	if err != nil && previousEncryptionKey != nil {
 		// An export sealed before a key rotation.
-		plain, err = Decrypt(rest, previousEncryptionKey)
+		plain, err = decryptBound(rest, previousEncryptionKey, aad)
 	}
 	if err != nil {
 		return "", fmt.Errorf("unseal export secret: %w", err)
+	}
+	if !bound && !field.fits(plain) {
+		return "", fmt.Errorf("sealed value does not fit the field %s", field)
 	}
 	return plain, nil
 }

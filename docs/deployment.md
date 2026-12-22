@@ -229,11 +229,12 @@ both set, else the password. A relay gets its own client with
 `suppression:write`.
 
 **Change capabilities later.** The tool's own client gets 403 on
-`setClientCapabilities`; a human admin must do it. Copy `.env.agent` to a
-second file (`cp -p`), blank the two `LAUNCH_KIT_CLIENT_*` lines, fill in
-`LAUNCH_KIT_ADMIN_EMAIL` and `LAUNCH_KIT_ADMIN_PASSWORD`, and pass it as
-`--agent-env FILE`. Afterwards delete `FILE` and the login token next to it,
-`FILE.token`. The login fails with `mfa_required` while that admin has TOTP.
+`setClientCapabilities`; a human admin must do it. Run
+`cp -p .env.agent .env.agent.human` (git ignores that name), blank the two
+`LAUNCH_KIT_CLIENT_*` lines in the copy, fill in `LAUNCH_KIT_ADMIN_EMAIL` and
+`LAUNCH_KIT_ADMIN_PASSWORD`, and pass `--agent-env .env.agent.human`.
+Afterwards delete it and the login token next to it,
+`.env.agent.human.token`. The login fails with `mfa_required` while that admin has TOTP.
 **Do not delete the working client then**: a new one has no capabilities, and
 no client can grant them. Either grant with another human platform admin
 without TOTP, or remove the factor on the server (`two-factor-reset`, see
@@ -273,8 +274,9 @@ Replace `<volume>` with the data volume, e.g. `deploy_launch-kit-data`.
    the stored password. A restore does not help against that.
 3. Copy a backup from before the leak to `/root/keep`. If you do not know when
    the secret leaked, take one from before the client was created. Write it
-   back, delete the leaked client from it, and carry over the unsubscribes and
-   suppressions since then, so nobody gets mail they refused:
+   back, delete the leaked client from it, end all sign-ins and open
+   invitations (the client could read invitation links), and carry over the
+   unsubscribes and suppressions since then, so nobody gets mail they refused:
 
    ```bash
    docker run --rm -u 0 -v <volume>:/data -v /root/keep:/keep alpine sh -c \
@@ -282,14 +284,46 @@ Replace `<volume>` with the data volume, e.g. `deploy_launch-kit-data`.
    docker run --rm -u 0 -v <volume>:/data -v /root/keep:/keep keinos/sqlite3 \
      sqlite3 -bail /data/launch-kit.db "
        ATTACH '/keep/<copy-from-step-1>' AS now;
+       BEGIN;
        DELETE FROM clients WHERE id = '<client_id>';
+       DELETE FROM sessions;
+       DELETE FROM refresh_tokens;
+       UPDATE contacts SET invite_token = NULL;
        UPDATE contacts SET unsubscribed = 1 WHERE id IN (SELECT id FROM now.contacts WHERE unsubscribed = 1);
-       INSERT OR IGNORE INTO email_suppressions (email, id, reason, detail, source, message_id, created_at)
-         SELECT email, id, reason, detail, source, message_id, created_at FROM now.email_suppressions;"
+       INSERT OR IGNORE INTO main.email_suppressions (email, id, reason, detail, source, message_id, created_at)
+         SELECT email, id, reason, detail, source, message_id, created_at FROM now.email_suppressions;
+       COMMIT;"
    ```
 
+   The command changes all or nothing. `no such table` or `no column named`:
+   the backup is older than that feature. Leave that statement out; if it was
+   the suppression list, add its addresses with `createSuppression` right
+   after the start.
+
    Everything else since the backup is lost: sign-ups, contacts, settings.
-   Flow and campaign mails sent since then can go out a second time.
+   Flow and campaign mails sent since then can go out a second time. What was
+   deleted or revoked since then is back. Before the start, list the
+   contacts and users deleted since the backup, some of them perhaps by the
+   attacker:
+
+   ```bash
+   docker run --rm -u 0 -v <volume>:/data -v /root/keep:/keep keinos/sqlite3 \
+     sqlite3 /data/launch-kit.db "
+       ATTACH '/keep/<copy-from-step-1>' AS now;
+       SELECT 'contact', id, email FROM contacts WHERE id NOT IN (SELECT id FROM now.contacts)
+       UNION ALL
+       SELECT 'user', id, email FROM users WHERE id NOT IN (SELECT id FROM now.users);"
+   ```
+
+   Delete again who asked to be erased, before any flow can mail them:
+
+   ```bash
+   docker run --rm -u 0 -v <volume>:/data keinos/sqlite3 sqlite3 /data/launch-kit.db \
+     "PRAGMA foreign_keys = ON; DELETE FROM contacts WHERE id = '<id>'; DELETE FROM users WHERE id = '<id>';"
+   ```
+
+   After the start, delete clients and demote admins again that you had
+   removed since the backup, and rotate client secrets that you had rotated.
 4. Start again one hour after step 1 at the earliest: access tokens live for
    one hour, and the attacker may hold some.
    `docker compose -f docker-compose.prod.yml up -d launch-kit`
