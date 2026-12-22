@@ -3671,10 +3671,12 @@ paths:
           `warnings` is omitted when empty.
         - `migration` exports carry sealed secrets; an instance with the same
           instance key and the same or a newer version restores them. A sealed
-          value opens only in the field it was exported in, the SMTP password
-          only with unchanged `smtp_host`, `smtp_port` and `smtp_user`; change
-          them after the import (`updateTenant`). Values sealed by older
-          versions are checked by their shape only.
+          value opens only in the field it was exported in and with the same
+          owner: password hash and TOTP secret with an unchanged `email`,
+          secret hash with its `client_id`, SMTP password with `smtp_host`,
+          `smtp_port` and `smtp_user`. Change them after the import. A refused
+          value answers 400 and names the entry. Values sealed by v1.1.0 or
+          older are checked by their shape only.
 
         Audit entry `tenant_import`.
       security: *platformAdminOrCreator
@@ -3690,7 +3692,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/TenantImportResult'}
         '400':
-          description: Missing or invalid slug, invalid users, invalid branding, or invalid JSON (`invalid_request`).
+          description: Missing or invalid slug, invalid users, invalid branding, a sealed value that does not open, or invalid JSON (`invalid_request`).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -3712,7 +3714,7 @@ paths:
       description: |
         The body is an array of import configurations. Each entry is imported
         on its own: one failure does not stop the others. Every failed entry
-        reads `"error": "import failed"`; the reason is not returned. Users
+        reads `"error": "import failed"`; the server log holds the reason. Users
         and branding are validated as in a single import; a failure reads
         `import failed`. An existing
         slug is skipped; its `tenant_id` is shown only to a platform admin, a

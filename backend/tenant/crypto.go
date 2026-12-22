@@ -343,8 +343,11 @@ const (
 // sealField names the export field a sealed value belongs to. It is part of
 // the authenticated data, so a value opens only in its own field: a password
 // hash moved into the SMTP password would otherwise be sent out in plaintext.
-// The SMTP password is bound to its server as well (SMTPConfig.sealContext),
-// so an edited export cannot send it to another host.
+// Each value is bound to its owner as well: a password hash and a TOTP secret
+// to the user (UserConfig.sealContext), a secret hash to the client ID, the
+// SMTP password to its server (SMTPConfig.sealContext). An edited export can
+// neither hand a hash to another account nor send the password to another
+// host. Values sealed as v1 lack both bindings, see fits.
 type sealField string
 
 const (
@@ -361,6 +364,13 @@ func (f sealField) aad(context []string) []byte {
 
 // sealContext names the server the sealed SMTP password belongs to.
 func (c SMTPConfig) sealContext() []string { return []string{c.Host, c.Port, c.User} }
+
+// sealContext names the user a sealed password hash or TOTP secret belongs to.
+func (u UserConfig) sealContext() string { return strings.ToLower(u.Email) }
+
+// errSealed marks a sealed value the import refuses. Its message is safe to
+// return: it never holds the value.
+var errSealed = errors.New("sealed value refused")
 
 // fits reports whether plain has the shape of the field. It guards v1 values,
 // which carry no binding.
@@ -413,12 +423,12 @@ func unsealExportSecret(field sealField, sealed string, context ...string) (stri
 	if !bound {
 		var v1 bool
 		if rest, v1 = strings.CutPrefix(sealed, exportSealPrefixV1); !v1 {
-			return "", errors.New("unknown seal version: the export is from a newer Launch Kit")
+			return "", fmt.Errorf("%w: unknown seal version, the export is from a newer Launch Kit", errSealed)
 		}
 		aad = nil
 	}
 	if encryptionKey == nil {
-		return "", errors.New("sealed export secret present but no encryption key configured")
+		return "", fmt.Errorf("%w: this instance has no SMTP_ENCRYPTION_KEY", errSealed)
 	}
 	plain, err := decryptBound(rest, encryptionKey, aad)
 	if err != nil && previousEncryptionKey != nil {
@@ -426,10 +436,10 @@ func unsealExportSecret(field sealField, sealed string, context ...string) (stri
 		plain, err = decryptBound(rest, previousEncryptionKey, aad)
 	}
 	if err != nil {
-		return "", fmt.Errorf("unseal export secret: %w", err)
+		return "", fmt.Errorf("%w: it opens only with the SMTP_ENCRYPTION_KEY of the exporting instance and the email, client_id or SMTP server it was exported with", errSealed)
 	}
 	if !bound && !field.fits(plain) {
-		return "", fmt.Errorf("sealed value does not fit the field %s", field)
+		return "", fmt.Errorf("%w: it does not fit the field %s", errSealed, field)
 	}
 	return plain, nil
 }
