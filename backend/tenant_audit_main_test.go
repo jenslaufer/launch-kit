@@ -67,7 +67,7 @@ func TestTenantOperations_AuditNamesTheClient(t *testing.T) {
 	}
 }
 
-// A tenant:create client is named too, and learns no id of a foreign slug.
+// A tenant:create client is named too.
 func TestTenantCreate_AuditNamesTheCreatorClient(t *testing.T) {
 	e := newSuppressionEnv(t)
 	s := e.iam.ForTenant(e.platform.ID)

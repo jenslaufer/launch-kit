@@ -229,45 +229,78 @@ both set, else the password. A relay gets its own client with
 `suppression:write`.
 
 **Change capabilities later.** The tool's own client gets 403 on
-`setClientCapabilities`. Use the human admin: a second env file (mode 600)
-with `LAUNCH_KIT_ADMIN_EMAIL` and `LAUNCH_KIT_ADMIN_PASSWORD` and no client,
-passed as `--agent-env FILE`. Afterwards delete that file and the login token
-next to it, `FILE.token`. That login fails with `mfa_required` while the admin
-has TOTP. **Do not delete the working client then**: a new one has no
-capabilities, and no client can grant them. Either grant with another human
-platform admin without TOTP, or remove the factor on the server
-(`two-factor-reset`, see [below](#two-factor-sign-in)), grant, and enroll again.
+`setClientCapabilities`; a human admin must do it. Copy `.env.agent` to a
+second file (`cp -p`), blank the two `LAUNCH_KIT_CLIENT_*` lines, fill in
+`LAUNCH_KIT_ADMIN_EMAIL` and `LAUNCH_KIT_ADMIN_PASSWORD`, and pass it as
+`--agent-env FILE`. Afterwards delete `FILE` and the login token next to it,
+`FILE.token`. The login fails with `mfa_required` while that admin has TOTP.
+**Do not delete the working client then**: a new one has no capabilities, and
+no client can grant them. Either grant with another human platform admin
+without TOTP, or remove the factor on the server (`two-factor-reset`, see
+[below](#two-factor-sign-in)), grant, and enroll again.
 
-**A `suppression:write` secret leaked.** Delete the client. Then remove the
-suppressions it added (`suppression_create`, `actor_id` = client id).
+**A `suppression:write` secret leaked.** Delete the client (`deleteClient`).
+It could only add addresses to the suppression list. List what it added, then
+remove the wrong ones with `deleteSuppression`:
 
-**A `platform:admin` secret leaked.** Treat the whole instance as compromised.
-Whoever held it could read every tenant, make admins, and point the platform
-tenant's SMTP at their own server to catch an admin's password reset mail.
-That takeover survives the deletion of the client.
+```bash
+docker run --rm -u 0 -v <volume>:/data keinos/sqlite3 sqlite3 /data/launch-kit.db \
+  "SELECT timestamp, target FROM audit_logs WHERE action = 'suppression_create' AND actor_id = '<client_id>';"
+```
 
-1. Delete the client at once: `deleteClient --confirm --param slug=default
-   --param id=<client_id>`. This works with the client's own token and stops
-   all its tokens. The next steps need the human admin (see above).
-2. Find out when the secret leaked and what happened since: every entry in the
-   table `audit_logs`, all tenants, not only those with the client's
-   `actor_id`. A second client or a hijacked admin account has another actor.
-3. If anything there is not yours, restore the database backup from before the
-   leak. This is the only step that undoes every change. Sign-ups, contacts
-   and mails since then are lost. The backup brings the leaked client back:
-   delete it again before the instance is reachable.
-4. If you do not restore, check by hand, in this order:
-   - SMTP settings of every tenant with a `tenant_update` entry that names
-     `smtp`, the platform tenant first. Until they are right, reset mails go
-     to the attacker.
-   - New password for every platform admin; look for `password_reset_request`
-     and `password_reset` entries.
-   - `listUsers` (role `admin`) and `listClients` of **every** tenant: unknown
-     admins, clients, redirect URIs. Rotate the secret of each client with a
-     `client_secret_rotate`, `client_type_change` or `client_create` entry you
-     do not know, or delete it.
-5. A `tenant_export` entry you do not know means that tenant's users and
-   contacts are disclosed. Check your duty to notify them.
+#### A platform:admin secret leaked
+
+Treat the instance as taken over and go back to a backup from before the
+leak. Do not try to clean up by hand: the client could change every tenant,
+user, client, flow and SMTP setting, catch password reset mails, and act
+through accounts it took over. The audit log does not show everything (reads,
+flows, mails and campaigns are missing), so a clean log proves nothing.
+
+Replace `<volume>` with the data volume, e.g. `deploy_launch-kit-data`.
+
+1. Take the instance offline and note the time. This stops the attacker, mails
+   and flows at once. Keep a copy of the current database, outside the backup
+   rotation, as evidence and for step 3:
+
+   ```bash
+   cd deploy &&
+   docker compose -f docker-compose.prod.yml stop launch-kit &&
+   VOLUME=<volume> RETENTION_DAYS=36500 ./backup.sh /root/keep
+   ```
+
+2. At each mail provider, replace the SMTP password of **every** tenant. The
+   client could point a tenant's SMTP at its own server, which then received
+   the stored password. A restore does not help against that.
+3. Copy a backup from before the leak to `/root/keep`. If you do not know when
+   the secret leaked, take one from before the client was created. Write it
+   back, delete the leaked client from it, and carry over the unsubscribes and
+   suppressions since then, so nobody gets mail they refused:
+
+   ```bash
+   docker run --rm -u 0 -v <volume>:/data -v /root/keep:/keep alpine sh -c \
+     'cat /keep/<old-backup> > /data/launch-kit.db && rm -f /data/launch-kit.db-wal /data/launch-kit.db-shm' &&
+   docker run --rm -u 0 -v <volume>:/data -v /root/keep:/keep keinos/sqlite3 \
+     sqlite3 -bail /data/launch-kit.db "
+       ATTACH '/keep/<copy-from-step-1>' AS now;
+       DELETE FROM clients WHERE id = '<client_id>';
+       UPDATE contacts SET unsubscribed = 1 WHERE id IN (SELECT id FROM now.contacts WHERE unsubscribed = 1);
+       INSERT OR IGNORE INTO email_suppressions (email, id, reason, detail, source, message_id, created_at)
+         SELECT email, id, reason, detail, source, message_id, created_at FROM now.email_suppressions;"
+   ```
+
+   Everything else since the backup is lost: sign-ups, contacts, settings.
+   Flow and campaign mails sent since then can go out a second time.
+4. Start again one hour after step 1 at the earliest: access tokens live for
+   one hour, and the attacker may hold some.
+   `docker compose -f docker-compose.prod.yml up -d launch-kit`
+5. Set new passwords for all platform admins, enter the new SMTP passwords
+   (`updateTenant`), and create a new client for the tool.
+6. Assume that all users and contacts of all tenants were read. Check your
+   duty to report this and to inform the people concerned; in the EU the
+   deadline for the authority is 72 hours.
+
+No backup from before the leak? Then nothing proves the instance clean. Set up
+a new one and move over only data you have checked.
 
 ### Two-factor sign-in
 

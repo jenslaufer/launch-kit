@@ -1176,7 +1176,8 @@ paths:
         The audit log records `client_type_change` (detail `public ->
         confidential`) and `client_capability_change` (detail
         `can_create_tenants false -> true`), each naming only its own
-        request's change, never the secret. Tenant export and import carry
+        request's change, never the secret. A changed name or URI list writes
+        `client_update` with the old and new value. Tenant export and import carry
         `post_logout_redirect_uris`.
       security:
         - userToken: []
@@ -3712,6 +3713,7 @@ paths:
         `import failed`. An existing
         slug is skipped; its `tenant_id` is shown only to a platform admin, a
         `tenant:create` service token gets `slug` and `skipped` without it.
+        Each imported tenant writes the audit entry `tenant_import`.
       security: *platformAdminOrCreator
       requestBody:
         required: true
@@ -4097,9 +4099,9 @@ components:
       description: |
         Access token from the `client_credentials` grant (`type:
         client_credentials`, no user). Without a platform capability it acts
-        only on its own tenant: the
-        marketing admin APIs, branding and `/events`. It gets 403
-        `insufficient_scope` on user endpoints and the IAM admin APIs. A
+        only on its own tenant (the marketing admin APIs, branding and
+        `/events`) and gets 403 `insufficient_scope` on the IAM admin APIs.
+        User endpoints always answer 403. A
         platform-tenant client with `can_create_tenants` gets `caps:
         ["tenant:create"]`, which allows creating and importing tenants. A
         platform-tenant client with capabilities (setClientCapabilities) gets

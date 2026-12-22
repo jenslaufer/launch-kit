@@ -465,6 +465,9 @@ func TestCapabilities_PublicSwitchIsAtomic(t *testing.T) {
 	if err != nil || c.Public {
 		t.Errorf("client = %+v, %v; want it still confidential", c, err)
 	}
+	if got, _ := env.store.ClientCapabilities(id); !slices.Equal(got, []string{CapPlatformAdmin}) {
+		t.Errorf("caps = %v, want [platform:admin]", got)
+	}
 }
 
 // What a leaked platform:admin secret could do is in the audit log with the
