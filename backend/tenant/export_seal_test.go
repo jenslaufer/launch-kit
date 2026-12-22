@@ -209,6 +209,12 @@ func TestImport_RefusesASealedHashAsSMTPPassword(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The sealed SMTP password does not follow an edited host either.
+	moved := *exp.SMTP
+	moved.Host = "evil.example"
+	if _, err := tenant.ImportTenantConfig(env.tenantStore, env.iamStore, env.mktStore, tenant.ImportConfig{Slug: "moved", Name: "moved", SMTP: &moved}); err == nil {
+		t.Error("import opened the SMTP password for another host")
+	}
 	for name, sealed := range map[string]string{"v2": exp.Users[0].PasswordHash, "v1": "sealed:v1:" + old} {
 		slug := "relabel-" + name
 		cfg := tenant.ImportConfig{Slug: slug, Name: slug, SMTP: &tenant.SMTPConfig{Host: "smtp.example.com", Port: "587", Password: sealed}}

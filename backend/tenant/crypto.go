@@ -343,6 +343,8 @@ const (
 // sealField names the export field a sealed value belongs to. It is part of
 // the authenticated data, so a value opens only in its own field: a password
 // hash moved into the SMTP password would otherwise be sent out in plaintext.
+// The SMTP password is bound to its server as well (SMTPConfig.sealContext),
+// so an edited export cannot send it to another host.
 type sealField string
 
 const (
@@ -352,7 +354,13 @@ const (
 	sealTwoFactor    sealField = "two_factor"
 )
 
-func (f sealField) aad() []byte { return []byte("launch-kit export:" + string(f)) }
+func (f sealField) aad(context []string) []byte {
+	b, _ := json.Marshal(append([]string{"launch-kit export", string(f)}, context...)) // strings always marshal
+	return b
+}
+
+// sealContext names the server the sealed SMTP password belongs to.
+func (c SMTPConfig) sealContext() []string { return []string{c.Host, c.Port, c.User} }
 
 // fits reports whether plain has the shape of the field. It guards v1 values,
 // which carry no binding.
@@ -374,17 +382,17 @@ func (f sealField) fits(plain string) bool {
 // sealExportSecret encrypts a secret for inclusion in a migration export so the
 // export body never carries a plaintext credential (SMTP password) or an
 // offline-crackable hash (password_hash, secret_hash). Import reverses it with
-// unsealExportSecret using the same instance key and the same field.
+// unsealExportSecret using the same instance key, field and context.
 //
 // No-op when the value is empty or no encryption key is configured — a keyless
 // deployment already stores these secrets in the clear at rest, so there is
 // nothing stronger to seal them with. Sealing is only as strong as the instance
 // key; production sets SMTP_ENCRYPTION_KEY.
-func sealExportSecret(field sealField, plain string) (string, error) {
+func sealExportSecret(field sealField, plain string, context ...string) (string, error) {
 	if encryptionKey == nil || plain == "" {
 		return plain, nil
 	}
-	ciphertext, err := encryptBound(plain, encryptionKey, field.aad())
+	ciphertext, err := encryptBound(plain, encryptionKey, field.aad(context))
 	if err != nil {
 		return "", err
 	}
@@ -394,14 +402,14 @@ func sealExportSecret(field sealField, plain string) (string, error) {
 // unsealExportSecret reverses sealExportSecret. A value without a seal prefix
 // is returned verbatim (a legacy plaintext export, or one produced by a keyless
 // instance). A sealed value MUST decrypt in its field: a missing key, a
-// decrypt failure, an unknown seal version or a v1 value of another field is
-// surfaced loudly rather than handing back a value.
-func unsealExportSecret(field sealField, sealed string) (string, error) {
+// decrypt failure, an unknown seal version or a v1 value without the shape of
+// the field is surfaced loudly rather than handing back a value.
+func unsealExportSecret(field sealField, sealed string, context ...string) (string, error) {
 	if !strings.HasPrefix(sealed, "sealed:v") {
 		return sealed, nil
 	}
 	rest, bound := strings.CutPrefix(sealed, exportSealPrefix)
-	aad := field.aad()
+	aad := field.aad(context)
 	if !bound {
 		var v1 bool
 		if rest, v1 = strings.CutPrefix(sealed, exportSealPrefixV1); !v1 {

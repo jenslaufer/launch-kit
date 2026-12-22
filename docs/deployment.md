@@ -275,7 +275,7 @@ Replace `<volume>` with the data volume, e.g. `deploy_launch-kit-data`.
 3. Copy a backup from before the leak to `/root/keep`. If you do not know when
    the secret leaked, take one from before the client was created. Write it
    back, delete the leaked client from it, end all sign-ins and open
-   invitations (the client could read invitation links), and carry over the
+   invitations (the client could read the links; they get new ones), and carry over the
    unsubscribes and suppressions since then, so nobody gets mail they refused:
 
    ```bash
@@ -285,45 +285,62 @@ Replace `<volume>` with the data volume, e.g. `deploy_launch-kit-data`.
      sqlite3 -bail /data/launch-kit.db "
        ATTACH '/keep/<copy-from-step-1>' AS now;
        BEGIN;
-       DELETE FROM clients WHERE id = '<client_id>';
-       DELETE FROM sessions;
-       DELETE FROM refresh_tokens;
-       UPDATE contacts SET invite_token = NULL;
-       UPDATE contacts SET unsubscribed = 1 WHERE id IN (SELECT id FROM now.contacts WHERE unsubscribed = 1);
+       DELETE FROM main.clients WHERE id = '<client_id>';
+       DELETE FROM main.sessions;
+       DELETE FROM main.refresh_tokens;
+       UPDATE main.contacts SET invite_token = lower(hex(randomblob(16))) WHERE invite_token IS NOT NULL;
+       UPDATE main.contacts SET unsubscribed = 1 WHERE id IN (SELECT id FROM now.contacts WHERE unsubscribed = 1);
        INSERT OR IGNORE INTO main.email_suppressions (email, id, reason, detail, source, message_id, created_at)
          SELECT email, id, reason, detail, source, message_id, created_at FROM now.email_suppressions;
        COMMIT;"
    ```
 
-   The command changes all or nothing. `no such table` or `no column named`:
+   The command changes all or nothing. An error that names `now.` means a
+   wrong name for the copy: correct it, leave no statement out. Another
+   `no such table` or `no column named`:
    the backup is older than that feature. Leave that statement out; if it was
    the suppression list, add its addresses with `createSuppression` right
    after the start.
 
    Everything else since the backup is lost: sign-ups, contacts, settings.
-   Flow and campaign mails sent since then can go out a second time. What was
-   deleted or revoked since then is back. Before the start, list the
-   contacts and users deleted since the backup, some of them perhaps by the
-   attacker:
+   Flow and campaign mails sent since then can go out a second time.
+
+   What was deleted or revoked since the backup is back. List it:
 
    ```bash
    docker run --rm -u 0 -v <volume>:/data -v /root/keep:/keep keinos/sqlite3 \
      sqlite3 /data/launch-kit.db "
        ATTACH '/keep/<copy-from-step-1>' AS now;
-       SELECT 'contact', id, email FROM contacts WHERE id NOT IN (SELECT id FROM now.contacts)
-       UNION ALL
-       SELECT 'user', id, email FROM users WHERE id NOT IN (SELECT id FROM now.users);"
+       SELECT 'contact deleted', id, email FROM main.contacts WHERE id NOT IN (SELECT id FROM now.contacts)
+       UNION ALL SELECT 'user deleted', id, email FROM main.users WHERE id NOT IN (SELECT id FROM now.users)
+       UNION ALL SELECT 'client deleted', id, name FROM main.clients WHERE id NOT IN (SELECT id FROM now.clients)
+       UNION ALL SELECT 'role was changed to ' || n.role, o.id, o.email FROM main.users o JOIN now.users n ON n.id = o.id WHERE n.role <> o.role
+       UNION ALL SELECT 'password changed', o.id, o.email FROM main.users o JOIN now.users n ON n.id = o.id WHERE n.password_hash <> o.password_hash
+       UNION ALL SELECT 'secret changed', o.id, o.name FROM main.clients o JOIN now.clients n ON n.id = o.id WHERE n.secret_hash <> o.secret_hash;"
    ```
 
-   Delete again who asked to be erased, before any flow can mail them:
+   Some of it may be the attacker's work, so decide per line. Repeat what you
+   or the people concerned did, before the start. Set the ids and keep only the
+   lines you need:
 
    ```bash
-   docker run --rm -u 0 -v <volume>:/data keinos/sqlite3 sqlite3 /data/launch-kit.db \
-     "PRAGMA foreign_keys = ON; DELETE FROM contacts WHERE id = '<id>'; DELETE FROM users WHERE id = '<id>';"
+   docker run --rm -u 0 -v <volume>:/data keinos/sqlite3 sqlite3 -bail /data/launch-kit.db "
+     PRAGMA foreign_keys = ON;
+     BEGIN;
+     DELETE FROM campaign_recipients WHERE contact_id = '<contact-id>';
+     DELETE FROM contacts WHERE id = '<contact-id>';
+     DELETE FROM federated_identities WHERE user_id = '<user-id>';
+     DELETE FROM auth_codes WHERE user_id = '<user-id>';
+     DELETE FROM users WHERE id = '<user-id>';
+     DELETE FROM clients WHERE id = '<deleted-client-id>';
+     UPDATE users SET role = 'user' WHERE id = '<demoted-user-id>';
+     COMMIT;"
    ```
 
-   After the start, delete clients and demote admins again that you had
-   removed since the backup, and rotate client secrets that you had rotated.
+   `password changed`: the old password works again; ask these users to reset
+   it after the start. `secret changed`: the old secret works again; rotate it
+   right after the start, or delete the client now if the old one had leaked.
+   Check the suppression list too: the attacker may have added addresses.
 4. Start again one hour after step 1 at the earliest: access tokens live for
    one hour, and the attacker may hold some.
    `docker compose -f docker-compose.prod.yml up -d launch-kit`

@@ -213,7 +213,7 @@ func ImportTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marke
 		smtp = *cfg.SMTP
 		// A migration export seals the SMTP password; unseal it back to plaintext
 		// before CreateWithSMTP re-encrypts it at rest.
-		plain, err := unsealExportSecret(sealSMTPPassword, smtp.Password)
+		plain, err := unsealExportSecret(sealSMTPPassword, smtp.Password, smtp.sealContext()...)
 		if err != nil {
 			return nil, fmt.Errorf("unseal smtp password: %w", err)
 		}
@@ -1020,7 +1020,7 @@ func (h *ExportImportHandler) handleExport(w http.ResponseWriter, r *http.Reques
 			"smtp_rate_ms":   tn.SMTP.RateMS,
 		}
 		if migration {
-			sealed, err := sealExportSecret(sealSMTPPassword, tn.SMTP.Password)
+			sealed, err := sealExportSecret(sealSMTPPassword, tn.SMTP.Password, tn.SMTP.sealContext()...)
 			if err != nil {
 				iam.WriteError(w, http.StatusInternalServerError, "server_error", "seal smtp password")
 				return

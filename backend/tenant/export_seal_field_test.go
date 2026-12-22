@@ -44,6 +44,29 @@ func TestSealedExport_OpensOnlyInItsField(t *testing.T) {
 	}
 }
 
+// The SMTP password opens only for the server it was exported with.
+func TestSealedExport_SMTPPasswordIsBoundToItsServer(t *testing.T) {
+	withKey(t, GenerateEncryptionKey())
+	src := SMTPConfig{Host: "smtp.example.com", Port: "587", User: "mailer"}
+	sealed, err := sealExportSecret(sealSMTPPassword, "smtp-pass", src.sealContext()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := unsealExportSecret(sealSMTPPassword, sealed, src.sealContext()...); err != nil || got != "smtp-pass" {
+		t.Errorf("same server: %q, %v", got, err)
+	}
+	for _, c := range []SMTPConfig{
+		{Host: "evil.example", Port: "587", User: "mailer"},
+		{Host: "smtp.example.com", Port: "465", User: "mailer"},
+		{Host: "smtp.example.com", Port: "587", User: "other"},
+		{Host: "smtp.example.com587", User: "mailer"},
+	} {
+		if got, err := unsealExportSecret(sealSMTPPassword, sealed, c.sealContext()...); err == nil {
+			t.Errorf("opened for %+v: %q", c, got)
+		}
+	}
+}
+
 // Exports made before v2 import, but only into a field their content fits.
 func TestSealedExport_V1OpensOnlyWhenTheContentFits(t *testing.T) {
 	key := GenerateEncryptionKey()

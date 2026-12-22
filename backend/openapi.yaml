@@ -3671,7 +3671,10 @@ paths:
           `warnings` is omitted when empty.
         - `migration` exports carry sealed secrets; an instance with the same
           instance key and the same or a newer version restores them. A sealed
-          value opens only in the field it was exported in.
+          value opens only in the field it was exported in, the SMTP password
+          only with unchanged `smtp_host`, `smtp_port` and `smtp_user`; change
+          them after the import (`updateTenant`). Values sealed by older
+          versions are checked by their shape only.
 
         Audit entry `tenant_import`.
       security: *platformAdminOrCreator
