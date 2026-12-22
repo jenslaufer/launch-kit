@@ -42,6 +42,11 @@ const (
 	ActionMailSuppressed    Action = "mail_suppressed"
 	ActionSuppressionCreate Action = "suppression_create"
 	ActionSuppressionDelete Action = "suppression_delete"
+	// Two-factor sign-in (#33). Wrong codes at sign-in are login_failed with
+	// a "2fa=" detail; a reset is the server-side break-glass command.
+	ActionTwoFactorEnable  Action = "two_factor_enable"
+	ActionTwoFactorDisable Action = "two_factor_disable"
+	ActionTwoFactorReset   Action = "two_factor_reset"
 )
 
 type Result string

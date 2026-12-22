@@ -11,4 +11,7 @@
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <button type="submit" class="btn-primary">{{t "sign_out"}}</button>
 </form>
+{{- if .TwoFactorURL}}
+<p class="mt-8 text-sm text-muted"><a href="{{.TwoFactorURL}}">{{t "2fa.link"}}</a></p>
+{{- end}}
 {{- end}}

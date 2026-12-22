@@ -21,7 +21,8 @@ required. Apps and machines call the API with service tokens
 **Identity & Access Management** — OIDC provider with authorization code + PKCE,
 refresh tokens, client credentials for machines, RS256 JWTs with per-tenant RSA
 keys, hosted login, sign-up with email verification, password reset, SSO across
-a tenant's apps, optional **Login with Google**. Your app only validates JWTs
+a tenant's apps, optional **Login with Google**, optional two-factor sign-in
+with an authenticator app (TOTP) and recovery codes. Your app only validates JWTs
 via JWKS, so you can swap Launch Kit for Keycloak, Auth0 or Authentik by
 changing three env vars.
 
@@ -160,6 +161,7 @@ All environment variables are documented in [.env.example](.env.example). Key se
 | `SMTP_ENCRYPTION_KEY` | — | Required unless `DEV_MODE=1`. Encrypts stored tenant SMTP passwords; losing it makes them unreadable ([details](docs/deployment.md#smtp_encryption_key)) |
 | `SMTP_ENCRYPTION_KEY_PREVIOUS` | — | Only during a key rotation: the old `SMTP_ENCRYPTION_KEY`; stored SMTP passwords are re-encrypted at startup ([details](docs/deployment.md#rotating-smtp_encryption_key)) |
 | `KEY_ENCRYPTION_KEY` | — | Required unless `DEV_MODE=1`, at least 32 characters. Encrypts the RSA signing keys at rest; losing it makes them unreadable ([details](docs/deployment.md#key_encryption_key)) |
+| `TWO_FACTOR_ENABLED` | — | `1` or `true` lets users add an authenticator app (TOTP) to their sign-in; unset = off ([details](docs/deployment.md#two-factor-sign-in)) |
 | `GOOGLE_OAUTH_CLIENT_ID` | — | Enables Login with Google (unset = feature off). Apps that demand re-authentication need "Session age claims" enabled for the Google client (see docs/api.md) |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | — | Google OAuth client secret |
 | `TRUSTED_PROXIES` | `172.16.0.0/12` (compose) | Proxy IPs/CIDRs whose `X-Forwarded-For` the rate limiter trusts ([details](docs/deployment.md#trusted_proxies)) |

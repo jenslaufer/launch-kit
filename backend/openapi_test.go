@@ -41,6 +41,7 @@ var routeTable = map[string][]string{
 	"/t/{slug}/auth/forgot-password":                  {"GET", "POST"},
 	"/t/{slug}/auth/reset-password/{token}":           {"GET", "POST"},
 	"/t/{slug}/auth/verify-email/{token}":             {"GET", "POST"},
+	"/t/{slug}/auth/two-factor":                       {"GET", "POST"},
 	"/t/{slug}/auth/admin/branding":                   {"GET", "PUT"},
 	"/t/{slug}/auth/admin/branding/logo":              {"PUT", "DELETE"},
 	"/t/{slug}/auth/admin/branding/parse-theme":       {"POST"},

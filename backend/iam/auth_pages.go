@@ -23,7 +23,7 @@ var templatesFS embed.FS
 // "layout" renders into; "t" looks up the language's texts. Parsed once at
 // startup; a broken template panics here rather than per request.
 var authPages = func() map[string]map[string]*template.Template {
-	pages := []string{"login", "message", "password_form", "forgot_password", "logout_confirm", "unsubscribe", "confirm_form", "signup"}
+	pages := []string{"login", "message", "password_form", "forgot_password", "logout_confirm", "unsubscribe", "confirm_form", "signup", "two_factor_login", "two_factor"}
 	all := map[string]map[string]*template.Template{}
 	for _, lang := range []string{"de", "en"} {
 		m := make(map[string]*template.Template, len(pages))
@@ -115,6 +115,36 @@ type logoutConfirmData struct {
 	Action string
 	Fields []hiddenField
 	CSRF   string
+	// TwoFactorURL links the TOTP enrollment page; set only while
+	// TWO_FACTOR_ENABLED is on (#33).
+	TwoFactorURL string
+}
+
+// twoFactorLoginData drives templates/two_factor_login.html, the code step
+// of the hosted login (#33). Fields carry the OIDC params like the login form.
+type twoFactorLoginData struct {
+	Title      string
+	Heading    string
+	ClientName string
+	Error      string
+	Fields     []hiddenField
+	CSRF       string
+}
+
+// twoFactorPageData drives templates/two_factor.html, the enrollment page.
+// Mode "setup" shows the QR code and the secret, "codes" the recovery codes
+// once after enabling, "active" the turn-off form. QR is SVG built by qrSVG
+// from numbers only.
+type twoFactorPageData struct {
+	Title         string
+	Heading       string
+	Intro         string
+	Error         string
+	Mode          string
+	QR            template.HTML
+	Secret        string
+	RecoveryCodes []string
+	CSRF          string
 }
 
 // unsubscribeData drives templates/unsubscribe.html, the confirm step of the
@@ -145,6 +175,8 @@ func (logoutConfirmData) page() string  { return "logout_confirm" }
 func (unsubscribeData) page() string    { return "unsubscribe" }
 func (ConfirmForm) page() string        { return "confirm_form" }
 func (signupPageData) page() string     { return "signup" }
+func (twoFactorLoginData) page() string { return "two_factor_login" }
+func (twoFactorPageData) page() string  { return "two_factor" }
 
 func (d loginPageData) pageTitle() string      { return d.Title }
 func (d messagePageData) pageTitle() string    { return d.Title }
@@ -154,6 +186,8 @@ func (d logoutConfirmData) pageTitle() string  { return d.Title }
 func (d unsubscribeData) pageTitle() string    { return d.Title }
 func (d ConfirmForm) pageTitle() string        { return d.Heading }
 func (d signupPageData) pageTitle() string     { return d.Title }
+func (d twoFactorLoginData) pageTitle() string { return d.Title }
+func (d twoFactorPageData) pageTitle() string  { return d.Title }
 
 // layoutData wraps a page: the layout reads Title and Brand, the page's own
 // template keeps the page data as its dot.

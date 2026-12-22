@@ -39,6 +39,7 @@ See [.env.example](../.env.example) for all supported variables with description
 | `SMTP_RATE_MS` | `100` | Delay between emails (ms) |
 | `SMTP_ENCRYPTION_KEY` | — | **REQUIRED** (unless `DEV_MODE=1`). Hex-encoded 32-byte key (`openssl rand -hex 32`) that encrypts stored tenant SMTP passwords and seals secrets in migration exports — see [below](#smtp_encryption_key) |
 | `KEY_ENCRYPTION_KEY` | — | **REQUIRED** (unless `DEV_MODE=1`), at least 32 characters (`openssl rand -hex 32`). Encrypts the RSA signing keys at rest — see [below](#key_encryption_key) |
+| `TWO_FACTOR_ENABLED` | — | `1` or `true` lets users add an authenticator app (TOTP) to their sign-in; unset = off — see [below](#two-factor-sign-in) |
 | `S3_BUCKET` | — | Bucket for campaign email attachments (empty = disabled) |
 | `S3_REGION` | `eu-central-1` | Bucket region |
 | `S3_ENDPOINT` | — | Custom endpoint for MinIO/R2/S3-compatible storage (empty = AWS) |
@@ -190,6 +191,56 @@ the keys stay in use. Delete those backups (or rotate every tenant's key) for
 the protection to cover them. Rollback to a version before this change needs
 the pre-upgrade backup: older images cannot read encrypted keys and do not
 start.
+
+### Two-factor sign-in
+
+`TWO_FACTOR_ENABLED=1` (or `true`) lets every user of every tenant add an
+authenticator app (TOTP, RFC 6238). Unset, nothing changes: no code step, the
+page `/t/<slug>/auth/two-factor` answers 404, and enrolled users sign in with
+the password only. Their stored secrets stay, so turning the switch on again
+restores their second factor. `0` and `false` also mean off; any other value
+refuses the start. The switch needs `KEY_ENCRYPTION_KEY` (also with
+`DEV_MODE=1`): it seals each secret with AES-256-GCM.
+
+How it works for users:
+
+- A signed-in user opens `/t/<slug>/auth/two-factor` (linked from the sign-out
+  page), scans the QR code or types the secret, and confirms with one code.
+  The page then shows 10 single-use recovery codes, once.
+- The hosted login asks for a code after the password. A recovery code works
+  in place of a code. 5 wrong codes discard the sign-in; more than 10 wrong
+  codes per account in 60 minutes block code entry for 15 minutes. Each failure
+  is audited as `login_failed` with detail `2fa=...`.
+- Turning TOTP off needs a current code or a recovery code.
+- Password reset does not skip the code. Login with Google does: Google signs
+  the user in.
+- ID tokens carry `amr`: `["pwd","otp"]`, `["pwd"]` or `["fed"]`.
+- `mode=migration` exports carry the secret sealed; `mode=seed` drops it.
+
+**Staged rollout.** The JSON endpoint `POST /t/<slug>/auth/login` answers
+`401 mfa_required` for a user with TOTP. The admin UI and
+`tools/launch-kit-admin.mjs` sign in through that endpoint, so **an admin who
+turns on TOTP can no longer use either**. Keep TOTP off for platform and tenant
+admins until scoped service tokens exist. Roll out in this order:
+
+1. Back up the database (`deploy/backup.sh`).
+2. Set `TWO_FACTOR_ENABLED=1` and restart `launch-kit`. The log shows
+   `Two-factor sign-in enabled (TWO_FACTOR_ENABLED)`.
+3. Enroll one test user, sign out, sign in with password and code.
+4. Tell the users of the tenants. Apps that read `amr` can now demand `otp`.
+
+**Break-glass.** A user who lost both the authenticator and the recovery codes
+gets the second factor removed on the server:
+
+```sh
+docker compose -f docker-compose.prod.yml exec launch-kit \
+  /app/launch-kit two-factor-reset --tenant <slug> --email <address>
+```
+
+It removes the secret and the recovery codes, writes audit `two_factor_reset`
+with actor `break-glass`, and prints one success line. Exit 1: unknown tenant
+or user, or no second factor to remove. Check the person's identity first;
+this command bypasses the second factor.
 
 ### S3 email attachments
 

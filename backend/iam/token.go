@@ -80,6 +80,19 @@ var ErrIDTokenAsBearer = errors.New("id token is no access token")
 // CreateIDToken mints an ID token. authTime is the Unix time the user signed
 // in (OIDC auth_time); 0 (a token issued before #352) omits the claim.
 func (ts *TokenService) CreateIDToken(user *User, audience, nonce string, tenantID string, authTime int64) (string, error) {
+	return ts.CreateIDTokenAMR(user, audience, nonce, tenantID, authTime, nil)
+}
+
+// Authentication method references (RFC 8176) of a sign-in, the ID token's
+// amr claim (#33).
+var (
+	amrTOTP      = []string{"pwd", "otp"}
+	amrFederated = []string{"fed"}
+)
+
+// CreateIDTokenAMR is CreateIDToken with the amr claim: how the user signed
+// in, e.g. ["pwd"], ["pwd","otp"] or ["fed"]. Empty omits the claim.
+func (ts *TokenService) CreateIDTokenAMR(user *User, audience, nonce string, tenantID string, authTime int64, amr []string) (string, error) {
 	now := time.Now().UTC()
 	claims := jwt.MapClaims{
 		"sub":   user.ID,
@@ -100,6 +113,9 @@ func (ts *TokenService) CreateIDToken(user *User, audience, nonce string, tenant
 	}
 	if authTime > 0 {
 		claims["auth_time"] = authTime
+	}
+	if len(amr) > 0 {
+		claims["amr"] = amr
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)

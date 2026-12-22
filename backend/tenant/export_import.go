@@ -90,6 +90,9 @@ type UserConfig struct {
 	Role         string `json:"role"`
 	// EmailVerified is nil in exports from before #430; see emailVerified.
 	EmailVerified *bool `json:"email_verified,omitempty"`
+	// TwoFactor is the user's active TOTP (#33) as sealed JSON of an
+	// iam.TwoFactorExport. Only a migration export carries it.
+	TwoFactor string `json:"two_factor,omitempty"`
 }
 
 // emailVerified is the imported user's users.email_verified. Exports from
@@ -284,6 +287,9 @@ func ImportTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marke
 				}
 			}
 			if err := scopedIAM.SetEmailVerified(u.Email, u.emailVerified()); err != nil {
+				return nil, err
+			}
+			if err := importTwoFactor(scopedIAM, u); err != nil {
 				return nil, err
 			}
 		}
@@ -1018,13 +1024,23 @@ func (h *ExportImportHandler) handleExport(w http.ResponseWriter, r *http.Reques
 					iam.WriteError(w, http.StatusInternalServerError, "server_error", "seal password hash")
 					return
 				}
-				exportUsers = append(exportUsers, map[string]interface{}{
+				entry := map[string]interface{}{
 					"email":          u.Email,
 					"name":           u.Name,
 					"role":           u.Role,
 					"password_hash":  sealedHash,
 					"email_verified": u.EmailVerified,
-				})
+				}
+				sealedTOTP, err := exportTwoFactor(scopedIAM, u.ID)
+				if err != nil {
+					log.Printf("[tenant.export] two-factor tenant=%q: %v", tenantID, err)
+					iam.WriteError(w, http.StatusInternalServerError, "server_error", "seal two-factor secret")
+					return
+				}
+				if sealedTOTP != "" {
+					entry["two_factor"] = sealedTOTP
+				}
+				exportUsers = append(exportUsers, entry)
 				if u.Role == "admin" {
 					if _, ok := export["admin"]; !ok {
 						export["admin"] = map[string]string{"email": u.Email}
@@ -1319,4 +1335,45 @@ func (h *ExportImportHandler) handleTenantByID(w http.ResponseWriter, r *http.Re
 	default:
 		iam.MethodNotAllowed(w)
 	}
+}
+
+// exportTwoFactor returns the user's active TOTP sealed for a migration
+// export, "" when the user has none (#33).
+func exportTwoFactor(store *iam.Store, userID string) (string, error) {
+	tf, err := store.ExportTwoFactor(userID)
+	if err != nil || tf == nil {
+		return "", err
+	}
+	if encryptionKey == nil {
+		return "", errors.New("no export key: the TOTP secret is never exported in plaintext")
+	}
+	b, err := json.Marshal(tf)
+	if err != nil {
+		return "", err
+	}
+	return sealExportSecret(string(b))
+}
+
+// importTwoFactor restores the TOTP a migration export carries for u, sealed
+// under this instance's KEY_ENCRYPTION_KEY.
+func importTwoFactor(store *iam.Store, u UserConfig) error {
+	if u.TwoFactor == "" {
+		return nil
+	}
+	plain, err := unsealExportSecret(u.TwoFactor)
+	if err != nil {
+		return fmt.Errorf("unseal two-factor secret for %s: %w", u.Email, err)
+	}
+	var tf iam.TwoFactorExport
+	if err := json.Unmarshal([]byte(plain), &tf); err != nil {
+		return fmt.Errorf("two-factor secret for %s: %w", u.Email, err)
+	}
+	user, err := store.GetUserByEmail(u.Email)
+	if err != nil {
+		return err
+	}
+	if err := store.ImportTwoFactor(user.ID, tf); err != nil {
+		return fmt.Errorf("two-factor secret for %s: %w", u.Email, err)
+	}
+	return nil
 }
