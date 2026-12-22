@@ -45,7 +45,7 @@
         "email": "boss@acme.com",
         "name": "Boss",
         "role": "admin",
-        "password": "boss1234"
+        "password": "boss1234-demo"
       }
     ]
   }

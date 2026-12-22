@@ -403,8 +403,12 @@ func (h *Handler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if _, _, err := store.GetSignupToken(token); err != nil {
+	if _, _, err := store.GetSignupToken(token); errors.Is(err, errSignupToken) {
 		invalid()
+		return
+	} else if err != nil {
+		log.Printf("[iam.signup] token lookup tenant=%q: %v", store.TenantID(), err)
+		authCtxFor(r).message(w, http.StatusInternalServerError, "signup.failed", "try_again_moment")
 		return
 	}
 	// The form posts back to the mail link, so r.URL keeps the authorize query.

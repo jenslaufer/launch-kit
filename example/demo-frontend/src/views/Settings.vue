@@ -55,7 +55,7 @@ const apiError = ref('')
 function validate() {
   const e = {}
   if (!current.value) e.current = 'Current password is required'
-  if (newPw.value.length < 8) e.newPw = 'Password must be at least 8 characters'
+  if (newPw.value.length < 8) e.newPw = 'Password must be at least 8 characters (admins: 12)'
   if (newPw.value !== confirm.value) e.confirm = 'Passwords do not match'
   errors.value = e
   return Object.keys(e).length === 0

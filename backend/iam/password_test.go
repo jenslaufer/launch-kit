@@ -289,8 +289,7 @@ func TestNoRequestWhileSwitchedOff(t *testing.T) {
 	}
 }
 
-// An invalid link or a wrong current password must not trigger a request:
-// nobody without a valid credential makes the server call out.
+// An invalid link or a wrong current password must not trigger a request.
 func TestNoBreachRequestWithoutCredential(t *testing.T) {
 	env, _ := newRecoveryEnv(t)
 	seen := fakeRange(t, env.h.Store)

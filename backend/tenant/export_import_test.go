@@ -1683,7 +1683,7 @@ type BatchImportResult struct {
 }
 
 // doBatchImport calls POST /admin/tenants/import-batch with a Bearer token.
-func doBatchImport(t *testing.T, env *exportEnv, payload []TenantExport, token string) *http.Response {
+func doBatchImport(t *testing.T, env *exportEnv, payload any, token string) *http.Response {
 	t.Helper()
 	b, _ := json.Marshal(payload)
 	req, _ := http.NewRequest(http.MethodPost,

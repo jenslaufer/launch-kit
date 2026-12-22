@@ -115,3 +115,26 @@ func TestImportAdminMinimum(t *testing.T) {
 		}
 	}
 }
+
+// A batch names the refused password to the caller only: the log must not tie
+// an email address to a breached password.
+func TestBatchImportPasswordError(t *testing.T) {
+	env := newExportEnv(t)
+	tok := seedGlobalAdmin(t, env)
+	useRange(t, &rangeTransport{breached: "geleaktes-Passwort"})
+	env.iamStore.EnableBreachCheck()
+	var buf bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(old)
+
+	resp := doBatchImport(t, env, []map[string]interface{}{importUsers("batch-leak", "geleaktes-Passwort")}, tok)
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(body), "u0@example.com: password appears in a known data breach") {
+		t.Errorf("body = %s", body)
+	}
+	if out := buf.String(); !strings.Contains(out, "batch-leak") || strings.Contains(out, "u0@example.com") {
+		t.Errorf("log = %q, want the slug without the email", out)
+	}
+}

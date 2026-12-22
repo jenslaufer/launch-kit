@@ -398,7 +398,8 @@ A new password has 8 to 72 bytes, for users with role `admin` at least 12.
 The rules apply wherever a password is set: sign-up, invite, reset, change,
 and plaintext passwords in a tenant import. Stored passwords keep working
 until they are changed. `ADMIN_PASSWORD` under 12 characters logs a warning at
-the start; the start goes on.
+the start; the start goes on. A new tenant in `TENANT_CONFIG` whose passwords
+break the length rules refuses the start; tenants that exist already are skipped.
 
 `PASSWORD_BREACH_CHECK=1` (or `true`) also refuses passwords from known data
 breaches. Unset, `0` and `false` mean off; any other value refuses the start.

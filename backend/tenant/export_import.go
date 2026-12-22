@@ -1000,8 +1000,14 @@ func (h *ExportImportHandler) ImportBatch(w http.ResponseWriter, r *http.Request
 
 		result, err := ImportTenantConfig(h.tenantStore, h.iamStore, h.mktStore, cfg)
 		if err != nil {
-			log.Printf("[tenant.import_batch] slug=%q: %q", cfg.Slug, err)
 			entry.Error = "import failed"
+			if isPasswordError(err) {
+				// The caller learns whose password was refused, the log does not.
+				entry.Error = err.Error()
+				log.Printf("[tenant.import_batch] slug=%q: password refused", cfg.Slug)
+			} else {
+				log.Printf("[tenant.import_batch] slug=%q: %q", cfg.Slug, err)
+			}
 			results = append(results, entry)
 			continue
 		}
