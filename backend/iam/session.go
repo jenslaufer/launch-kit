@@ -78,20 +78,38 @@ func hashSessionID(id string) string {
 // only the cookie holds. The TTL is absolute. Expired rows of every tenant are
 // purged on the way, so the table stays bounded without a sweeper.
 func (s *Store) CreateSession(userID string, authTime int64, ttl time.Duration) (string, error) {
+	return s.CreateSessionAMR(userID, authTime, ttl, nil)
+}
+
+// CreateSessionAMR is CreateSession for a sign-in by the methods amr (RFC
+// 8176, e.g. ["pwd","otp"], ["fed"]); codes and refresh tokens of the session
+// report them in the ID token. nil or ["pwd"] stores nothing: a session
+// without a stored value is a password sign-in.
+func (s *Store) CreateSessionAMR(userID string, authTime int64, ttl time.Duration, amr []string) (string, error) {
 	now := timeNow().UTC()
 	if _, err := s.db.Exec("DELETE FROM sessions WHERE expires_at <= ?", now); err != nil {
 		// Housekeeping only; the next sign-in retries.
 		log.Printf("[iam.session] purge expired failed tenant=%q: %v", s.tenantID, err)
 	}
 	id := randomToken()
-	_, err := s.db.Exec(
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(
 		"INSERT INTO sessions (id_hash, tenant_id, user_id, auth_time, expires_at) VALUES (?, ?, ?, ?, ?)",
 		hashSessionID(id), s.tenantID, userID, authTime, now.Add(ttl),
 	)
 	if err != nil {
 		return "", err
 	}
-	return id, nil
+	if v := strings.Join(amr, " "); v != "" && v != "pwd" {
+		if _, err := tx.Exec("INSERT INTO session_amr (session_id, amr) VALUES (?, ?)", hashSessionID(id), v); err != nil {
+			return "", err
+		}
+	}
+	return id, tx.Commit()
 }
 
 // GetSession resolves a cookie value within this store's tenant. The user must
@@ -229,7 +247,7 @@ func setCookie(w http.ResponseWriter, name, value, path string, maxAge int) {
 // and sets lk_session. It returns the new session's ID, "" on failure; the
 // caller must then fail the sign-in, since tokens without a session would
 // outlive every logout (#353).
-func startSession(w http.ResponseWriter, r *http.Request, store *Store, slug, userID string, authTime int64, ttl time.Duration) string {
+func startSession(w http.ResponseWriter, r *http.Request, store *Store, slug, userID string, authTime int64, ttl time.Duration, amr []string) string {
 	if ttl <= 0 {
 		ttl = DefaultSessionTTL
 	}
@@ -238,7 +256,7 @@ func startSession(w http.ResponseWriter, r *http.Request, store *Store, slug, us
 			log.Printf("[iam.session] delete presented session failed tenant=%q: %v", store.TenantID(), err)
 		}
 	}
-	id, err := store.CreateSession(userID, authTime, ttl)
+	id, err := store.CreateSessionAMR(userID, authTime, ttl, amr)
 	if err != nil {
 		log.Printf("[iam.session] create failed tenant=%q user=%q: %v", store.TenantID(), userID, err)
 		// Never leave a previous user's session in this browser.

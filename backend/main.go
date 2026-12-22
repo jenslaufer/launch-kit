@@ -37,15 +37,15 @@ import (
 // Credential forms (login, register, authorize) and email-link flows
 // (activate, unsubscribe, reset-password) submit from contexts without a
 // prior matching CSRF cookie — the OIDC /authorize endpoint in particular
-// renders a plain HTML form with no hidden token field. /authorize and
-// /logout check their own double-submit form token instead. Cross-origin lead
+// renders a plain HTML form with no hidden token field. /authorize, /logout
+// and /two-factor check their own double-submit form token instead. Cross-origin lead
 // capture and the public lead confirm are exempt because their pages are on
 // a different domain. /revoke authenticates the client like /token (RFC 7009:
 // HTTP Basic or client_id), never by cookie (#477).
 var csrfExemptPaths = []string{
 	"/login", "/register", "/token", "/revoke", "/authorize", "/logout",
 	"/forgot-password", "/reset-password/", "/verify-email/",
-	"/activate/", "/unsubscribe/", "/confirm/",
+	"/activate/", "/unsubscribe/", "/confirm/", "/two-factor",
 	"/public/lead-capture", publicConfirmPath,
 }
 
@@ -73,6 +73,12 @@ func warnIfProxyMisconfigured(issuer, trustedProxies string) {
 }
 
 func main() {
+	// Break-glass: `/app/launch-kit two-factor-reset --tenant <slug> --email
+	// <address>` (#33). Without a subcommand the server starts as before.
+	if len(os.Args) > 1 && os.Args[1] == "two-factor-reset" {
+		os.Exit(runTwoFactorReset(os.Args[2:], os.Stdout, os.Stderr))
+	}
+
 	port := envOr("PORT", "8080")
 	issuer := envOr("ISSUER_URL", "http://localhost:8080")
 	corsOrigins := envOr("CORS_ORIGINS", "")
@@ -107,6 +113,13 @@ func main() {
 		log.Fatalf("startup config: %v", err)
 	}
 	sessionTTL, err := ssoSessionTTL()
+	if err != nil {
+		log.Fatalf("startup config: %v", err)
+	}
+	twoFactor, err := twoFactorEnabled()
+	if err == nil {
+		err = checkTwoFactorConfig(twoFactor, keyEncryptionKey)
+	}
 	if err != nil {
 		log.Fatalf("startup config: %v", err)
 	}
@@ -362,6 +375,10 @@ func main() {
 	// the Authorize form hides the button and the start/callback routes 404.
 	googleClientID := os.Getenv("GOOGLE_OAUTH_CLIENT_ID")
 	iamHandler.GoogleLoginEnabled = googleClientID != ""
+	iamHandler.TwoFactorEnabled = twoFactor
+	if twoFactor {
+		log.Println("Two-factor sign-in enabled (TWO_FACTOR_ENABLED)")
+	}
 	federationHandler := newFederationHandler(googleClientID, os.Getenv("GOOGLE_OAUTH_CLIENT_SECRET"), issuer, iamStore, tenantStore, auditLog, sessionTTL)
 	if federationHandler != nil {
 		log.Println("Google login enabled (GOOGLE_OAUTH_CLIENT_ID set)")
@@ -410,6 +427,7 @@ func main() {
 	authMux.HandleFunc("/forgot-password", iamHandler.ForgotPassword)
 	authMux.HandleFunc("/reset-password/", iamHandler.ResetPassword)
 	authMux.HandleFunc("/verify-email/", iamHandler.VerifyEmail)
+	authMux.HandleFunc("/two-factor", iamHandler.TwoFactor)
 	brandingHandler := &tenant.BrandingHandler{Store: tenantStore, IAMStore: iamStore, Registry: registry, PlatformTenantID: defaultTenantID, AuditLog: auditLog}
 	authMux.Handle("/admin/branding", brandingHandler)
 	authMux.Handle("/admin/branding/", brandingHandler)
@@ -746,6 +764,30 @@ func newFederationHandler(clientID, clientSecret, issuer string, iamStore *iam.S
 	}
 }
 
+// twoFactorEnabled reads the instance switch TWO_FACTOR_ENABLED (#33): "1"
+// or "true" turn TOTP sign-in on, unset, "0" or "false" leave it off. Any
+// other value is an error, so main refuses to start rather than guess.
+func twoFactorEnabled() (bool, error) {
+	switch v := strings.ToLower(os.Getenv("TWO_FACTOR_ENABLED")); v {
+	case "", "0", "false":
+		return false, nil
+	case "1", "true":
+		return true, nil
+	default:
+		return false, fmt.Errorf("TWO_FACTOR_ENABLED=%q: expected 1, true, 0 or false", v)
+	}
+}
+
+// checkTwoFactorConfig refuses TOTP without KEY_ENCRYPTION_KEY: the secrets
+// are sealed with it and never stored in plaintext. Only DEV_MODE runs
+// without that key.
+func checkTwoFactorConfig(enabled bool, keyEncryptionKey string) error {
+	if enabled && keyEncryptionKey == "" {
+		return errors.New("TWO_FACTOR_ENABLED needs KEY_ENCRYPTION_KEY to seal the TOTP secrets")
+	}
+	return nil
+}
+
 // ssoSessionTTL reads SSO_SESSION_TTL, the absolute lifetime of the SSO
 // session (#352). Unset gives 12h; anything but a positive Go duration is an
 // error, so main refuses to start rather than run on a default.
@@ -787,9 +829,10 @@ func tenantExistsFunc(store *tenant.Store) func(string) bool {
 }
 
 // authRateLimits returns the per-minute limits for the auth endpoints
-// (configurable via env). The hosted login form (POST /authorize) and the
-// password change (POST /password) check passwords like /login, so they use
-// the /login rate (per account /login and /authorize share one bucket, see
+// (configurable via env). The hosted login form (POST /authorize, also its
+// TOTP code step), the password change (POST /password) and the TOTP
+// enrollment form (POST /two-factor) check credentials like /login, so they
+// use the /login rate (per account /login and /authorize share one bucket, see
 // RateLimiter.accountPath; /password keeps its own). /revoke checks client
 // secrets like /token, so it uses the /token rate (own bucket). An invalid
 // value is an error: main refuses to start rather than run on a default.
@@ -800,7 +843,7 @@ func authRateLimits() (map[string]float64, error) {
 		fallback float64
 		paths    []string
 	}{
-		{"RATE_LIMIT_LOGIN", 10, []string{"/login", "/authorize", "/password"}},
+		{"RATE_LIMIT_LOGIN", 10, []string{"/login", "/authorize", "/password", "/two-factor"}},
 		{"RATE_LIMIT_REGISTER", 5, []string{"/register"}},
 		{"RATE_LIMIT_FORGOT_PASSWORD", 3, []string{"/forgot-password"}},
 		{"RATE_LIMIT_TOKEN", 20, []string{"/token", ssoAuthorizePath, "/logout", "/revoke"}},
@@ -916,6 +959,19 @@ func execMigrations(db *sql.DB, stmts []string) error {
 }
 
 func openDB(dbPath string) (*sql.DB, error) {
+	db, err := openSQLite(dbPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := migrate(db); err != nil {
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	return db, nil
+}
+
+// openSQLite opens the database with the connection pragmas, without
+// migrating it.
+func openSQLite(dbPath string) (*sql.DB, error) {
 	// Foreign keys and busy_timeout MUST be set in the DSN, not via db.Exec:
 	// db.Exec("PRAGMA foreign_keys=ON") only applies to a single pooled
 	// connection, so ON DELETE CASCADE silently fails to fire on the other
@@ -936,10 +992,6 @@ func openDB(dbPath string) (*sql.DB, error) {
 	// any connection is sufficient (unlike the per-connection pragmas above).
 	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
 		return nil, fmt.Errorf("pragma journal_mode=WAL: %w", err)
-	}
-
-	if err := migrate(db); err != nil {
-		return nil, fmt.Errorf("migrate: %w", err)
 	}
 	return db, nil
 }
@@ -1349,6 +1401,10 @@ func migrate(db *sql.DB) error {
 	}
 
 	if err := marketing.BackfillCampaignMailLinks(db); err != nil {
+		return err
+	}
+
+	if err := iam.EnsureTwoFactorSchema(db); err != nil {
 		return err
 	}
 

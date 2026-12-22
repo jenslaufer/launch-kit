@@ -169,6 +169,9 @@ func (h *Handler) confirmLogout(w http.ResponseWriter, r *http.Request, store *S
 	if u, err := store.GetUserByID(sess.UserID); err == nil {
 		page.Email = u.Email
 	}
+	if h.TwoFactorEnabled {
+		page.TwoFactorURL = h.tenantAuthBase(r) + "/two-factor"
+	}
 	status := http.StatusOK
 	if r.Method == http.MethodPost && r.PostForm.Has(loginCSRFField) {
 		status = http.StatusForbidden

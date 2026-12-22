@@ -542,7 +542,8 @@ func (h *FederationHandler) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Same host, so the fixed callback may set the tenant-scoped session cookie.
-	sid := startSession(w, r, store, st.Slug, user.ID, authTime, h.SessionTTL)
+	// Google authenticated the person: no TOTP step (#33), amr "fed".
+	sid := startSession(w, r, store, st.Slug, user.ID, authTime, h.SessionTTL, amrFederated)
 	if sid == "" {
 		WriteError(w, http.StatusInternalServerError, "server_error", "failed to start session")
 		return

@@ -47,6 +47,10 @@ type Handler struct {
 	// SessionTTL is the absolute lifetime of the SSO session a sign-in
 	// starts (#352). 0 = DefaultSessionTTL.
 	SessionTTL time.Duration
+	// TwoFactorEnabled is the instance switch TWO_FACTOR_ENABLED (#33). Off,
+	// every sign-in is password only, also for users who enrolled, and the
+	// enrollment page answers 404.
+	TwoFactorEnabled bool
 }
 
 // revokeRefreshTokenFn indirects (*Store).RevokeRefreshToken so that
@@ -279,6 +283,31 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	mfa, err := h.needsSecondFactor(store, user.ID)
+	if err != nil {
+		log.Printf("[iam.login] two-factor lookup tenant=%s: %v", store.TenantID(), err)
+		WriteError(w, http.StatusInternalServerError, "server_error", "two-factor lookup failed")
+		return
+	}
+	if mfa {
+		// A password alone does not sign this user in; the hosted login asks
+		// for the code (#33).
+		if h.AuditLog != nil {
+			h.AuditLog.Record(audit.Entry{
+				TenantID: tenantctx.FromContext(r.Context()),
+				Actor:    user.Email,
+				ActorID:  user.ID,
+				Action:   audit.ActionLoginFailed,
+				Target:   user.Email,
+				TargetID: user.ID,
+				Result:   audit.ResultFailure,
+				Detail:   "2fa=mfa_required",
+			})
+		}
+		WriteError(w, http.StatusUnauthorized, "mfa_required", "this account signs in with a second factor; use the hosted login")
+		return
+	}
+
 	ts, err := h.tenantTokens(r)
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "server_error", "failed to load tenant keys")
@@ -297,7 +326,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	authTime := time.Now().Unix()
-	idToken, err := ts.CreateIDToken(user, audience, "", tenantID, authTime)
+	idToken, err := ts.CreateIDTokenAMR(user, audience, "", tenantID, authTime, amrPassword)
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "server_error", "failed to create id token")
 		return
@@ -439,10 +468,6 @@ func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request, c authCtx, q
 		googleURL = h.tenantAuthBase(r) + "/google/start?" + passthrough.Encode()
 	}
 
-	fields := make([]hiddenField, 0, len(authorizeParams))
-	for _, k := range authorizeParams {
-		fields = append(fields, hiddenField{k, q.Get(k)})
-	}
 	return loginPageData{
 		Title:      c.t.get("sign_in"),
 		Heading:    c.t.get("sign_in"),
@@ -450,7 +475,7 @@ func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request, c authCtx, q
 		GoogleURL:  googleURL,
 		ForgotURL:  withAuthorizeQuery(h.tenantAuthBase(r)+"/forgot-password", q),
 		SignupURL:  h.signupURL(r, q),
-		Fields:     fields,
+		Fields:     authorizeFields(q),
 		CSRF:       loginCSRFToken(w, r, tenantctx.SlugFromContext(r.Context())),
 	}
 }
@@ -558,14 +583,29 @@ func (h *Handler) AuthorizePOST(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The code form of a pending sign-in (#33) posts here too.
+	if h.TwoFactorEnabled && r.PostFormValue("step") == "two_factor" {
+		h.secondFactor(w, r, store)
+		return
+	}
+
 	user, err := store.AuthenticateUser(email, password)
 	if err != nil {
 		h.rejectPassword(w, r, store, email)
 		return
 	}
+	mfa, err := h.needsSecondFactor(store, user.ID)
+	if err != nil {
+		h.twoFactorFailed(w, r, store, err)
+		return
+	}
+	if mfa {
+		h.startSecondFactor(w, r, store, user)
+		return
+	}
 
 	authTime := time.Now().Unix()
-	sid := startSession(w, r, store, tenantctx.SlugFromContext(r.Context()), user.ID, authTime, h.SessionTTL)
+	sid := startSession(w, r, store, tenantctx.SlugFromContext(r.Context()), user.ID, authTime, h.SessionTTL, amrPassword)
 	if sid == "" {
 		authCtxFor(r).message(w, http.StatusInternalServerError, "login.failed", "try_again_moment")
 		return
@@ -573,6 +613,18 @@ func (h *Handler) AuthorizePOST(w http.ResponseWriter, r *http.Request) {
 	if redirectWithCode(w, r, store, r.Form, user.ID, authTime, sid) {
 		h.auditSignIn(store, user.ID, user.Email, "")
 	}
+}
+
+// sessionAMR looks up how the sign-in behind a code or refresh token was
+// made, for the ID token's amr. A store failure answers 500.
+func sessionAMR(w http.ResponseWriter, store *Store, sessionID string) ([]string, bool) {
+	amr, err := store.SessionAMR(sessionID)
+	if err != nil {
+		log.Printf("[iam.token] session amr tenant=%q: %v", store.TenantID(), err)
+		WriteError(w, http.StatusInternalServerError, "server_error", "session lookup failed")
+		return nil, false
+	}
+	return amr, true
 }
 
 // rejectPassword audits a failed password sign-in like POST /login and shows
@@ -809,6 +861,11 @@ func (h *Handler) tokenAuthorizationCode(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	amr, ok := sessionAMR(w, store, ac.SessionID)
+	if !ok {
+		return
+	}
+
 	tenantID := tenantctx.FromContext(r.Context())
 	accessToken, err := ts.CreateAccessToken(user, ac.ClientID, tenantID)
 	if err != nil {
@@ -816,7 +873,7 @@ func (h *Handler) tokenAuthorizationCode(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	idToken, err := ts.CreateIDToken(user, ac.ClientID, ac.Nonce, tenantID, ac.AuthTime)
+	idToken, err := ts.CreateIDTokenAMR(user, ac.ClientID, ac.Nonce, tenantID, ac.AuthTime, amr)
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "server_error", "failed to create id token")
 		return
@@ -935,8 +992,13 @@ func (h *Handler) tokenRefreshToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// OIDC Core §12.2: a refreshed ID token keeps the original auth_time.
-	idToken, err := ts.CreateIDToken(user, audience, "", tenantID, rt.AuthTime)
+	amr, ok := sessionAMR(w, store, rt.SessionID)
+	if !ok {
+		return
+	}
+	// OIDC Core §12.2: a refreshed ID token keeps the original auth_time,
+	// and the methods of that sign-in.
+	idToken, err := ts.CreateIDTokenAMR(user, audience, "", tenantID, rt.AuthTime, amr)
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "server_error", "failed to create id token")
 		return
@@ -1034,7 +1096,7 @@ func (h *Handler) Discovery(w http.ResponseWriter, r *http.Request) {
 		IDTokenSigningAlgValuesSupported:  []string{"RS256"},
 		TokenEndpointAuthMethodsSupported: []string{"client_secret_post", "client_secret_basic", "none"},
 		CodeChallengeMethodsSupported:     []string{"S256"},
-		ClaimsSupported:                   []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "email", "email_verified", "name", "role", "tid"},
+		ClaimsSupported:                   []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "email", "email_verified", "name", "role", "tid", "amr"},
 	}
 	WriteJSON(w, http.StatusOK, doc)
 }

@@ -1,0 +1,33 @@
+{{define "content" -}}
+<div class="mb-8">
+<h1>{{.Heading}}</h1>
+{{if .Intro}}<p class="mt-2 text-muted break-words">{{.Intro}}</p>{{end}}
+</div>
+{{- if eq .Mode "codes"}}
+<ul class="grid grid-cols-2 gap-2 font-mono" aria-label="{{t "2fa.codes_label"}}">
+{{- range .RecoveryCodes}}
+<li class="select-all">{{.}}</li>
+{{- end}}
+</ul>
+{{- else}}
+<form method="POST" action="">
+{{if .Error}}<p class="error">{{.Error}}</p>{{end -}}
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
+{{- if eq .Mode "setup"}}
+<input type="hidden" name="action" value="enable">
+<div class="flex justify-center">{{.QR}}</div>
+<p class="text-sm text-muted">{{t "2fa.secret"}} <code id="two-factor-secret" class="font-mono break-all select-all text-text">{{.Secret}}</code></p>
+{{- else}}
+<input type="hidden" name="action" value="disable">
+{{- end}}
+<div>
+<label for="otp">{{t "2fa.code"}}</label>
+<input type="text" id="otp" name="otp" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false"{{if eq .Mode "setup"}} inputmode="numeric"{{end}}>
+{{- if eq .Mode "active"}}
+<p class="mt-2 text-sm text-muted">{{t "2fa.code_hint"}}</p>
+{{- end}}
+</div>
+<button type="submit" class="btn-primary">{{if eq .Mode "setup"}}{{t "2fa.enable"}}{{else}}{{t "2fa.disable"}}{{end}}</button>
+</form>
+{{- end}}
+{{- end}}

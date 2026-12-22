@@ -230,6 +230,12 @@ paths:
         Writes `login_success` / `login_failed` audit entries. Rate limit
         `RATE_LIMIT_LOGIN` (default 10/min) per IP and per account (shared
         with `POST /authorize`).
+
+        With `TWO_FACTOR_ENABLED` on, a user with TOTP gets 401
+        `mfa_required` after a correct password, and no tokens
+        (`login_failed`, detail `2fa=mfa_required`): such users sign in
+        through the hosted login. A wrong password still gives
+        `invalid_grant`. The ID token carries `amr: ["pwd"]`.
       security: []
       requestBody:
         required: true
@@ -255,10 +261,16 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '401':
-          description: Invalid credentials (`invalid_grant`).
+          description: |
+            Invalid credentials (`invalid_grant`), or `mfa_required`: the
+            password is correct but the user has TOTP on and
+            `TWO_FACTOR_ENABLED` is on.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+              examples:
+                invalidGrant: {value: {error: invalid_grant, error_description: invalid credentials}}
+                mfaRequired: {value: {error: mfa_required, error_description: this account signs in with a second factor; use the hosted login}}
         '413': {$ref: '#/components/responses/PayloadTooLarge'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '500':
@@ -288,7 +300,9 @@ paths:
         this tenant whose user still exists, the endpoint redirects straight
         to `redirect_uri` with `?code=...&state=...` and writes a
         `login_success` audit entry with detail `sso=session`. The session
-        mechanics are described in docs/api.md.
+        mechanics are described in docs/api.md. The ID token of such a code
+        carries the `amr` of the sign-in that started the session
+        (`["pwd","otp"]`, `["pwd"]` or `["fed"]`).
 
         | Parameter | Effect |
         |---|---|
@@ -384,6 +398,20 @@ paths:
 
         Rate limit `RATE_LIMIT_LOGIN` (default 10/min) per IP and per account
         (shared with `POST /login`).
+
+        **Code step** (only with `TWO_FACTOR_ENABLED` on). A correct password
+        of a user with TOTP creates no session and no code: it answers 200
+        with the code page and sets `lk_2fa`, a pending sign-in that lives 5
+        minutes on the server. The code page posts back here with
+        `step=two_factor`, `otp` (a 6-digit TOTP code or an unused recovery
+        code), `csrf_token` and the OIDC fields. A valid code starts the
+        session and redirects with the code (`login_success`, detail
+        `2fa=totp` or `2fa=recovery`; ID token `amr: ["pwd","otp"]`). A code
+        already used in its 30 s window is refused. Each wrong code writes
+        `login_failed` with detail `2fa=wrong_code`; the 5th discards the
+        pending sign-in. More than 10 wrong codes per account in 60 minutes
+        block code entry for 15 minutes (`2fa=blocked`). Without TOTP, the ID
+        token carries `amr: ["pwd"]`.
       security: []
       requestBody:
         required: true
@@ -391,10 +419,13 @@ paths:
           application/x-www-form-urlencoded:
             schema:
               type: object
-              required: [email, password, csrf_token, client_id, redirect_uri, response_type]
+              required: [csrf_token, client_id, redirect_uri, response_type]
+              description: '`email` and `password` for the password step; `step` and `otp` for the code step.'
               properties:
                 email: {type: string}
                 password: {type: string}
+                step: {type: string, enum: [two_factor], description: 'Code step of a pending sign-in (`lk_2fa` cookie).'}
+                otp: {type: string, description: '6-digit TOTP code or a recovery code (`xxxx-xxxx-xxxx-xxxx`; case, spaces and dashes ignored).'}
                 csrf_token: {type: string, description: 'Hidden field of the form; must match the lk_login_csrf cookie.'}
                 client_id: {type: string}
                 redirect_uri: {type: string}
@@ -407,6 +438,11 @@ paths:
                 prompt: {type: string}
                 max_age: {type: string}
       responses:
+        '200':
+          description: Code page of the second factor ("Zwei-Faktor-Anmeldung"); the password was correct and the user has TOTP on. Sets the `lk_2fa` cookie.
+          content:
+            text/html:
+              schema: {type: string}
         '302':
           description: Signed in; redirect to `redirect_uri?code=...&state=...`. A failed auth code insert redirects with `error=server_error&state=...` (logged).
           headers:
@@ -421,7 +457,9 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '401':
-          description: Login form again with "E-Mail oder Passwort ist falsch.", a "Passwort vergessen?" link, the email prefilled and the hidden OIDC fields kept.
+          description: |
+            Login form again with "E-Mail oder Passwort ist falsch.", a "Passwort vergessen?" link, the email prefilled and the hidden OIDC fields kept.
+            Code step: the code page again with "Der Code ist falsch oder schon benutzt."; after the 5th wrong code, or without a live pending sign-in, the login form with a request to sign in again.
           content:
             text/html:
               schema: {type: string}
@@ -436,7 +474,7 @@ paths:
             text/html:
               schema: {type: string}
         '429':
-          description: Browser message page "Zu viele Versuche. Bitte in einer Minute erneut versuchen.", JSON `too_many_requests` otherwise.
+          description: Browser message page "Zu viele Versuche. Bitte in einer Minute erneut versuchen.", JSON `too_many_requests` otherwise. Code step with code entry blocked (more than 10 wrong codes in 60 minutes) shows the code page with "Bitte versuche es in 15 Minuten erneut.", no `Retry-After`.
           headers:
             Retry-After: {$ref: '#/components/headers/RetryAfter'}
           content:
@@ -451,6 +489,108 @@ paths:
               schema: {type: string}
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+
+  /t/{slug}/auth/two-factor:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: twoFactorPage
+      tags: [auth]
+      summary: Hosted page to turn the TOTP second factor on or off
+      description: |
+        Only with `TWO_FACTOR_ENABLED` on; otherwise 404 for every method.
+        Needs the `lk_session` SSO cookie of this tenant. The sign-out page
+        links here.
+
+        Without TOTP, the page shows a QR code (inline SVG, no external
+        request) and the base32 secret of a pending enrollment. Reloading
+        keeps the same secret. TOTP stays off until `POST` with
+        `action=enable` and one valid code. With TOTP on, the page offers
+        turning it off. `Cache-Control: no-store`.
+      security: []
+      responses:
+        '200':
+          description: Setup page (QR code and secret) or turn-off form.
+          content:
+            text/html:
+              schema: {type: string}
+        '401':
+          description: Message page "Bitte zuerst anmelden"; no SSO session of this tenant.
+          content:
+            text/html:
+              schema: {type: string}
+        '404':
+          description: '`TWO_FACTOR_ENABLED` is off.'
+        '500':
+          description: Message page "Anmeldung fehlgeschlagen"; storage failed or `KEY_ENCRYPTION_KEY` is missing (logged).
+          content:
+            text/html:
+              schema: {type: string}
+    post:
+      operationId: twoFactorSubmit
+      tags: [auth]
+      summary: Turn the TOTP second factor on or off
+      description: |
+        Only with `TWO_FACTOR_ENABLED` on; otherwise 404. Needs the
+        `lk_session` SSO cookie and the hidden `csrf_token` matching
+        `lk_login_csrf`, like the hosted login form.
+
+        `action=enable` with a valid code turns TOTP on and shows 10
+        single-use recovery codes once; only their hashes are stored. Audit
+        `two_factor_enable`.
+
+        `action=disable` needs a current code or an unused recovery code; it
+        removes the secret and the recovery codes. Audit `two_factor_disable`
+        (failure with detail `2fa=wrong_code`). Wrong codes count against the
+        account like at sign-in: more than 10 in 60 minutes block code entry
+        for 15 minutes.
+
+        Rate limit `RATE_LIMIT_LOGIN` (default 10/min) per IP.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [action, otp, csrf_token]
+              properties:
+                action: {type: string, enum: [enable, disable]}
+                otp: {type: string, description: '6-digit TOTP code; for `disable` also a recovery code.'}
+                csrf_token: {type: string, description: 'Hidden field of the form; must match the lk_login_csrf cookie.'}
+      responses:
+        '200':
+          description: '`enable`: page with the 10 recovery codes. `disable`: message page "Zwei-Faktor-Anmeldung ausgeschaltet".'
+          content:
+            text/html:
+              schema: {type: string}
+        '400':
+          description: '`enable` with a wrong code, or an unknown `action`: the page again. Message page when the body exceeds 64 KB.'
+          content:
+            text/html:
+              schema: {type: string}
+        '401':
+          description: No SSO session ("Bitte zuerst anmelden"), or `disable` with a wrong code ("Der Code ist falsch oder schon benutzt.").
+          content:
+            text/html:
+              schema: {type: string}
+        '403':
+          description: CSRF token missing or not matching; the page again, nothing changed.
+          content:
+            text/html:
+              schema: {type: string}
+        '404':
+          description: '`TWO_FACTOR_ENABLED` is off.'
+        '429':
+          description: Too many requests (`RATE_LIMIT_LOGIN`, message page with `Retry-After`), or code entry blocked for 15 minutes (the page again).
+          content:
+            text/html:
+              schema: {type: string}
+        '500':
+          description: Message page "Anmeldung fehlgeschlagen"; storage failed (logged).
+          content:
+            text/html:
+              schema: {type: string}
 
   /t/{slug}/auth/logout:
     parameters:
@@ -3639,7 +3779,10 @@ paths:
         hashes, client secrets, sent campaigns and contact history.
         `mode=migration` includes them, the secrets sealed with the instance
         key, so an import on an instance with the same key restores them. SSO
-        sessions are never exported. Audit entry `tenant_export`.
+        sessions are never exported. `mode=migration` also carries each
+        user's confirmed TOTP secret and recovery-code hashes, sealed, in
+        `users[].two_factor`; `mode=seed` drops them. Audit entry
+        `tenant_export`.
       security:
         - userToken: []
       parameters:
@@ -4562,6 +4705,7 @@ components:
               password: {type: string, minLength: 8, maxLength: 72, description: 'Plaintext, 8 to 72 bytes, else 400. Omitted (default export): the user gets no password and signs in after a password reset.'}
               password_hash: {type: string, description: 'Sealed hash from a migration export.'}
               email_verified: {type: boolean}
+              two_factor: {type: string, description: 'Sealed TOTP secret and recovery-code hashes from a migration export; only an instance with the same SMTP_ENCRYPTION_KEY opens it. Never in seed exports.'}
         clients:
           type: array
           items:

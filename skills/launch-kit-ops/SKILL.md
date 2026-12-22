@@ -1,6 +1,6 @@
 ---
 name: launch-kit-ops
-description: Operate a running Launch Kit instance - health and build commit, backups and restore checks, updates and rollbacks, SMTP key rotation, moving a tenant to another instance, reading startup warnings, listing and removing suppressed (bounced or complained) addresses. Use when asked to "check launch kit health", "back up launch kit", "update launch kit", "roll back launch kit", "rotate the SMTP key", "move a tenant to another instance", or "why does this address get no mail".
+description: Operate a running Launch Kit instance - health and build commit, backups and restore checks, updates and rollbacks, SMTP key rotation, moving a tenant to another instance, reading startup warnings, listing and removing suppressed (bounced or complained) addresses, turning on two-factor sign-in and removing a user's lost second factor. Use when asked to "check launch kit health", "back up launch kit", "update launch kit", "roll back launch kit", "rotate the SMTP key", "move a tenant to another instance", "why does this address get no mail", "turn on two-factor", or "a user lost their authenticator".
 ---
 
 # Operate Launch Kit
@@ -31,6 +31,7 @@ docker compose -f docker-compose.prod.yml logs launch-kit | grep -E 'WARNING|ref
 - `left N legacy SMTP passwords unchanged`: old ciphertext the key cannot open, or plaintext that stays until re-entered.
 - Refused start, `decrypts none of the stored v1 SMTP passwords`: wrong key. Follow docs/deployment.md, section SMTP_ENCRYPTION_KEY, exactly; try every key candidate before clearing anything.
 - Refused start, `KEY_ENCRYPTION_KEY cannot decrypt the stored signing keys`: restore the right key. Nothing was changed.
+- Refused start, `TWO_FACTOR_ENABLED needs KEY_ENCRYPTION_KEY` or `TWO_FACTOR_ENABLED="..."`: set the key, or use `1`, `true`, `0` or `false`.
 - Refused start naming `ADMIN_PASSWORD`, `SIGNING_KEY`, `CORS_ORIGINS` or a `RATE_LIMIT_*` variable: fix that value in `.env`.
 
 ## 3. Backup and restore check
@@ -117,5 +118,17 @@ node tools/launch-kit-admin.mjs createSuppression --confirm --json '{"email":"<a
 ```
 
 201 adds it (audited as `suppression_create`); 200 means it was already listed and keeps its first report.
+
+## 8. Two-factor sign-in (TOTP)
+
+`TWO_FACTOR_ENABLED=1` in `deploy/.env` lets users add an authenticator app at `/t/<slug>/auth/two-factor`; unset turns the code step off and keeps the stored secrets. It needs `KEY_ENCRYPTION_KEY`. Follow docs/deployment.md, section "Two-factor sign-in", for the staged rollout. **Ask the human first.** Warn them: an admin with TOTP gets `401 mfa_required` from `/login` and can no longer use the admin UI or `tools/launch-kit-admin.mjs`.
+
+Break-glass, when a user lost the authenticator and the recovery codes. The human checks the person's identity first. **Ask the human first.** On their yes:
+
+```sh
+docker compose -f docker-compose.prod.yml exec launch-kit /app/launch-kit two-factor-reset --tenant <slug> --email <address>
+```
+
+It prints one line `two-factor sign-in removed for <address> in tenant <slug>` and audits `two_factor_reset` with actor `break-glass`. Exit 1: unknown tenant or user, or no second factor to remove.
 
 Next: `launch-kit-tenant`.
