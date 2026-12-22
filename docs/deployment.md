@@ -275,7 +275,7 @@ Replace `<volume>` with the data volume, e.g. `deploy_launch-kit-data`.
 3. Copy a backup from before the leak to `/root/keep`. If you do not know when
    the secret leaked, take one from before the client was created. Write it
    back, delete the leaked client from it, end all sign-ins and open
-   invitations (the client could read the links; they get new ones), and carry over the
+   invitations (the client could read the links), and carry over the
    unsubscribes and suppressions since then, so nobody gets mail they refused:
 
    ```bash
@@ -304,6 +304,8 @@ Replace `<volume>` with the data volume, e.g. `deploy_launch-kit-data`.
 
    Everything else since the backup is lost: sign-ups, contacts, settings.
    Flow and campaign mails sent since then can go out a second time.
+   Invitation links already sent no longer work: send these contacts a new
+   invitation after the start.
 
    What was deleted or revoked since the backup is back. List it:
 
@@ -316,8 +318,16 @@ Replace `<volume>` with the data volume, e.g. `deploy_launch-kit-data`.
        UNION ALL SELECT 'client deleted', id, name FROM main.clients WHERE id NOT IN (SELECT id FROM now.clients)
        UNION ALL SELECT 'role was changed to ' || n.role, o.id, o.email FROM main.users o JOIN now.users n ON n.id = o.id WHERE n.role <> o.role
        UNION ALL SELECT 'password changed', o.id, o.email FROM main.users o JOIN now.users n ON n.id = o.id WHERE n.password_hash <> o.password_hash
-       UNION ALL SELECT 'secret changed', o.id, o.name FROM main.clients o JOIN now.clients n ON n.id = o.id WHERE n.secret_hash <> o.secret_hash;"
+       UNION ALL SELECT 'secret changed', o.id, o.name FROM main.clients o JOIN now.clients n ON n.id = o.id WHERE n.secret_hash <> o.secret_hash
+       UNION ALL SELECT 'tenant deleted', id, slug FROM main.tenants WHERE id NOT IN (SELECT id FROM now.tenants)
+       UNION ALL SELECT 'can_create_tenants was revoked', o.id, o.name FROM main.clients o JOIN now.clients n ON n.id = o.id WHERE o.can_create_tenants > n.can_create_tenants
+       UNION ALL SELECT 'can_use_admin_api was revoked', o.id, o.name FROM main.clients o JOIN now.clients n ON n.id = o.id WHERE o.can_use_admin_api > n.can_use_admin_api
+       UNION ALL SELECT c.capability || ' was revoked', o.id, o.name FROM main.client_capabilities c JOIN main.clients o ON o.id = c.client_id JOIN now.clients n ON n.id = o.id
+         WHERE NOT EXISTS (SELECT 1 FROM now.client_capabilities k WHERE k.client_id = c.client_id AND k.capability = c.capability);"
    ```
+
+   `no such table: main.client_capabilities`: the backup is older than these
+   rights. Leave out the last `UNION ALL SELECT` with its `WHERE`.
 
    Some of it may be the attacker's work, so decide per line. Repeat what you
    or the people concerned did, before the start. Set the ids and keep only the
@@ -334,9 +344,15 @@ Replace `<volume>` with the data volume, e.g. `deploy_launch-kit-data`.
      DELETE FROM users WHERE id = '<user-id>';
      DELETE FROM clients WHERE id = '<deleted-client-id>';
      UPDATE users SET role = 'user' WHERE id = '<demoted-user-id>';
+     UPDATE clients SET can_create_tenants = 0 WHERE id = '<client-id>';
+     UPDATE clients SET can_use_admin_api = 0 WHERE id = '<client-id>';
+     DELETE FROM client_capabilities WHERE client_id = '<client-id>' AND capability = '<capability>';
+     UPDATE flows SET status = 'paused' WHERE tenant_id = '<deleted-tenant-id>';
      COMMIT;"
    ```
 
+   `tenant deleted`: the paused flows send nothing; delete the tenant with
+   `deleteTenant` right after the start.
    `password changed`: the old password works again; ask these users to reset
    it after the start. `secret changed`: the old secret works again; rotate it
    right after the start, or delete the client now if the old one had leaked.
