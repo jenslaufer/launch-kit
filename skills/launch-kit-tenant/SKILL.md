@@ -34,7 +34,7 @@ Ask the human whether the tenant needs an admin who signs in at once, without wo
 node tools/launch-kit-admin.mjs createTenant --json '{"slug":"acme","name":"Acme"}'
 ```
 
-**Yes:** create tenant and admin in one call with `importTenant`. Ask for the admin's email and name: an address the human controls, never an invented one like `admin@acme.com`. The human types the password (8 to 72 bytes) into the existing line `TENANT_ADMIN_PASSWORD=` in `.env.agent` and confirms. `importTenant` needs `--confirm`: show the body, run it on their yes:
+**Yes:** create tenant and admin in one call with `importTenant`. Ask for the admin's email and name: an address the human controls, never an invented one like `admin@acme.com`. The human types the password (12 to 72 bytes) into the existing line `TENANT_ADMIN_PASSWORD=` in `.env.agent` and confirms. `importTenant` needs `--confirm`: show the body, run it on their yes:
 
 ```sh
 node tools/launch-kit-admin.mjs importTenant --confirm \

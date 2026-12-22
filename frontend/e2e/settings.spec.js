@@ -159,13 +159,13 @@ test.describe('Settings — client-side validation', () => {
     await expect(page).toHaveURL('/settings')
   })
 
-  test('password shorter than 8 chars shows error under new password field', async ({ page }) => {
+  test('password shorter than 12 chars shows error under new password field', async ({ page }) => {
     await currentPasswordField(page).fill('changeme')
     await newPasswordField(page).fill('short')
     await confirmPasswordField(page).fill('short')
     await page.getByRole('button', { name: 'Change Password' }).click()
 
-    await expect(page.getByText('Password must be at least 8 characters')).toBeVisible()
+    await expect(page.getByText('Password must be at least 12 characters')).toBeVisible()
     await expect(page).toHaveURL('/settings')
   })
 

@@ -169,7 +169,7 @@ func TestExportImport_NormalUserRoundTrip(t *testing.T) {
 		t.Fatalf("create source: %v", err)
 	}
 	iamScoped := env.iamStore.ForTenant(src.ID)
-	if err := iamScoped.SeedAdmin("admin@rt.com", "adminpass1", "Admin"); err != nil {
+	if err := iamScoped.SeedAdmin("admin@rt.com", "adminpass1-long", "Admin"); err != nil {
 		t.Fatalf("SeedAdmin: %v", err)
 	}
 	if _, err := iamScoped.CreateUser("normal@rt.com", "userpass1", "Normal"); err != nil {

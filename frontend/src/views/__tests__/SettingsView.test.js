@@ -198,11 +198,11 @@ describe('SettingsView', () => {
       expect(changePassword).not.toHaveBeenCalled()
     })
 
-    it('rejects a new password shorter than 8 characters', async () => {
+    it('rejects a new password shorter than 12 characters', async () => {
       mountView()
-      await fill('changeme', 'short', 'short')
+      await fill('changeme', 'elf-zeichen', 'elf-zeichen')
       await submit()
-      expect(wrapper.text()).toContain('Password must be at least 8 characters')
+      expect(wrapper.text()).toContain('Password must be at least 12 characters')
       expect(changePassword).not.toHaveBeenCalled()
     })
 
@@ -220,7 +220,7 @@ describe('SettingsView', () => {
       await fill('', 'kurz', 'anders')
       await submit()
       expect(wrapper.text()).toContain('Bitte das aktuelle Passwort eingeben.')
-      expect(wrapper.text()).toContain('Das Passwort braucht mindestens 8 Zeichen.')
+      expect(wrapper.text()).toContain('Das Passwort braucht mindestens 12 Zeichen.')
       expect(wrapper.text()).toContain('Die Passwörter stimmen nicht überein.')
     })
 

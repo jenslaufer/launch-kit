@@ -5,14 +5,14 @@
     "registration_enabled": true,
     "admin": {
       "email": "admin@demo.app",
-      "password": "admin1234"
+      "password": "admin1234-demo"
     },
     "users": [
       {
         "email": "admin@demo.app",
         "name": "Admin",
         "role": "admin",
-        "password": "admin1234"
+        "password": "admin1234-demo"
       },
       {
         "email": "alice@demo.app",

@@ -372,6 +372,7 @@ func (h *Handler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 			Name:          name,
 			PasswordLabel: c.t.get("password"),
 			SubmitLabel:   c.t.get("create_account"),
+			MinLength:     minPassword,
 			CSRF:          loginCSRFToken(w, r, tenantctx.SlugFromContext(r.Context())),
 		})
 		return
@@ -402,8 +403,12 @@ func (h *Handler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if _, _, err := store.GetSignupToken(token); err != nil {
+		invalid()
+		return
+	}
 	// The form posts back to the mail link, so r.URL keeps the authorize query.
-	password, _, ok := parsePasswordFromRequest(w, r, withAuthorizeQuery(h.tenantAuthBase(r)+r.URL.Path, r.URL.Query()))
+	password, _, ok := parsePasswordFromRequest(w, r, store, "user", withAuthorizeQuery(h.tenantAuthBase(r)+r.URL.Path, r.URL.Query()))
 	if !ok {
 		return
 	}

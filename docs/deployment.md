@@ -26,7 +26,7 @@ See [.env.example](../.env.example) for all supported variables with description
 | `CORS_ORIGINS` | — | Comma-separated allowed origins |
 | `DATABASE_PATH` | `launch-kit.db` | SQLite file path |
 | `ADMIN_EMAIL` | — | Seed admin email |
-| `ADMIN_PASSWORD` | — | Seed admin password |
+| `ADMIN_PASSWORD` | — | Seed admin password. Under 12 characters the start logs a warning |
 | `DEFAULT_TENANT` | — | Default tenant slug |
 | `DEFAULT_TENANT_REGISTRATION` | — | Enable public registration on default tenant |
 | `TENANT_CONFIG` | — | Path to JSON for auto-import on startup |
@@ -40,6 +40,7 @@ See [.env.example](../.env.example) for all supported variables with description
 | `SMTP_ENCRYPTION_KEY` | — | **REQUIRED** (unless `DEV_MODE=1`). Hex-encoded 32-byte key (`openssl rand -hex 32`) that encrypts stored tenant SMTP passwords and seals secrets in migration exports — see [below](#smtp_encryption_key) |
 | `KEY_ENCRYPTION_KEY` | — | **REQUIRED** (unless `DEV_MODE=1`), at least 32 characters (`openssl rand -hex 32`). Encrypts the RSA signing keys at rest — see [below](#key_encryption_key) |
 | `TWO_FACTOR_ENABLED` | — | `1` or `true` lets users add an authenticator app (TOTP) to their sign-in; unset = off — see [below](#two-factor-sign-in) |
+| `PASSWORD_BREACH_CHECK` | — | `1` or `true` refuses new passwords from known data breaches (Have I Been Pwned); unset = off — see [below](#password-rules) |
 | `S3_BUCKET` | — | Bucket for campaign email attachments (empty = disabled) |
 | `S3_REGION` | `eu-central-1` | Bucket region |
 | `S3_ENDPOINT` | — | Custom endpoint for MinIO/R2/S3-compatible storage (empty = AWS) |
@@ -391,6 +392,26 @@ Replace `<volume>` with the data volume, e.g. `deploy_launch-kit-data`.
 No backup from before the leak? Then nothing proves the instance clean. Set up
 a new one and move over only data you have checked.
 
+### Password rules
+
+A new password has 8 to 72 bytes, for users with role `admin` at least 12.
+The rules apply wherever a password is set: sign-up, invite, reset, change,
+and plaintext passwords in a tenant import. Stored passwords keep working
+until they are changed. `ADMIN_PASSWORD` under 12 characters logs a warning at
+the start; the start goes on.
+
+`PASSWORD_BREACH_CHECK=1` (or `true`) also refuses passwords from known data
+breaches. Unset, `0` and `false` mean off; any other value refuses the start.
+
+- The server asks `https://api.pwnedpasswords.com/range/` (Have I Been
+  Pwned). Only the first 5 hex characters of the password's SHA-1 go out, never
+  the password, the full hash or the user; the match happens on the server. A
+  firewall must allow outbound HTTPS to that host.
+- If the service does not answer within 3 seconds, the password is accepted
+  and the log shows `breach check skipped`. An outage blocks no sign-up.
+- `ADMIN_PASSWORD` and the startup import from `TENANT_CONFIG` are not
+  checked, so a start needs no network.
+
 ### Two-factor sign-in
 
 `TWO_FACTOR_ENABLED=1` (or `true`) lets every user of every tenant add an
@@ -728,7 +749,7 @@ curl -X POST http://localhost:8080/platform/admin/tenants/import \
     "slug": "my-app",
     "name": "My App",
     "registration_enabled": true,
-    "admin": {"email": "<an address you control>", "password": "<8 to 72 bytes>"},
+    "admin": {"email": "<an address you control>", "password": "<12 to 72 bytes>"},
     "clients": [{"name": "My SPA", "redirect_uris": ["https://my-app.com/callback"]}]
   }'
 ```
@@ -752,7 +773,7 @@ Use admin addresses you control. An address on a domain nobody owns can be regis
 - [ ] Change `ADMIN_PASSWORD` from default
 - [ ] Set `CORS_ORIGINS` to your specific domains (not `*`)
 - [ ] Use HTTPS in production (`ISSUER_URL` must use `https://`)
-- [ ] Set strong passwords for all admin accounts
+- [ ] Set strong passwords for all admin accounts and set `PASSWORD_BREACH_CHECK=1`
 - [ ] Configure SMTP with authentication (not open relay)
 - [ ] Mount SQLite volume to persistent storage
 - [ ] Back up the database regularly

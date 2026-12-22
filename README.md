@@ -162,6 +162,7 @@ All environment variables are documented in [.env.example](.env.example). Key se
 | `SMTP_ENCRYPTION_KEY_PREVIOUS` | — | Only during a key rotation: the old `SMTP_ENCRYPTION_KEY`; stored SMTP passwords are re-encrypted at startup ([details](docs/deployment.md#rotating-smtp_encryption_key)) |
 | `KEY_ENCRYPTION_KEY` | — | Required unless `DEV_MODE=1`, at least 32 characters. Encrypts the RSA signing keys at rest; losing it makes them unreadable ([details](docs/deployment.md#key_encryption_key)) |
 | `TWO_FACTOR_ENABLED` | — | `1` or `true` lets users add an authenticator app (TOTP) to their sign-in; unset = off ([details](docs/deployment.md#two-factor-sign-in)) |
+| `PASSWORD_BREACH_CHECK` | — | `1` or `true` refuses new passwords from known data breaches (Have I Been Pwned); unset = off ([details](docs/deployment.md#password-rules)) |
 | `GOOGLE_OAUTH_CLIENT_ID` | — | Enables Login with Google (unset = feature off). Apps that demand re-authentication need "Session age claims" enabled for the Google client (see docs/api.md) |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | — | Google OAuth client secret |
 | `TRUSTED_PROXIES` | `172.16.0.0/12` (compose) | Proxy IPs/CIDRs whose `X-Forwarded-For` the rate limiter trusts ([details](docs/deployment.md#trusted_proxies)) |

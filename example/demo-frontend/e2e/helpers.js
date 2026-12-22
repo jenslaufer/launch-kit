@@ -16,7 +16,7 @@ export const DEMO_PASSWORD = 'alice1234'
 
 // Admin credentials for the demo tenant — from tenant-demo.json.
 export const ADMIN_EMAIL = 'admin@demo.app'
-export const ADMIN_PASSWORD = 'admin1234'
+export const ADMIN_PASSWORD = 'admin1234-demo'
 
 // ─── UI helpers ──────────────────────────────────────────────────────────────
 

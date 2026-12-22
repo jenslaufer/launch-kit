@@ -680,7 +680,7 @@ func TestImport_CreatesAdminUser(t *testing.T) {
 		Name: "Admin Import",
 		Admin: &AdminExport{
 			Email:    "newadmin@example.com",
-			Password: "importpass1",
+			Password: "importpass1-long",
 		},
 	}
 	resp := doImport(t, env, payload, tok)
@@ -696,7 +696,7 @@ func TestImport_CreatesAdminUser(t *testing.T) {
 
 	// Verify the admin can log in.
 	iamScoped := env.iamStore.ForTenant(result.TenantID)
-	user, err := iamScoped.AuthenticateUser("newadmin@example.com", "importpass1")
+	user, err := iamScoped.AuthenticateUser("newadmin@example.com", "importpass1-long")
 	if err != nil {
 		t.Fatalf("admin cannot authenticate after import: %v", err)
 	}
@@ -956,7 +956,7 @@ func TestImportTenantConfig_Idempotent(t *testing.T) {
 		Name: "Startup App",
 		Admin: &tenant.AdminConfig{
 			Email:    "admin@startup.com",
-			Password: "startpass1",
+			Password: "startpass1-long",
 		},
 		Clients: []tenant.ClientConfig{
 			{Name: "SPA", RedirectURIs: []string{"https://startup.com/cb"}},
@@ -1107,7 +1107,7 @@ func TestImport_UsersArray_CreatesAdminAndMember(t *testing.T) {
 		"slug": "users-array-import",
 		"name": "Users Array Import",
 		"users": []map[string]interface{}{
-			{"email": "boss@example.com", "password": "bosspass1", "name": "Boss", "role": "admin"},
+			{"email": "boss@example.com", "password": "bosspass1-long", "name": "Boss", "role": "admin"},
 			{"email": "member@example.com", "password": "memberpass1", "name": "Member", "role": "member"},
 		},
 	}
@@ -1124,7 +1124,7 @@ func TestImport_UsersArray_CreatesAdminAndMember(t *testing.T) {
 
 	iamScoped := env.iamStore.ForTenant(result.TenantID)
 
-	admin, err := iamScoped.AuthenticateUser("boss@example.com", "bosspass1")
+	admin, err := iamScoped.AuthenticateUser("boss@example.com", "bosspass1-long")
 	if err != nil {
 		t.Fatalf("admin cannot authenticate after import: %v", err)
 	}
@@ -1150,7 +1150,7 @@ func TestImport_AdminFieldOnly_BackwardCompat(t *testing.T) {
 	payload := TenantExport{
 		Slug:  "admin-only-compat",
 		Name:  "Admin Only Compat",
-		Admin: &AdminExport{Email: "legacy@example.com", Password: "legacypass1"},
+		Admin: &AdminExport{Email: "legacy@example.com", Password: "legacypass1-long"},
 	}
 	resp := doImport(t, env, payload, tok)
 	defer resp.Body.Close()
@@ -1165,7 +1165,7 @@ func TestImport_AdminFieldOnly_BackwardCompat(t *testing.T) {
 
 	iamScoped := env.iamStore.ForTenant(result.TenantID)
 
-	user, err := iamScoped.AuthenticateUser("legacy@example.com", "legacypass1")
+	user, err := iamScoped.AuthenticateUser("legacy@example.com", "legacypass1-long")
 	if err != nil {
 		t.Fatalf("admin cannot authenticate after import: %v", err)
 	}
@@ -1184,10 +1184,10 @@ func TestImport_AdminAndUsers_MergedNoDuplicate(t *testing.T) {
 		"name": "Merged No Duplicate",
 		"admin": map[string]interface{}{
 			"email":    "boss@test.com",
-			"password": "bosspass1",
+			"password": "bosspass1-long",
 		},
 		"users": []map[string]interface{}{
-			{"email": "boss@test.com", "password": "bosspass1", "name": "Boss", "role": "member"},
+			{"email": "boss@test.com", "password": "bosspass1-long", "name": "Boss", "role": "member"},
 			{"email": "other@test.com", "password": "otherpass1", "name": "Other", "role": "member"},
 		},
 	}
@@ -1205,7 +1205,7 @@ func TestImport_AdminAndUsers_MergedNoDuplicate(t *testing.T) {
 	iamScoped := env.iamStore.ForTenant(result.TenantID)
 
 	// admin field must win: role should be admin, not member.
-	boss, err := iamScoped.AuthenticateUser("boss@test.com", "bosspass1")
+	boss, err := iamScoped.AuthenticateUser("boss@test.com", "bosspass1-long")
 	if err != nil {
 		t.Fatalf("boss cannot authenticate: %v", err)
 	}
@@ -1232,7 +1232,7 @@ func TestExport_IncludesUsersWithRoles(t *testing.T) {
 
 	iamScoped := env.iamStore.ForTenant(tn.ID)
 
-	if err := iamScoped.SeedAdmin("admin@export.com", "adminpass1", "Admin User"); err != nil {
+	if err := iamScoped.SeedAdmin("admin@export.com", "adminpass1-long", "Admin User"); err != nil {
 		t.Fatalf("SeedAdmin: %v", err)
 	}
 	if _, err := iamScoped.CreateUser("member@export.com", "memberpass1", "Member User"); err != nil {
@@ -2224,7 +2224,7 @@ func TestImportBackwardCompatible(t *testing.T) {
 		Name: "Backward Compat",
 		Admin: &tenant.AdminConfig{
 			Email:    "admin@compat.com",
-			Password: "compatpass1",
+			Password: "compatpass1-long",
 		},
 		Clients: []tenant.ClientConfig{
 			{Name: "SPA", RedirectURIs: []string{"https://compat.com/cb"}},
@@ -2256,7 +2256,7 @@ func TestImportBackwardCompatible(t *testing.T) {
 
 	// Verify admin can authenticate
 	scopedIAM := iamStore.ForTenant(result.TenantID)
-	user, err := scopedIAM.AuthenticateUser("admin@compat.com", "compatpass1")
+	user, err := scopedIAM.AuthenticateUser("admin@compat.com", "compatpass1-long")
 	if err != nil {
 		t.Fatalf("admin cannot authenticate: %v", err)
 	}
@@ -2404,7 +2404,7 @@ func TestImportSkipsInvalidContactEmail(t *testing.T) {
 		"name": "Skip Bad Contact",
 		"admin": map[string]interface{}{
 			"email":    "admin@skip-bad.com",
-			"password": "adminpass1",
+			"password": "adminpass1-long",
 		},
 		"contacts": []map[string]interface{}{
 			{"email": "bad-email", "name": "Bad", "consent_source": "api"},
@@ -2454,7 +2454,7 @@ func TestImportRejectsInvalidRedirectURI(t *testing.T) {
 		"name": "Invalid Redirect URI",
 		"admin": map[string]interface{}{
 			"email":    "admin@redir.com",
-			"password": "adminpass1",
+			"password": "adminpass1-long",
 		},
 		"clients": []map[string]interface{}{
 			{"name": "Evil Client", "redirect_uris": []string{"javascript:alert(1)"}},
@@ -2477,7 +2477,7 @@ func TestImportRejectsInvalidCampaignStatus(t *testing.T) {
 		"name": "Invalid Campaign Status",
 		"admin": map[string]interface{}{
 			"email":    "admin@campstatus.com",
-			"password": "adminpass1",
+			"password": "adminpass1-long",
 		},
 		"campaigns": []map[string]interface{}{
 			{
@@ -2525,7 +2525,7 @@ func TestImportValidDataStillWorks(t *testing.T) {
 		"slug": "valid-full-import",
 		"name": "Valid Full Import",
 		"users": []map[string]interface{}{
-			{"email": "admin@valid.com", "password": "adminpass1", "name": "Admin", "role": "admin"},
+			{"email": "admin@valid.com", "password": "adminpass1-long", "name": "Admin", "role": "admin"},
 			{"email": "member@valid.com", "password": "memberpass1", "name": "Member", "role": "member"},
 		},
 		"clients": []map[string]interface{}{
@@ -2576,7 +2576,7 @@ func TestImportValidDataStillWorks(t *testing.T) {
 
 	// Verify users
 	iamScoped := env.iamStore.ForTenant(result.TenantID)
-	admin, err := iamScoped.AuthenticateUser("admin@valid.com", "adminpass1")
+	admin, err := iamScoped.AuthenticateUser("admin@valid.com", "adminpass1-long")
 	if err != nil {
 		t.Fatalf("admin cannot authenticate: %v", err)
 	}

@@ -61,7 +61,7 @@ func (env *brandingEnv) seed(t *testing.T, slug string) string {
 		}
 	}
 	scoped := env.iamStore.ForTenant(tn.ID)
-	if err := scoped.SeedAdmin("admin@"+slug+".test", "adminpass1", "Admin"); err != nil {
+	if err := scoped.SeedAdmin("admin@"+slug+".test", "adminpass1-long", "Admin"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := scoped.CreateUser("user@"+slug+".test", "userpass12", "User"); err != nil {
@@ -72,7 +72,7 @@ func (env *brandingEnv) seed(t *testing.T, slug string) string {
 
 func (env *brandingEnv) login(t *testing.T, slug, who string) string {
 	t.Helper()
-	pw := map[string]string{"admin": "adminpass1", "user": "userpass12"}[who]
+	pw := map[string]string{"admin": "adminpass1-long", "user": "userpass12"}[who]
 	b, _ := json.Marshal(map[string]string{"email": who + "@" + slug + ".test", "password": pw})
 	resp, err := http.Post(env.srv.URL+"/t/"+slug+"/auth/login", "application/json", bytes.NewReader(b))
 	if err != nil {
