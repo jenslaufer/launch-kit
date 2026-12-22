@@ -87,19 +87,30 @@ func (h *Handler) secondFactor(w http.ResponseWriter, r *http.Request, store *St
 		h.twoFactorFailed(w, r, store, err)
 		return
 	}
-	blocked, err := store.TwoFactorBlocked(user.ID)
+	// Both limits count the attempt before the code is checked, so parallel
+	// requests cannot get more guesses.
+	allowed, err := store.ReserveTwoFactorAttempt(user.ID)
 	if err != nil {
 		h.twoFactorFailed(w, r, store, err)
 		return
 	}
-	if blocked {
+	if !allowed {
 		h.auditCodeFailure(store, user, "2fa=blocked")
 		h.renderCodePage(w, r, http.StatusTooManyRequests, "2fa.blocked")
 		return
 	}
+	attempt, err := store.ReservePendingAttempt(c.Value)
+	if errors.Is(err, ErrNoPendingSignIn) {
+		h.restartSignIn(w, r, user)
+		return
+	}
+	if err != nil {
+		h.twoFactorFailed(w, r, store, err)
+		return
+	}
 	method, err := store.VerifySecondFactor(user.ID, r.PostFormValue("otp"))
 	if errors.Is(err, ErrTwoFactorCode) {
-		h.wrongCode(w, r, store, user, c.Value)
+		h.wrongCode(w, r, store, user, c.Value, attempt)
 		return
 	}
 	if err != nil {
@@ -107,8 +118,14 @@ func (h *Handler) secondFactor(w http.ResponseWriter, r *http.Request, store *St
 		return
 	}
 
-	if err := store.DeletePendingSignIn(c.Value); err != nil {
-		log.Printf("[iam.two_factor] delete pending tenant=%q: %v", store.TenantID(), err)
+	ended, err := store.DeletePendingSignIn(c.Value)
+	if err != nil {
+		h.twoFactorFailed(w, r, store, err)
+		return
+	}
+	if !ended { // a parallel request discarded or completed this sign-in
+		h.restartSignIn(w, r, user)
+		return
 	}
 	setPendingCookie(w, r, "", -1)
 	if err := store.ClearTwoFactorFailures(user.ID); err != nil {
@@ -125,24 +142,21 @@ func (h *Handler) secondFactor(w http.ResponseWriter, r *http.Request, store *St
 	}
 }
 
-// wrongCode counts a wrong code against the pending sign-in and the account.
-// The 5th wrong code discards the sign-in: the password must be entered
-// again.
-func (h *Handler) wrongCode(w http.ResponseWriter, r *http.Request, store *Store, user *User, pendingID string) {
-	if err := store.RecordTwoFactorFailure(user.ID); err != nil {
-		log.Printf("[iam.two_factor] record failure tenant=%q: %v", store.TenantID(), err)
-	}
+// restartSignIn drops the pending cookie and asks for the password again.
+func (h *Handler) restartSignIn(w http.ResponseWriter, r *http.Request, user *User) {
+	setPendingCookie(w, r, "", -1)
+	h.rerenderLogin(w, r, http.StatusUnauthorized, "2fa.restart", user.Email)
+}
+
+// wrongCode answers a wrong code, the attempt-th of its pending sign-in. The
+// 5th discards the sign-in: the password must be entered again.
+func (h *Handler) wrongCode(w http.ResponseWriter, r *http.Request, store *Store, user *User, pendingID string, attempt int) {
 	h.auditCodeFailure(store, user, "2fa=wrong_code")
-	n, err := store.FailPendingSignIn(pendingID)
-	if err != nil && !errors.Is(err, ErrNoPendingSignIn) {
-		log.Printf("[iam.two_factor] count failure tenant=%q: %v", store.TenantID(), err)
-	}
-	if err != nil || n >= maxPendingFailures {
-		if err := store.DeletePendingSignIn(pendingID); err != nil {
+	if attempt >= maxPendingFailures {
+		if _, err := store.DeletePendingSignIn(pendingID); err != nil {
 			log.Printf("[iam.two_factor] discard pending tenant=%q: %v", store.TenantID(), err)
 		}
-		setPendingCookie(w, r, "", -1)
-		h.rerenderLogin(w, r, http.StatusUnauthorized, "2fa.restart", user.Email)
+		h.restartSignIn(w, r, user)
 		return
 	}
 	if blocked, err := store.TwoFactorBlocked(user.ID); err == nil && blocked {
@@ -285,7 +299,7 @@ func (h *Handler) enableTwoFactor(w http.ResponseWriter, r *http.Request, store 
 // disableTwoFactor turns TOTP off after a current code or a recovery code.
 // Wrong codes count against the account like at sign-in.
 func (h *Handler) disableTwoFactor(w http.ResponseWriter, r *http.Request, store *Store, user *User) {
-	if blocked, err := store.TwoFactorBlocked(user.ID); err != nil || blocked {
+	if allowed, err := store.ReserveTwoFactorAttempt(user.ID); err != nil || !allowed {
 		if err != nil {
 			h.twoFactorFailed(w, r, store, err)
 			return
@@ -295,9 +309,6 @@ func (h *Handler) disableTwoFactor(w http.ResponseWriter, r *http.Request, store
 	}
 	_, err := store.VerifySecondFactor(user.ID, r.PostFormValue("otp"))
 	if errors.Is(err, ErrTwoFactorCode) {
-		if err := store.RecordTwoFactorFailure(user.ID); err != nil {
-			log.Printf("[iam.two_factor] record failure tenant=%q: %v", store.TenantID(), err)
-		}
 		h.auditTwoFactor(store, user, audit.ActionTwoFactorDisable, audit.ResultFailure, "2fa=wrong_code")
 		h.twoFactorPage(w, r, store, user, http.StatusUnauthorized, "2fa.wrong")
 		return

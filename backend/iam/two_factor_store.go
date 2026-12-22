@@ -320,16 +320,27 @@ func hashRecoveryCodes(codes []string) []string {
 
 // --- brute-force guard ---
 
-// RecordTwoFactorFailure counts a wrong code against the account. Rows older
-// than the window of any account are purged on the way.
-func (s *Store) RecordTwoFactorFailure(userID string) error {
+// ReserveTwoFactorAttempt counts an attempt against the account before its code
+// is checked, and reports false when code entry is blocked. Check and count are
+// one statement, so parallel requests cannot pass the limit together. A valid
+// code clears the count (ClearTwoFactorFailures). Rows older than the window of
+// any account are purged on the way.
+func (s *Store) ReserveTwoFactorAttempt(userID string) (bool, error) {
 	now := timeNow().Unix()
-	if _, err := s.db.Exec("DELETE FROM two_factor_failures WHERE failed_at <= ?", now-int64(accountFailureWindow.Seconds())); err != nil {
+	windowStart := now - int64(accountFailureWindow.Seconds())
+	if _, err := s.db.Exec("DELETE FROM two_factor_failures WHERE failed_at <= ?", windowStart); err != nil {
 		log.Printf("[iam.two_factor] purge failures tenant=%q: %v", s.tenantID, err)
 	}
-	_, err := s.db.Exec(`INSERT INTO two_factor_failures (user_id, failed_at)
-		SELECT id, ? FROM users WHERE id = ? AND tenant_id = ?`, now, userID, s.tenantID)
-	return err
+	res, err := s.db.Exec(`INSERT INTO two_factor_failures (user_id, failed_at)
+		SELECT id, ? FROM users WHERE id = ? AND tenant_id = ? AND NOT (
+			(SELECT COUNT(*) FROM two_factor_failures WHERE user_id = users.id AND failed_at > ?) > ?
+			AND EXISTS (SELECT 1 FROM two_factor_failures WHERE user_id = users.id AND failed_at > ?))`,
+		now, userID, s.tenantID, windowStart, accountFailureLimit, now-int64(accountBlock.Seconds()))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 // TwoFactorBlocked reports whether code entry is blocked for the account:
@@ -383,22 +394,31 @@ func (s *Store) PendingSignIn(id string) (string, error) {
 	return userID, err
 }
 
-// FailPendingSignIn counts a wrong code against the pending sign-in and
-// returns its failures so far.
-func (s *Store) FailPendingSignIn(id string) (int, error) {
+// ReservePendingAttempt counts an attempt against the pending sign-in before its
+// code is checked and returns the attempts so far. After maxPendingFailures, or
+// once expired, it gives ErrNoPendingSignIn; the conditional write holds that
+// limit for parallel requests too.
+func (s *Store) ReservePendingAttempt(id string) (int, error) {
 	var n int
-	err := s.db.QueryRow("UPDATE two_factor_pending SET failures = failures + 1 WHERE id_hash = ? AND "+inTenant+" RETURNING failures",
-		hashSessionID(id), s.tenantID).Scan(&n)
+	err := s.db.QueryRow(`UPDATE two_factor_pending SET failures = failures + 1
+		WHERE id_hash = ? AND failures < ? AND expires_at > ? AND `+inTenant+` RETURNING failures`,
+		hashSessionID(id), maxPendingFailures, timeNow().Unix(), s.tenantID).Scan(&n)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrNoPendingSignIn
 	}
 	return n, err
 }
 
-// DeletePendingSignIn ends a pending sign-in: completed or discarded.
-func (s *Store) DeletePendingSignIn(id string) error {
-	_, err := s.db.Exec("DELETE FROM two_factor_pending WHERE id_hash = ? AND "+inTenant, hashSessionID(id), s.tenantID)
-	return err
+// DeletePendingSignIn ends a pending sign-in, completed or discarded. It
+// reports whether the sign-in still existed: only the request that ends it may
+// complete it.
+func (s *Store) DeletePendingSignIn(id string) (bool, error) {
+	res, err := s.db.Exec("DELETE FROM two_factor_pending WHERE id_hash = ? AND "+inTenant, hashSessionID(id), s.tenantID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 // --- authentication methods (OIDC amr) ---

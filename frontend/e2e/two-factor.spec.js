@@ -39,7 +39,7 @@ function authorizeURL(clientId) {
   return `/t/default/auth/authorize?${q}`
 }
 
-test('user turns on TOTP, signs out and signs in with password and code', async ({ page }) => {
+test('user turns on TOTP, signs out and signs in with password and code', async ({ context }) => {
   const stamp = Date.now()
   const token = await getAdminToken(BASE_URL)
   const client = await createClient(BASE_URL, token, `2FA App ${stamp}`, [`${APP}/cb`])
@@ -47,22 +47,25 @@ test('user turns on TOTP, signs out and signs in with password and code', async 
   const user = await createUserViaInvite(BASE_URL, token, email, 'totppass123', 'TOTP User')
 
   // The app does not run: read the 302 of POST /authorize, let the follow-up
-  // navigation fail.
-  const authorizePost = () =>
+  // navigation fail. That failing navigation would interrupt the next goto, so
+  // every sign-in gets its own tab (same cookies).
+  const authorizePost = (page) =>
     page.waitForResponse((r) => r.url().includes('/auth/authorize') && r.request().method() === 'POST')
   const passwordStep = async () => {
+    const page = await context.newPage()
     await page.goto(authorizeURL(client.client_id))
     await page.getByLabel('E-Mail').fill(email)
     await page.getByLabel('Passwort', { exact: true }).fill('totppass123')
-    const [res] = await Promise.all([authorizePost(), page.getByRole('button', { name: 'Anmelden' }).click()])
-    return res
+    const [res] = await Promise.all([authorizePost(page), page.getByRole('button', { name: 'Anmelden' }).click()])
+    return { page, res }
   }
 
   try {
     // Sign in without TOTP: the SSO session opens the enrollment page.
     const first = await passwordStep()
-    expect(first.status()).toBe(302)
+    expect(first.res.status()).toBe(302)
 
+    const page = await context.newPage()
     await page.goto('/t/default/auth/logout')
     await page.getByRole('link', { name: 'Zwei-Faktor-Anmeldung verwalten' }).click()
     await expect(page.locator('svg[role="img"]')).toBeVisible()
@@ -82,13 +85,13 @@ test('user turns on TOTP, signs out and signs in with password and code', async 
 
     // The password alone yields the code page, no code for the app.
     const pwd = await passwordStep()
-    expect(pwd.status()).toBe(200)
-    await expect(page.getByRole('heading', { name: 'Zwei-Faktor-Anmeldung' })).toBeVisible()
+    expect(pwd.res.status()).toBe(200)
+    await expect(pwd.page.getByRole('heading', { name: 'Zwei-Faktor-Anmeldung' })).toBeVisible()
 
     // The enrollment code is spent: use a later step inside the ±1 window.
     const signInStep = Math.max(currentStep(), enrollStep + 1)
-    await page.getByLabel('Code', { exact: true }).fill(totp(secret, signInStep))
-    const [done] = await Promise.all([authorizePost(), page.getByRole('button', { name: 'Bestätigen' }).click()])
+    await pwd.page.getByLabel('Code', { exact: true }).fill(totp(secret, signInStep))
+    const [done] = await Promise.all([authorizePost(pwd.page), pwd.page.getByRole('button', { name: 'Bestätigen' }).click()])
     expect(done.status()).toBe(302)
     const loc = new URL(done.headers()['location'])
     expect(`${loc.origin}${loc.pathname}`).toBe(`${APP}/cb`)

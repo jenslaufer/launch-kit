@@ -3,6 +3,7 @@ package iam
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"database/sql"
 	"encoding/base32"
 	"encoding/hex"
 	"errors"
@@ -10,9 +11,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,7 +25,7 @@ import (
 // --- environment ---
 
 const (
-	tfKey      = "test-key-encryption-key-0123456789abcdef"
+	tfKey      = "totp-test-totp-test-totp-test-totp-test"
 	tfEmail    = "totp@example.com"
 	tfPassword = "secret12"
 	tfRedirect = "https://app.example/cb"
@@ -59,8 +62,42 @@ type tfEnv struct {
 
 func newTFEnv(t *testing.T, enabled bool) *tfEnv {
 	t.Helper()
+	return newTFEnvOn(t, enabled, newTestDB(t))
+}
+
+// newWALTestDB is newTestDB in a file: concurrent requests need pooled
+// connections that share one database, which ":memory:" does not give.
+func newWALTestDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "iam.db")+
+		"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	rows, err := newTestDB(t).Query("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type DESC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ddl string
+		if err := rows.Scan(&ddl); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(ddl); err != nil {
+			t.Fatalf("%s: %v", ddl, err)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+func newTFEnvOn(t *testing.T, enabled bool, db *sql.DB) *tfEnv {
+	t.Helper()
 	t.Setenv("DISABLE_SECURE_COOKIE", "true")
-	db := newTestDB(t)
 	root := NewStore(db)
 	root.SetEncryptionKey(tfKey)
 	tokens := NewTokenService(tfSigningKey(t), "http://test-issuer")
@@ -572,6 +609,120 @@ func TestMoreThanTenWrongCodesPerHourBlockTheAccountFor15Minutes(t *testing.T) {
 	}
 }
 
+// parallelCodes posts code n times at once on each pending sign-in and returns
+// how many requests got a redirect to the app.
+func (e *tfEnv) parallelCodes(t *testing.T, code string, n int, pending ...*http.Cookie) int {
+	t.Helper()
+	var wg sync.WaitGroup
+	var signedIn atomic.Int32
+	start := make(chan struct{})
+	for _, p := range pending {
+		for i := 0; i < n; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				form := authorizeQuery(e.clientID, tfRedirect)
+				form.Set("step", "two_factor")
+				form.Set("otp", code)
+				<-start
+				resp, err := postLogin(noRedirectClient(), e.srv.URL+"/authorize", form, p)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				resp.Body.Close()
+				if resp.StatusCode == http.StatusFound {
+					signedIn.Add(1)
+				}
+			}()
+		}
+	}
+	close(start)
+	wg.Wait()
+	return int(signedIn.Load())
+}
+
+// evaluated counts the wrong codes the server compared with the secret.
+func (e *tfEnv) evaluated(t *testing.T) int {
+	t.Helper()
+	n := 0
+	for _, a := range e.auditEntries(t, audit.ActionLoginFailed) {
+		if a.Detail == "2fa=wrong_code" {
+			n++
+		}
+	}
+	return n
+}
+
+func TestParallelWrongCodesStayWithinTheSignInLimit(t *testing.T) {
+	e := newTFEnvOn(t, true, newWALTestDB(t))
+	secret, _ := e.enroll(t)
+	_, _, pending := e.passwordStep(t, tfPassword)
+
+	e.parallelCodes(t, wrongCode(secret), 30, pending)
+	if n := e.evaluated(t); n != maxPendingFailures {
+		t.Errorf("%d of 30 parallel codes evaluated on one sign-in, want %d", n, maxPendingFailures)
+	}
+	if resp, _ := e.codeStep(t, pending, nextCode(secret)); resp.StatusCode == http.StatusFound {
+		t.Error("valid code after the discard signed in")
+	}
+}
+
+func TestParallelWrongCodesStayWithinTheAccountLimit(t *testing.T) {
+	e := newTFEnvOn(t, true, newWALTestDB(t))
+	secret, _ := e.enroll(t)
+	var pending []*http.Cookie
+	for i := 0; i < 5; i++ {
+		_, _, p := e.passwordStep(t, tfPassword)
+		pending = append(pending, p)
+	}
+
+	e.parallelCodes(t, wrongCode(secret), 6, pending...)
+	if n := e.evaluated(t); n > accountFailureLimit+1 {
+		t.Errorf("%d parallel codes evaluated on one account, want at most %d", n, accountFailureLimit+1)
+	}
+}
+
+func TestParallelUsesOfOneCodeSignInOnce(t *testing.T) {
+	e := newTFEnvOn(t, true, newWALTestDB(t))
+	secret, codes := e.enroll(t)
+	for name, code := range map[string]string{"totp": nextCode(secret), "recovery": codes[0]} {
+		_, _, pending := e.passwordStep(t, tfPassword)
+		if n := e.parallelCodes(t, code, 5, pending); n != 1 {
+			t.Errorf("%s: 5 parallel uses signed in %d times, want 1", name, n)
+		}
+	}
+}
+
+func TestParallelWrongTurnOffCodesStayWithinTheAccountLimit(t *testing.T) {
+	e := newTFEnvOn(t, true, newWALTestDB(t))
+	secret, _ := e.enroll(t)
+	sess, bad := e.sessionCookie(t), wrongCode(secret)
+	form := url.Values{"action": {"disable"}, "otp": {bad}, loginCSRFField: {testLoginCSRF}}.Encode()
+
+	var wg sync.WaitGroup
+	for i := 0; i < 30; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/two-factor", strings.NewReader(form))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.AddCookie(sess)
+			req.AddCookie(&http.Cookie{Name: loginCSRFCookie, Value: testLoginCSRF})
+			resp, err := noRedirectClient().Do(req)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			resp.Body.Close()
+		}()
+	}
+	wg.Wait()
+	if n := len(e.auditEntries(t, audit.ActionTwoFactorDisable)); n != accountFailureLimit+1 {
+		t.Errorf("%d of 30 parallel turn-off codes evaluated, want %d", n, accountFailureLimit+1)
+	}
+}
+
 func TestPendingSignInExpiresAfterFiveMinutes(t *testing.T) {
 	t0 := time.Now()
 	withNow(t, t0)
@@ -1036,9 +1187,9 @@ func TestTenantBCannotReadOrChangeTenantATwoFactor(t *testing.T) {
 	if _, err := b.PendingSignIn(pending); !errors.Is(err, ErrNoPendingSignIn) {
 		t.Errorf("tenant B reads tenant A's pending sign-in: %v", err)
 	}
-	b.FailPendingSignIn(pending)
+	b.ReservePendingAttempt(pending)
 	b.DeletePendingSignIn(pending)
-	b.RecordTwoFactorFailure(ua.ID)
+	b.ReserveTwoFactorAttempt(ua.ID)
 	if amr, _ := b.SessionAMR(sid); strings.Join(amr, " ") == "pwd otp" {
 		t.Error("tenant B reads tenant A's session amr")
 	}
@@ -1051,7 +1202,7 @@ func TestTenantBCannotReadOrChangeTenantATwoFactor(t *testing.T) {
 	if _, err := a.PendingSignIn(pending); err != nil {
 		t.Errorf("tenant A's pending sign-in is gone: %v", err)
 	}
-	if n, _ := a.FailPendingSignIn(pending); n != 1 {
+	if n, _ := a.ReservePendingAttempt(pending); n != 1 {
 		t.Errorf("tenant A's pending failures = %d after its own first failure, want 1", n)
 	}
 	if blocked, _ := a.TwoFactorBlocked(ua.ID); blocked {
