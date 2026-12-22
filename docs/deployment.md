@@ -207,7 +207,11 @@ The client's `client_credentials` tokens carry the capabilities in `caps`. The
 server checks the stored capabilities on every request, so an empty list
 revokes them at once, also for tokens already issued. Only a human platform
 admin sets them; each change is audited as `client_capability_change`, and
-the audit names the client as actor of what it does.
+the audit names the client as actor of what it does. Treat a `platform:admin`
+secret like the admin password: the client can do anything a platform admin
+can, including creating a human admin who grants capabilities. On a leak,
+revoke it, rotate its secret and check the audit log for new admins and
+clients.
 
 With the admin password still in `.env.agent`, once:
 

@@ -144,7 +144,7 @@ Move the two values into `.env.agent` without printing them, then delete the fil
 
 ```sh
 node -e 'const fs=require("fs"),[src,f]=process.argv.slice(1),v=Object.fromEntries(fs.readFileSync(src,"utf8").trim().split("\n").map(l=>[l.slice(0,l.indexOf("=")),l.slice(l.indexOf("=")+1)]));
-let t=fs.readFileSync(f,"utf8");for(const k of ["CLIENT_ID","CLIENT_SECRET"]){const re=new RegExp("^LAUNCH_KIT_"+k+"=.*$","m");t=re.test(t)?t.replace(re,()=>"LAUNCH_KIT_"+k+"="+v[k]):t+"LAUNCH_KIT_"+k+"="+v[k]+"\n"}fs.writeFileSync(f,t)' ~/.config/launch-kit/admin-tool.client .env.agent
+let t=fs.readFileSync(f,"utf8");for(const k of ["CLIENT_ID","CLIENT_SECRET"]){const re=new RegExp("^LAUNCH_KIT_"+k+"=.*$","m");t=re.test(t)?t.replace(re,()=>"LAUNCH_KIT_"+k+"="+v[k]):t.replace(/\n?$/,"\n")+"LAUNCH_KIT_"+k+"="+v[k]+"\n"}fs.writeFileSync(f,t)' ~/.config/launch-kit/admin-tool.client .env.agent
 node tools/launch-kit-admin.mjs listTenants && rm ~/.config/launch-kit/admin-tool.client
 ```
 

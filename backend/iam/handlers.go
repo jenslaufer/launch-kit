@@ -1425,9 +1425,11 @@ func CheckAdmin(registry *TokenRegistry, store *Store, platformTenantID string, 
 	}
 
 	// Service tokens (client_credentials) are authorized without role check
-	// or user lookup. Callers must handle a nil *User return.
+	// or user lookup. A platform-tenant client with platform:admin returns as
+	// a service principal and acts on every tenant (#35). Any other service
+	// token returns a nil *User, which callers must handle.
 	//
-	// Unlike a human platform admin, a service token gets NO platform-admin
+	// Without platform:admin a service token gets NO platform-admin
 	// cross-tenant bypass (#297): it may only ever act on its OWN tenant.
 	// A platform-tenant service token must not gain write access to another
 	// tenant's admin endpoints, so we compare the token's tenant directly to
@@ -1551,6 +1553,9 @@ func servicePrincipal(store *Store, platformTenantID, tokenTenantID string, clai
 	if err != nil {
 		return nil, err
 	}
+	if client.Public { // no client_credentials for a public client
+		return nil, nil
+	}
 	have, err := s.ClientCapabilities(clientID)
 	if err != nil {
 		return nil, err
@@ -1578,11 +1583,12 @@ func requireServicePrincipal(store *Store, platformTenantID, tokenTenantID strin
 	return u, true
 }
 
-// CheckPlatformAdminOrTenantCreator authorizes either (a) a platform user-admin
+// CheckPlatformAdminOrTenantCreator authorizes either (a) a platform admin
 // (same path as CheckAdminCrossTenant) OR (b) a client_credentials token issued
 // by a platform-tenant client whose "caps" claim contains "tenant:create" (#228).
 // Used ONLY for tenant create/import endpoints — never delete or export.
-// Returns (nil, true) for the service-token branch.
+// Returns (nil, true) for a tenant:create service token and the service
+// principal for a platform:admin client (#35).
 func CheckPlatformAdminOrTenantCreator(registry *TokenRegistry, store *Store, platformTenantID string, w http.ResponseWriter, r *http.Request) (*User, bool) {
 	claims, tid, ok := authenticateAdminToken(registry, false, w, r)
 	if !ok {
@@ -1997,6 +2003,20 @@ func (h *Handler) updateClient(w http.ResponseWriter, r *http.Request, store *St
 		return
 	}
 	h.auditClientChange(r, admin, before, client, u)
+	// A public client gets no client_credentials token: its platform
+	// capabilities go with the switch (#35).
+	if client.Public && !before.Public {
+		if caps, err := store.ClientCapabilities(id); err != nil || len(caps) > 0 {
+			if err == nil {
+				err = store.SetClientCapabilities(id, nil)
+			}
+			if err != nil {
+				log.Printf("[iam.update_client] drop capabilities of %s: %v", id, err)
+			} else {
+				h.auditCapabilities(admin, id, caps, []string{})
+			}
+		}
+	}
 	if secret == "" {
 		WriteJSON(w, http.StatusOK, client)
 		return
@@ -2083,18 +2103,26 @@ func (h *Handler) setClientCapabilities(w http.ResponseWriter, r *http.Request, 
 		WriteError(w, http.StatusInternalServerError, "server_error", "failed to read capabilities")
 		return
 	}
-	if h.AuditLog != nil && !slices.Equal(before, after) {
-		h.AuditLog.Record(audit.Entry{
-			TenantID: h.PlatformTenantID,
-			Actor:    admin.ActorName(),
-			ActorID:  admin.ID,
-			Action:   audit.ActionClientCapabilityChange,
-			TargetID: id,
-			Result:   audit.ResultSuccess,
-			Detail:   fmt.Sprintf("capabilities %v -> %v", before, after),
-		})
+	if !slices.Equal(before, after) {
+		h.auditCapabilities(admin, id, before, after)
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{"client_id": id, "capabilities": after})
+}
+
+// auditCapabilities records a change of a platform client's capabilities.
+func (h *Handler) auditCapabilities(admin *User, id string, before, after []string) {
+	if h.AuditLog == nil {
+		return
+	}
+	h.AuditLog.Record(audit.Entry{
+		TenantID: h.PlatformTenantID,
+		Actor:    admin.ActorName(),
+		ActorID:  admin.ID,
+		Action:   audit.ActionClientCapabilityChange,
+		TargetID: id,
+		Result:   audit.ResultSuccess,
+		Detail:   fmt.Sprintf("capabilities %v -> %v", before, after),
+	})
 }
 
 // rotateClientSecret serves POST /admin/clients/{id}/secret: a confidential

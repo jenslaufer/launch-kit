@@ -384,6 +384,13 @@ test('a wrong client secret names the status but never the secret', async () => 
   assert.ok(!r.stderr.includes('nope'))
 })
 
+test('a client id without a secret falls back to the password', async () => {
+  writeAgentEnv({ LAUNCH_KIT_CLIENT_ID: 'tool-client' })
+  const r = await run(['listTenants'])
+  assert.equal(r.code, 0, r.stderr)
+  assert.deepEqual(logins, [{ email: 'admin@example.com', password: PASSWORD }])
+})
+
 test('without a client or the admin password the tool says what is missing', async () => {
   writeAgentEnv({ LAUNCH_KIT_ADMIN_PASSWORD: '' })
   const r = await run(['listTenants'])

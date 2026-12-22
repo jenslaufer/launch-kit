@@ -366,3 +366,84 @@ func TestCapabilityAPI_OnlyInPlatformTenant(t *testing.T) {
 		t.Errorf("caps = %v, want none", got)
 	}
 }
+
+// Turning a client public drops its capabilities, with an audit entry, and a
+// public client never acts as a principal (#35).
+func TestCapabilities_GoWhenClientTurnsPublic(t *testing.T) {
+	env, tok, log := capabilityAPIEnv(t)
+	registry := NewStaticTokenRegistry(env.tokens)
+	id := confidentialClient(t, env.store, harnessTenantID, CapPlatformAdmin)
+	issued := serviceToken(t, env, id, harnessTenantID)
+
+	resp := doReq(t, env, http.MethodPut, "/admin/clients/"+id, tok, `{"public":true}`)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("turn public = %d", resp.StatusCode)
+	}
+	if got, _ := env.store.ClientCapabilities(id); len(got) != 0 {
+		t.Errorf("caps after turning public = %v, want none", got)
+	}
+	entries, _ := log.Query(harnessTenantID, string(audit.ActionClientCapabilityChange), 10)
+	found := false
+	for _, e := range entries {
+		found = found || (e.TargetID == id && e.Detail == "capabilities [platform:admin] -> []")
+	}
+	if !found {
+		t.Errorf("no audit entry for the dropped capabilities: %+v", entries)
+	}
+	rr := httptest.NewRecorder()
+	if _, ok := CheckAdminCrossTenant(registry, env.store, harnessTenantID, rr, routedReq(issued, harnessTenantID)); ok {
+		t.Error("a token issued before the switch still acts as platform admin")
+	}
+
+	resp = doReq(t, env, http.MethodPut, "/admin/clients/"+id, tok, `{"public":false}`)
+	resp.Body.Close()
+	if got, _ := env.store.ClientCapabilities(id); len(got) != 0 {
+		t.Errorf("caps came back with the switch to confidential: %v", got)
+	}
+}
+
+// A public client with a capability row written behind the API's back is
+// refused anyway.
+func TestServicePrincipal_RefusesPublicClient(t *testing.T) {
+	env, registry := capEnv(t)
+	pub := &Client{ID: "55555555-5555-4555-8555-555555555555", Name: "spa", RedirectURIs: []string{}, Public: true}
+	if err := env.store.ForTenant(capPlatform).CreateClientWithID(pub); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.store.db.Exec("INSERT INTO client_capabilities (client_id, capability) VALUES (?, ?)", pub.ID, CapPlatformAdmin); err != nil {
+		t.Fatal(err)
+	}
+	rr := httptest.NewRecorder()
+	if _, ok := CheckAdminCrossTenant(registry, env.store, capPlatform, rr, routedReq(serviceToken(t, env, pub.ID, capPlatform), capPlatform)); ok {
+		t.Error("public client acted as platform admin")
+	}
+}
+
+// suppression:write opens neither tenant creation nor the IAM admin routes.
+func TestSuppressionWrite_IsNoTenantCreator(t *testing.T) {
+	env, registry := capEnv(t)
+	id := confidentialClient(t, env.store, capPlatform, CapSuppressionWrite)
+	rr := httptest.NewRecorder()
+	if _, ok := CheckPlatformAdminOrTenantCreator(registry, env.store, capPlatform, rr, routedReq(serviceToken(t, env, id, capPlatform), capPlatform)); ok || rr.Code != http.StatusForbidden {
+		t.Errorf("suppression:write on tenant create: ok=%v status=%d, want 403", ok, rr.Code)
+	}
+}
+
+// Over HTTP, a platform:admin token reaches the IAM admin routes that refuse
+// other service tokens.
+func TestPlatformAdminToken_ListsUsersOverHTTP(t *testing.T) {
+	env, _, _ := capabilityAPIEnv(t)
+	full := confidentialClient(t, env.store, harnessTenantID, CapPlatformAdmin)
+	plain := confidentialClient(t, env.store, harnessTenantID)
+	for _, c := range []struct {
+		client string
+		want   int
+	}{{full, http.StatusOK}, {plain, http.StatusForbidden}} {
+		resp := doReq(t, env, http.MethodGet, "/admin/users", serviceToken(t, env, c.client, harnessTenantID), "")
+		resp.Body.Close()
+		if resp.StatusCode != c.want {
+			t.Errorf("client %s: GET /admin/users = %d, want %d", c.client, resp.StatusCode, c.want)
+		}
+	}
+}

@@ -78,11 +78,12 @@ function writePrivate(file, data) {
 }
 
 // The identity the token belongs to: the client when one is configured, else the admin email.
-const identity = (env) => (env.LAUNCH_KIT_CLIENT_ID ? `client:${env.LAUNCH_KIT_CLIENT_ID}` : env.LAUNCH_KIT_ADMIN_EMAIL)
+const useClient = (env) => Boolean(env.LAUNCH_KIT_CLIENT_ID && env.LAUNCH_KIT_CLIENT_SECRET)
+const identity = (env) => (useClient(env) ? `client:${env.LAUNCH_KIT_CLIENT_ID}` : env.LAUNCH_KIT_ADMIN_EMAIL)
 
 async function login(env) {
   const auth = `${env.LAUNCH_KIT_URL}/t/${encodeURIComponent(env.LAUNCH_KIT_TENANT || 'default')}/auth`
-  const res = env.LAUNCH_KIT_CLIENT_ID
+  const res = useClient(env)
     ? await fetch(`${auth}/token`, {
       method: 'POST', redirect: 'error',
       headers: {
@@ -157,7 +158,7 @@ async function main() {
     : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'launch-kit', '.env.agent'))
   const env = readEnvFile(envFile)
   if (!env.LAUNCH_KIT_URL) throw new Error(`missing in ${envFile}: LAUNCH_KIT_URL`)
-  if (!(env.LAUNCH_KIT_CLIENT_ID && env.LAUNCH_KIT_CLIENT_SECRET) && !(env.LAUNCH_KIT_ADMIN_EMAIL && env.LAUNCH_KIT_ADMIN_PASSWORD)) {
+  if (!useClient(env) && !(env.LAUNCH_KIT_ADMIN_EMAIL && env.LAUNCH_KIT_ADMIN_PASSWORD)) {
     throw new Error(`missing in ${envFile}: LAUNCH_KIT_CLIENT_ID and LAUNCH_KIT_CLIENT_SECRET, or LAUNCH_KIT_ADMIN_EMAIL and LAUNCH_KIT_ADMIN_PASSWORD`)
   }
   env.LAUNCH_KIT_URL = env.LAUNCH_KIT_URL.replace(/\/$/, '')

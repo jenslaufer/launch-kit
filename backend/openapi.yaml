@@ -54,9 +54,9 @@ tags:
   - name: auth
     description: OIDC provider, hosted sign-in pages and account self-service.
   - name: admin-users
-    description: Tenant users. Admin user token only; service tokens get 403.
+    description: Tenant users. Admin user token only; service tokens without `platform:admin` get 403.
   - name: admin-clients
-    description: OAuth clients of the tenant. Admin user token only; service tokens get 403.
+    description: OAuth clients of the tenant. Admin user token only; service tokens without `platform:admin` get 403.
   - name: branding
     description: Look of the hosted auth pages, and the public assets they load.
   - name: contacts
@@ -892,7 +892,7 @@ paths:
       summary: Register an OAuth client
       description: |
         Listed as `registration_endpoint` in discovery. Admin user token of
-        the tenant (or a platform admin); service tokens get 403.
+        the tenant (or a platform admin); service tokens without `platform:admin` get 403.
 
         `name` and at least one `redirect_uris` entry are required.
         `public: true` registers a client without secret
@@ -1003,7 +1003,7 @@ paths:
       operationId: listUsers
       tags: [admin-users]
       summary: List the tenant's users
-      description: Admin user token (`aud` = tenant issuer) or a platform admin; service tokens get 403.
+      description: Admin user token (`aud` = tenant issuer) or a platform admin; service tokens without `platform:admin` get 403.
       security:
         - userToken: []
       responses:
@@ -1092,7 +1092,7 @@ paths:
       operationId: listClients
       tags: [admin-clients]
       summary: List the tenant's OAuth clients
-      description: Admin user token or a platform admin; service tokens get 403. Never contains secrets.
+      description: Admin user token or a platform admin; service tokens without `platform:admin` get 403. Never contains secrets.
       security:
         - userToken: []
       responses:
@@ -1194,7 +1194,7 @@ paths:
       operationId: deleteClient
       tags: [admin-clients]
       summary: Delete a client
-      description: 'Admin user token; service tokens get 403. The client''s secret stops working at once. An id that is no UUID answers 400, an unknown client 404.'
+      description: 'Admin user token; service tokens without `platform:admin` get 403. The client''s secret stops working at once. An id that is no UUID answers 400, an unknown client 404.'
       security:
         - userToken: []
       responses:
@@ -3576,7 +3576,7 @@ paths:
       description: |
         Platform admin only (admin of the default tenant, `aud` = its issuer:
         `POST /t/{default}/auth/login` without `client_id`). A `tenant:create`
-        service token gets 403. SMTP passwords are never shown.
+        service token without `platform:admin` gets 403. SMTP passwords are never shown.
       security:
         - userToken: []
       responses:
@@ -3736,7 +3736,7 @@ paths:
       operationId: getTenant
       tags: [platform-tenants]
       summary: Get a tenant
-      description: Platform admin only; service tokens get 403. The SMTP password is redacted.
+      description: Platform admin only; service tokens without `platform:admin` get 403. The SMTP password is redacted.
       security:
         - userToken: []
       responses:
@@ -3848,7 +3848,7 @@ paths:
       tags: [platform-suppressions]
       summary: List suppressed addresses
       description: |
-        Platform admin only; tenant admins and service tokens get 403. Newest
+        Platform admin only; tenant admins and service tokens without `platform:admin` get 403. Newest
         first. Campaigns, flows, double opt-in and IAM mail (sign-up, reset)
         skip these addresses; each skipped send writes the audit entry
         `mail_suppressed` in the sending tenant, naming the suppression `id`,

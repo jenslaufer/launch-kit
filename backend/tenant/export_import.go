@@ -1293,8 +1293,9 @@ func (h *ExportImportHandler) handleExport(w http.ResponseWriter, r *http.Reques
 }
 
 func (h *ExportImportHandler) handleTenantByID(w http.ResponseWriter, r *http.Request, id string) {
-	// GET/PUT/DELETE on /admin/tenants/{id} stay human-admin-only — service
-	// tokens can create tenants but never delete or read them (#228).
+	// GET/PUT/DELETE on /admin/tenants/{id} need a platform admin: a human or
+	// a platform:admin client (#35). A tenant:create token can create tenants
+	// but never delete or read them (#228).
 	if _, ok := iam.CheckAdminCrossTenant(h.registry, h.iamStore, h.PlatformTenantID, w, r); !ok {
 		return
 	}
