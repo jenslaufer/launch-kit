@@ -13,6 +13,18 @@ type User struct {
 	// EmailVerified records that the user proved they own Email (#430). Only
 	// verified users take a Google sign-in by email. Not part of the JSON.
 	EmailVerified bool `json:"-"`
+	// Service marks a client acting through a platform capability (#35): ID is
+	// the client id, Name the client name, Email empty. Never a users row.
+	Service bool `json:"-"`
+}
+
+// ActorName names the user in audit entries: the email, or the client name
+// for a service principal.
+func (u *User) ActorName() string {
+	if u.Service {
+		return u.Name
+	}
+	return u.Email
 }
 
 type Client struct {

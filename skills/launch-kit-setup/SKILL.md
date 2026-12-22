@@ -180,6 +180,8 @@ Never run a `grep '^ADMIN_PASSWORD='` without the filter: it prints the password
 
 Check only: `grep -c '^LAUNCH_KIT_ADMIN_PASSWORD=.' .env.agent` prints `1`.
 
+Later the tool can use a client token instead of this password (`launch-kit-ops`, section 9).
+
 ## 8. Final check
 
 ```sh

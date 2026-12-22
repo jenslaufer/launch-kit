@@ -3,7 +3,9 @@ package iam
 // Tests for #297: a service (client_credentials) token must only ever act on
 // its OWN tenant. Unlike a human platform admin, it gets NO platform-admin
 // cross-tenant bypass — a token minted by the platform tenant must not gain
-// write access to other tenants' admin endpoints via CheckAdmin.
+// write access to other tenants' admin endpoints via CheckAdmin. The one
+// exception is a platform-tenant client granted platform:admin (#35), tested
+// in platform_capability_test.go.
 
 import (
 	"context"

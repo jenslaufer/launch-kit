@@ -1408,5 +1408,9 @@ func migrate(db *sql.DB) error {
 		return err
 	}
 
+	if err := iam.EnsureClientCapabilitySchema(db); err != nil {
+		return err
+	}
+
 	return marketing.MigrateCampaignsDropLegacyColumns(db)
 }

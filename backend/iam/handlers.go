@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -743,8 +744,18 @@ func (h *Handler) tokenClientCredentials(w http.ResponseWriter, r *http.Request)
 	tenantID := tenantctx.FromContext(r.Context())
 	var caps []string
 	// tenant:create only means something in the platform tenant (#373).
-	if client.CanCreateTenants && h.PlatformTenantID != "" && tenantID == h.PlatformTenantID {
-		caps = []string{"tenant:create"}
+	if h.PlatformTenantID != "" && tenantID == h.PlatformTenantID {
+		if client.CanCreateTenants {
+			caps = []string{"tenant:create"}
+		}
+		// The claim tells the client what it may do; the checks read the
+		// stored capabilities again on every request (#35).
+		stored, err := store.ClientCapabilities(clientID)
+		if err != nil {
+			WriteError(w, http.StatusInternalServerError, "server_error", "failed to load client capabilities")
+			return
+		}
+		caps = append(caps, stored...)
 	}
 	accessToken, err := ts.CreateServiceToken(clientID, clientID, tenantID, caps)
 	if err != nil {
@@ -1414,14 +1425,25 @@ func CheckAdmin(registry *TokenRegistry, store *Store, platformTenantID string, 
 	}
 
 	// Service tokens (client_credentials) are authorized without role check
-	// or user lookup. Callers must handle a nil *User return.
+	// or user lookup. A platform-tenant client with platform:admin returns as
+	// a service principal and acts on every tenant (#35). Any other service
+	// token returns a nil *User, which callers must handle.
 	//
-	// Unlike a human platform admin, a service token gets NO platform-admin
+	// Without platform:admin a service token gets NO platform-admin
 	// cross-tenant bypass (#297): it may only ever act on its OWN tenant.
 	// A platform-tenant service token must not gain write access to another
 	// tenant's admin endpoints, so we compare the token's tenant directly to
 	// the routed tenant instead of going through validateTenantAccess.
 	if typ, _ := claims["type"].(string); typ == "client_credentials" {
+		// A platform-tenant client with platform:admin acts as the platform
+		// admin on every tenant (#35), checked against the stored client.
+		if u, err := servicePrincipal(store, platformTenantID, tokenTenantID, claims, CapPlatformAdmin); err != nil {
+			log.Printf("[iam.check_admin] capability lookup tenant=%q: %v", tokenTenantID, err)
+			WriteError(w, http.StatusInternalServerError, "server_error", "failed to look up client")
+			return nil, false
+		} else if u != nil {
+			return u, true
+		}
 		if tokenTenantID != tenantctx.FromContext(r.Context()) {
 			WriteError(w, http.StatusForbidden, "insufficient_scope", "insufficient permissions")
 			return nil, false
@@ -1480,13 +1502,24 @@ func storedAdmin(store *Store, claims map[string]interface{}, w http.ResponseWri
 	return user, true
 }
 
-// CheckAdminCrossTenant validates the Bearer token as a platform admin.
-// The token's tenant must match platformTenantID (the default/platform tenant).
-// Used for global admin endpoints like tenant management and import.
+// CheckAdminCrossTenant validates the Bearer token as a platform admin: a
+// human admin of the platform tenant, or a platform-tenant client with
+// platform:admin (#35). Used for global admin endpoints like tenant
+// management and import.
 func CheckAdminCrossTenant(registry *TokenRegistry, store *Store, platformTenantID string, w http.ResponseWriter, r *http.Request) (*User, bool) {
+	return CheckPlatformAdminOrCapability(registry, store, platformTenantID, CapPlatformAdmin, w, r)
+}
+
+// CheckPlatformAdminOrCapability is CheckAdminCrossTenant that also accepts a
+// platform-tenant client carrying capability (#35). A client returns as a
+// service principal (User.Service), so audits name it.
+func CheckPlatformAdminOrCapability(registry *TokenRegistry, store *Store, platformTenantID, capability string, w http.ResponseWriter, r *http.Request) (*User, bool) {
 	claims, tid, ok := authenticateAdminToken(registry, false, w, r)
 	if !ok {
 		return nil, false
+	}
+	if typ, _ := claims["type"].(string); typ == "client_credentials" {
+		return requireServicePrincipal(store, platformTenantID, tid, claims, w, CapPlatformAdmin, capability)
 	}
 	role, _ := claims["role"].(string)
 	if role != "admin" {
@@ -1504,11 +1537,58 @@ func CheckAdminCrossTenant(registry *TokenRegistry, store *Store, platformTenant
 	return storedAdmin(store.ForTenant(tid), claims, w)
 }
 
-// CheckPlatformAdminOrTenantCreator authorizes either (a) a platform user-admin
+// servicePrincipal returns the service principal for a client_credentials
+// token of the platform tenant whose stored client carries one of caps, nil
+// when it carries none or is gone, and an error only when the lookup fails.
+func servicePrincipal(store *Store, platformTenantID, tokenTenantID string, claims map[string]interface{}, caps ...string) (*User, error) {
+	if platformTenantID == "" || tokenTenantID != platformTenantID {
+		return nil, nil
+	}
+	clientID, _ := claims["sub"].(string)
+	s := store.ForTenant(platformTenantID)
+	client, err := s.GetClient(clientID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if client.Public { // no client_credentials for a public client
+		return nil, nil
+	}
+	have, err := s.ClientCapabilities(clientID)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range caps {
+		if slices.Contains(have, c) {
+			return &User{ID: client.ID, TenantID: platformTenantID, Name: client.Name, Role: "admin", Service: true}, nil
+		}
+	}
+	return nil, nil
+}
+
+// requireServicePrincipal is servicePrincipal that writes 403 or 500.
+func requireServicePrincipal(store *Store, platformTenantID, tokenTenantID string, claims map[string]interface{}, w http.ResponseWriter, caps ...string) (*User, bool) {
+	u, err := servicePrincipal(store, platformTenantID, tokenTenantID, claims, caps...)
+	if err != nil {
+		log.Printf("[iam.check_admin] capability lookup tenant=%q: %v", tokenTenantID, err)
+		WriteError(w, http.StatusInternalServerError, "server_error", "failed to look up client")
+		return nil, false
+	}
+	if u == nil {
+		WriteError(w, http.StatusForbidden, "insufficient_scope", "platform admin required")
+		return nil, false
+	}
+	return u, true
+}
+
+// CheckPlatformAdminOrTenantCreator authorizes either (a) a platform admin
 // (same path as CheckAdminCrossTenant) OR (b) a client_credentials token issued
 // by a platform-tenant client whose "caps" claim contains "tenant:create" (#228).
 // Used ONLY for tenant create/import endpoints — never delete or export.
-// Returns (nil, true) for the service-token branch.
+// Returns (nil, true) for a tenant:create service token and the service
+// principal for a platform:admin client (#35).
 func CheckPlatformAdminOrTenantCreator(registry *TokenRegistry, store *Store, platformTenantID string, w http.ResponseWriter, r *http.Request) (*User, bool) {
 	claims, tid, ok := authenticateAdminToken(registry, false, w, r)
 	if !ok {
@@ -1521,6 +1601,13 @@ func CheckPlatformAdminOrTenantCreator(registry *TokenRegistry, store *Store, pl
 		if platformTenantID == "" || tid != platformTenantID {
 			WriteError(w, http.StatusForbidden, "insufficient_scope", "platform admin required")
 			return nil, false
+		}
+		if u, err := servicePrincipal(store, platformTenantID, tid, claims, CapPlatformAdmin); err != nil {
+			log.Printf("[iam.check_admin] capability lookup tenant=%q: %v", tid, err)
+			WriteError(w, http.StatusInternalServerError, "server_error", "failed to look up client")
+			return nil, false
+		} else if u != nil {
+			return u, true
 		}
 		if !claimHasCap(claims, "tenant:create") {
 			WriteError(w, http.StatusForbidden, "insufficient_scope", "platform admin required")
@@ -1807,6 +1894,7 @@ func (h *Handler) AdminClientByID(w http.ResponseWriter, r *http.Request) {
 	}
 	id := strings.TrimPrefix(r.URL.Path, "/admin/clients/")
 	id, rotate := strings.CutSuffix(id, "/secret")
+	id, capabilities := strings.CutSuffix(id, "/capabilities")
 	if id == "" {
 		WriteError(w, http.StatusBadRequest, "invalid_request", "client id required")
 		return
@@ -1820,6 +1908,10 @@ func (h *Handler) AdminClientByID(w http.ResponseWriter, r *http.Request) {
 
 	if rotate {
 		h.rotateClientSecret(w, r, store, admin, id)
+		return
+	}
+	if capabilities {
+		h.setClientCapabilities(w, r, store, admin, id)
 		return
 	}
 
@@ -1911,6 +2003,20 @@ func (h *Handler) updateClient(w http.ResponseWriter, r *http.Request, store *St
 		return
 	}
 	h.auditClientChange(r, admin, before, client, u)
+	// A public client gets no client_credentials token: its platform
+	// capabilities go with the switch (#35).
+	if client.Public && !before.Public {
+		if caps, err := store.ClientCapabilities(id); err != nil || len(caps) > 0 {
+			if err == nil {
+				err = store.SetClientCapabilities(id, nil)
+			}
+			if err != nil {
+				log.Printf("[iam.update_client] drop capabilities of %s: %v", id, err)
+			} else {
+				h.auditCapabilities(admin, id, caps, []string{})
+			}
+		}
+	}
 	if secret == "" {
 		WriteJSON(w, http.StatusOK, client)
 		return
@@ -1930,7 +2036,7 @@ func (h *Handler) auditClientChange(r *http.Request, admin *User, before, after 
 	record := func(action audit.Action, detail string) {
 		h.AuditLog.Record(audit.Entry{
 			TenantID: tenantctx.FromContext(r.Context()),
-			Actor:    admin.Email,
+			Actor:    admin.ActorName(),
 			ActorID:  admin.ID,
 			Action:   action,
 			Target:   after.Name,
@@ -1957,6 +2063,68 @@ func clientType(public bool) string {
 	return "confidential"
 }
 
+// setClientCapabilities serves PUT /admin/clients/{id}/capabilities (#35): it
+// replaces the platform capabilities of a confidential platform-tenant client.
+// Only a human platform admin grants them, so no token raises its own rights.
+func (h *Handler) setClientCapabilities(w http.ResponseWriter, r *http.Request, store *Store, admin *User, id string) {
+	if r.Method != http.MethodPut {
+		MethodNotAllowed(w)
+		return
+	}
+	if admin.Service || h.PlatformTenantID == "" || tenantctx.FromContext(r.Context()) != h.PlatformTenantID {
+		WriteError(w, http.StatusForbidden, "insufficient_scope", "a platform admin user must grant capabilities")
+		return
+	}
+	var req struct {
+		Capabilities *[]string `json:"capabilities"`
+	}
+	if !DecodeJSON(w, r, &req) {
+		return
+	}
+	if req.Capabilities == nil {
+		WriteError(w, http.StatusBadRequest, "invalid_request", "capabilities required")
+		return
+	}
+	before, err := store.ClientCapabilities(id)
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "server_error", "failed to read capabilities")
+		return
+	}
+	switch err := store.SetClientCapabilities(id, *req.Capabilities); {
+	case errors.Is(err, ErrUnknownCapability), errors.Is(err, ErrPublicClientCapability):
+		WriteError(w, http.StatusBadRequest, "invalid_request", err.Error()+"; known: "+strings.Join(knownCapabilities, ", "))
+		return
+	case err != nil:
+		writeClientStoreError(w, r, id, err)
+		return
+	}
+	after, err := store.ClientCapabilities(id)
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "server_error", "failed to read capabilities")
+		return
+	}
+	if !slices.Equal(before, after) {
+		h.auditCapabilities(admin, id, before, after)
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"client_id": id, "capabilities": after})
+}
+
+// auditCapabilities records a change of a platform client's capabilities.
+func (h *Handler) auditCapabilities(admin *User, id string, before, after []string) {
+	if h.AuditLog == nil {
+		return
+	}
+	h.AuditLog.Record(audit.Entry{
+		TenantID: h.PlatformTenantID,
+		Actor:    admin.ActorName(),
+		ActorID:  admin.ID,
+		Action:   audit.ActionClientCapabilityChange,
+		TargetID: id,
+		Result:   audit.ResultSuccess,
+		Detail:   fmt.Sprintf("capabilities %v -> %v", before, after),
+	})
+}
+
 // rotateClientSecret serves POST /admin/clients/{id}/secret: a confidential
 // client gets a new secret, returned once; the old one stops working at once.
 func (h *Handler) rotateClientSecret(w http.ResponseWriter, r *http.Request, store *Store, admin *User, id string) {
@@ -1981,7 +2149,7 @@ func (h *Handler) rotateClientSecret(w http.ResponseWriter, r *http.Request, sto
 	if h.AuditLog != nil {
 		h.AuditLog.Record(audit.Entry{
 			TenantID: tenantctx.FromContext(r.Context()),
-			Actor:    admin.Email,
+			Actor:    admin.ActorName(),
 			ActorID:  admin.ID,
 			Action:   audit.ActionClientSecretRotate,
 			Target:   client.Name,
