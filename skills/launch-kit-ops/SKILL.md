@@ -88,7 +88,7 @@ node tools/launch-kit-admin.mjs importTenant --agent-env .env.agent.target --con
 ```
 
 - 201: the tool prints only the `warnings` of the result (dropped flags, skipped contacts); the rest stays in the file.
-- 409 `conflict`: the slug exists on the target.
+- 409 `conflict`: the slug exists on the target, or a `client_id` is already in use there; the message says which.
 - `--out` keeps the import result in a mode-600 file instead of the output: after a seed import it holds the new secrets of confidential clients. The human hands them to the apps; never print the file.
 
 Then `rm ~/launch-kit-exports/<slug>.json`.

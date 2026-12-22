@@ -343,8 +343,13 @@ Replace `<volume>` with the data volume, e.g. `deploy_launch-kit-data`.
        ALTER TABLE main.clients ADD COLUMN can_use_admin_api INTEGER NOT NULL DEFAULT 0;
        UPDATE main.clients SET can_use_admin_api = 1 WHERE public = 0
          AND id IN (SELECT id FROM now.clients WHERE can_use_admin_api = 1);
-       COMMIT;"
+       COMMIT;
+       SELECT id, name, can_use_admin_api FROM main.clients WHERE public = 0;"
    ```
+
+   The grants come from the time after the leak, so check each line it prints:
+   the attacker may have set or removed one. Correct them with the
+   `can_use_admin_api` line below (`1` grants, `0` revokes).
 
    Some of it may be the attacker's work, so decide per line. Repeat what you
    or the people concerned did, before the start. Set the ids and keep only the

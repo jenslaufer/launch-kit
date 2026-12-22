@@ -142,3 +142,24 @@ func TestImport_ConflictNamesWhatIsTaken(t *testing.T) {
 		t.Errorf("sealed value of another client: %d %s", status, body)
 	}
 }
+
+// When the rollback fails too, a partial tenant remains: a 500, whatever
+// stopped the import.
+func TestImport_FailedRollbackIsAServerError(t *testing.T) {
+	env, cfg, tok := sealedExport(t, "rollback-a")
+	if status, body := importStatus(t, env, "/admin/tenants/import", cfg, tok); status != http.StatusCreated {
+		t.Fatalf("first import: %d %s", status, body)
+	}
+	if _, err := env.db.Exec(`CREATE TRIGGER keep_tenants BEFORE DELETE ON tenants BEGIN SELECT RAISE(ABORT, 'no'); END`); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Slug = "rollback-b" // the client ID is taken
+	sealed := cloneConfig(t, cfg)
+	sealed.Slug = "rollback-c"
+	sealed.Clients[0].ClientID = "new-id" // the secret hash does not open
+	for _, c := range []tenant.ImportConfig{cfg, sealed} {
+		if status, body := importStatus(t, env, "/admin/tenants/import", c, tok); status != http.StatusInternalServerError || strings.Contains(body, "UNIQUE") {
+			t.Errorf("%s: %d %s", c.Slug, status, body)
+		}
+	}
+}

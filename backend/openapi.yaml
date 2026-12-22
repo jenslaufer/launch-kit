@@ -3700,7 +3700,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '409':
-          description: Slug taken ("tenant slug already exists"), or a `client_id` that another tenant of this instance uses (`conflict`).
+          description: Slug taken ("tenant slug already exists"), or a `client_id` that is already in use on this instance or listed twice (`conflict`).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
