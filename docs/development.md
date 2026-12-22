@@ -213,6 +213,11 @@ SQLite with WAL mode and foreign keys. Tables:
 | `auth_codes` | code, tenant_id, client_id, user_id, code_challenge, auth_time, session_id | Authorization codes (PKCE) |
 | `refresh_tokens` | token, tenant_id, client_id, user_id, revoked, auth_time, session_id | Refresh tokens (`session_id`: SSO session, revoked on logout) |
 | `sessions` | id_hash, tenant_id, user_id, auth_time, expires_at | SSO sessions (SHA-256 of the `lk_session` cookie) |
+| `session_amr` | session_id, amr | Sign-in methods of an SSO session; no row means `["pwd"]` |
+| `two_factor` | user_id, secret, active, last_step | TOTP secret per user, sealed with `KEY_ENCRYPTION_KEY`; `last_step` refuses a used code |
+| `two_factor_recovery` | user_id, code_hash | Hashes of the single-use recovery codes |
+| `two_factor_failures` | user_id, failed_at | Wrong codes per account, for the 15-minute block |
+| `two_factor_pending` | id_hash, user_id, failures, expires_at | Sign-ins waiting for their code (SHA-256 of the `lk_2fa` cookie) |
 | `keys` | id, tenant_id, private_key_pem, active, expires_at | Per-tenant RSA keys |
 | `federated_identities` | provider, provider_sub, user_id, tenant_id | Login-with-Google identity links, unique per (provider, provider_sub, tenant_id) |
 | `contacts` | id, tenant_id, email, unsubscribe_token, invite_token, consent_source | Marketing contacts |

@@ -1,10 +1,16 @@
 package iam
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"strings"
+	"sync"
 )
 
 // EncryptPlaintextRSAKeys encrypts every plaintext signing key in the keys
@@ -106,4 +112,79 @@ func (s *Store) purgePlaintextKeys() error {
 		}
 	}
 	return nil
+}
+
+// --- TOTP secrets (#33) ---
+
+// ErrNoEncryptionKey refuses to store a TOTP secret without
+// KEY_ENCRYPTION_KEY: the secret is never written in plaintext.
+var ErrNoEncryptionKey = errors.New("two-factor secrets need KEY_ENCRYPTION_KEY")
+
+// sealedSecretPrefix marks a TOTP secret sealed with AES-256-GCM under a key
+// derived from KEY_ENCRYPTION_KEY.
+const sealedSecretPrefix = "t1:"
+
+// totpKeySalt separates the TOTP key from every other use of the passphrase.
+// It is fixed, so the Argon2 derivation runs once per process instead of on
+// every sign-in; Argon2 still stretches a weak passphrase.
+var totpKeySalt = []byte("launch-kit/totp-secret/v1")
+
+var totpKeys sync.Map // passphrase -> AES key
+
+func totpSealKey(passphrase string) []byte {
+	if k, ok := totpKeys.Load(passphrase); ok {
+		return k.([]byte)
+	}
+	k := deriveKey(passphrase, totpKeySalt, argon2Versions[1])
+	totpKeys.Store(passphrase, k)
+	return k
+}
+
+// secretAAD binds a sealed secret to its tenant and user: copied onto another
+// row it does not open.
+func (s *Store) secretAAD(userID string) []byte { return []byte(s.tenantID + "/" + userID) }
+
+func (s *Store) totpGCM() (cipher.AEAD, error) {
+	if s.encryptionKey == "" {
+		return nil, ErrNoEncryptionKey
+	}
+	block, err := aes.NewCipher(totpSealKey(s.encryptionKey))
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
+}
+
+// sealTOTPSecret encrypts a user's TOTP secret for storage.
+func (s *Store) sealTOTPSecret(userID string, secret []byte) (string, error) {
+	gcm, err := s.totpGCM()
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return "", err
+	}
+	return sealedSecretPrefix + base64.StdEncoding.EncodeToString(gcm.Seal(nonce, nonce, secret, s.secretAAD(userID))), nil
+}
+
+// openTOTPSecret reverses sealTOTPSecret.
+func (s *Store) openTOTPSecret(userID, sealed string) ([]byte, error) {
+	gcm, err := s.totpGCM()
+	if err != nil {
+		return nil, err
+	}
+	rest, ok := strings.CutPrefix(sealed, sealedSecretPrefix)
+	if !ok {
+		return nil, fmt.Errorf("two-factor secret: unknown format")
+	}
+	data, err := base64.StdEncoding.DecodeString(rest)
+	if err != nil || len(data) < gcm.NonceSize() {
+		return nil, fmt.Errorf("two-factor secret: malformed")
+	}
+	secret, err := gcm.Open(nil, data[:gcm.NonceSize()], data[gcm.NonceSize():], s.secretAAD(userID))
+	if err != nil {
+		return nil, fmt.Errorf("two-factor secret: KEY_ENCRYPTION_KEY cannot open it: %w", err)
+	}
+	return secret, nil
 }

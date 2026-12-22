@@ -1,0 +1,20 @@
+{{define "content" -}}
+<div class="mb-8">
+<h1>{{.Heading}}</h1>
+{{if .ClientName}}<p class="mt-2 text-muted break-words">{{t "continue_to"}} {{.ClientName}}</p>{{end}}
+</div>
+<form method="POST" action="">
+{{if .Error}}<p class="error">{{.Error}}</p>{{end -}}
+{{range .Fields}}
+<input type="hidden" name="{{.Name}}" value="{{.Value}}">
+{{- end}}
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
+<input type="hidden" name="step" value="two_factor">
+<div>
+<label for="otp">{{t "2fa.code"}}</label>
+<input type="text" id="otp" name="otp" required autofocus autocomplete="one-time-code" autocapitalize="off" spellcheck="false" aria-describedby="otp-hint">
+<p id="otp-hint" class="mt-2 text-sm text-muted">{{t "2fa.code_hint"}}</p>
+</div>
+<button type="submit" class="btn-primary">{{t "2fa.verify"}}</button>
+</form>
+{{- end}}

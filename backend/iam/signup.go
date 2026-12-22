@@ -456,7 +456,7 @@ func (h *Handler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	authTime := time.Now().Unix()
-	sid := startSession(w, r, store, tenantctx.SlugFromContext(r.Context()), user.ID, authTime, h.SessionTTL)
+	sid := startSession(w, r, store, tenantctx.SlugFromContext(r.Context()), user.ID, authTime, h.SessionTTL, amrPassword)
 	if sid == "" {
 		c := authCtxFor(r)
 		c.render(w, http.StatusOK, messagePageData{

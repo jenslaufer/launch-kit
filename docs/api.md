@@ -89,6 +89,10 @@ issued from the SSO session and every refresh-issued ID token keep the
 original sign-in time (OIDC Core §12.2). ID tokens issued before `auth_time` existed omit it on
 refresh. ID tokens also carry `"token_use": "id"`; access tokens never do, so
 `/logout` and the Bearer check can tell an ID token from an access token.
+`amr` names how the user signed in: `["pwd","otp"]` (password and a TOTP or
+recovery code), `["pwd"]` (password only) or `["fed"]` (Login with Google).
+Codes from the SSO session and refresh-issued ID tokens repeat the `amr` of
+the sign-in that started the session.
 
 `email_verified` is `true` once the user proved they own the address, e.g. by
 hosted sign-up (form or JSON `POST /register`), a password reset, or Google

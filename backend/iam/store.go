@@ -26,6 +26,13 @@ type Store struct {
 }
 
 func NewStore(db *sql.DB) *Store {
+	// The two-factor tables belong to this package (#33); every store finds
+	// them, also on a database migrate() did not build.
+	if db != nil {
+		if err := EnsureTwoFactorSchema(db); err != nil {
+			log.Printf("[iam.store] two-factor schema: %v", err)
+		}
+	}
 	return &Store{db: db}
 }
 
