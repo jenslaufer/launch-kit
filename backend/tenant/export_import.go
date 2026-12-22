@@ -547,7 +547,8 @@ func ImportTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marke
 		// rollback failure must be loud and travel with the import error.
 		if delErr := tenantStore.Delete(tn.ID); delErr != nil {
 			log.Printf("[tenant.import] rollback delete failed for tenant %s (%s): %v", tn.ID, tn.Slug, delErr)
-			return nil, fmt.Errorf("%w (rollback delete also failed: %v)", err, delErr)
+			// Not wrapped: a half-built tenant is a server error, whatever the cause.
+			return nil, fmt.Errorf("%v (rollback delete also failed: %v)", err, delErr)
 		}
 		return nil, err
 	}
@@ -753,15 +754,19 @@ func (h *ExportImportHandler) Import(w http.ResponseWriter, r *http.Request) {
 
 	result, err := ImportTenantConfig(h.tenantStore, h.iamStore, h.mktStore, cfg)
 	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") {
-			iam.WriteError(w, http.StatusConflict, "conflict", "tenant slug already exists")
-			return
-		}
 		if errors.Is(err, errSealed) {
 			iam.WriteError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
+		if strings.Contains(err.Error(), "UNIQUE constraint failed: tenants.slug") {
+			iam.WriteError(w, http.StatusConflict, "conflict", "tenant slug already exists")
+			return
+		}
 		log.Printf("[tenant.import] slug=%q: %q", cfg.Slug, err)
+		if strings.Contains(err.Error(), "UNIQUE constraint failed: clients.id") {
+			iam.WriteError(w, http.StatusConflict, "conflict", "a client_id in the import already exists on this instance")
+			return
+		}
 		iam.WriteError(w, http.StatusInternalServerError, "server_error", "failed to import tenant")
 		return
 	}

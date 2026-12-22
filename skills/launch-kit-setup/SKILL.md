@@ -84,10 +84,10 @@ Tell the human now: copy `SMTP_ENCRYPTION_KEY` and `KEY_ENCRYPTION_KEY` from `de
 
 ## 4. Production: pin the version and deploy
 
-Pin the release tag `v1.1.0`:
+Pin the release tag `v1.2.0`:
 
 ```sh
-sed -i "s|^LAUNCH_KIT_VERSION=.*|LAUNCH_KIT_VERSION=v1.1.0|" deploy/.env
+sed -i "s|^LAUNCH_KIT_VERSION=.*|LAUNCH_KIT_VERSION=v1.2.0|" deploy/.env
 ```
 
 A newer release, or a newer commit on main as `sha-<7 hex>`, also works if GHCR has it for both images. List the published tags (curl and grep only):
@@ -140,7 +140,7 @@ for i in $(seq 1 24); do curl -fsS <base-url>/platform/health && break; sleep 5;
 The commit is the image's build commit:
 
 - Locally it is `git rev-parse --short HEAD` of the clone (passed as `COMMIT=` at build time).
-- In production it is the commit of the pinned tag: `0042390` for `v1.1.0`, `<7 hex>` for `sha-<7 hex>`. For other release tags: `git rev-parse --short=7 '<tag>^{commit}'`.
+- In production it is the commit of the pinned tag: `<7 hex>` for `sha-<7 hex>`; for a release tag `git rev-parse --short=7 '<tag>^{commit}'`.
 
 On failure read `docker compose logs launch-kit` (production: `docker compose -f docker-compose.prod.yml logs launch-kit` in `deploy/`; `logs caddy` for certificate errors); `launch-kit-ops` lists the startup errors.
 

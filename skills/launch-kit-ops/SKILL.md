@@ -16,7 +16,7 @@ curl -s <base>/version.json      # frontend commit
 
 `<base>` is `https://<domain>` in production, `http://localhost:<EXTERNAL_PORT>` locally.
 
-Both commits must match `LAUNCH_KIT_VERSION` in `deploy/.env`: `sha-<commit>` carries it in the name, a release tag points at it (`v1.1.0` is `0042390`; else `git rev-parse --short=7 '<tag>^{commit}'`). Different commits mean a partial deploy; the admin sidebar turns amber.
+Both commits must match `LAUNCH_KIT_VERSION` in `deploy/.env`: `sha-<commit>` carries it in the name, a release tag points at it (`git rev-parse --short=7 '<tag>^{commit}'`). Different commits mean a partial deploy; the admin sidebar turns amber.
 
 ## 2. Startup warnings
 

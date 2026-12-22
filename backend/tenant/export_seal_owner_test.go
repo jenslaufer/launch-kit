@@ -116,3 +116,29 @@ func cloneConfig(t *testing.T, cfg tenant.ImportConfig) tenant.ImportConfig {
 	}
 	return out
 }
+
+// Only a taken slug is reported as one; a taken client ID says so.
+func TestImport_ConflictNamesWhatIsTaken(t *testing.T) {
+	env, cfg, tok := sealedExport(t, "conflict-a")
+	if status, body := importStatus(t, env, "/admin/tenants/import", cfg, tok); status != http.StatusCreated {
+		t.Fatalf("first import: %d %s", status, body)
+	}
+	if status, body := importStatus(t, env, "/admin/tenants/import", cfg, tok); status != http.StatusConflict || !strings.Contains(body, "slug") {
+		t.Errorf("same slug: %d %s", status, body)
+	}
+	cfg.Slug = "conflict-b"
+	if status, body := importStatus(t, env, "/admin/tenants/import", cfg, tok); status != http.StatusConflict || !strings.Contains(body, "client_id") {
+		t.Errorf("same client ID under a free slug: %d %s", status, body)
+	}
+	if _, err := env.tenantStore.GetBySlug("conflict-b"); err == nil {
+		t.Error("the refused import left a tenant")
+	}
+
+	// Text of the import cannot pass for a database error.
+	cfg.Slug = "conflict-c"
+	cfg.Clients[0].ClientID = "new-id"
+	cfg.Clients[0].Name = "UNIQUE constraint failed: tenants.slug"
+	if status, body := importStatus(t, env, "/admin/tenants/import", cfg, tok); status != http.StatusBadRequest {
+		t.Errorf("sealed value of another client: %d %s", status, body)
+	}
+}

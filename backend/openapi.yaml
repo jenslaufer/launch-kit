@@ -3674,8 +3674,9 @@ paths:
           value opens only in the field it was exported in and with the same
           owner: password hash and TOTP secret with an unchanged `email`,
           secret hash with its `client_id`, SMTP password with `smtp_host`,
-          `smtp_port` and `smtp_user`. Change them after the import. A refused
-          value answers 400 and names the entry. Values sealed by v1.1.0 or
+          `smtp_port` and `smtp_user`. Only the SMTP settings can change
+          after the import (`updateTenant`). A refused value answers 400 and
+          names the entry. Values sealed by v1.1.0 or
           older are checked by their shape only.
 
         Audit entry `tenant_import`.
@@ -3699,7 +3700,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '409':
-          description: Slug taken (`conflict`, "tenant slug already exists").
+          description: Slug taken ("tenant slug already exists"), or a `client_id` that another tenant of this instance uses (`conflict`).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
