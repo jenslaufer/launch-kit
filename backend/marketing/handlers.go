@@ -816,12 +816,14 @@ func (h *Handler) auditAdmin(r *http.Request, admin *iam.User, action audit.Acti
 	if admin != nil {
 		actor, actorID = admin.ActorName(), admin.ID
 	}
-	h.AuditLog.Record(audit.Entry{
+	if err := h.AuditLog.Record(audit.Entry{
 		TenantID: tenantctx.FromContext(r.Context()),
 		Actor:    actor, ActorID: actorID,
 		Action: action, Target: target, TargetID: targetID,
 		Result: audit.ResultSuccess, Detail: detail,
-	})
+	}); err != nil {
+		log.Printf("marketing: audit %s: %v", action, err)
+	}
 }
 
 // --- Admin Campaign Handlers ---

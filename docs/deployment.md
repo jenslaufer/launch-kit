@@ -231,22 +231,43 @@ both set, else the password. A relay gets its own client with
 **Change capabilities later.** The tool's own client gets 403 on
 `setClientCapabilities`. Use the human admin: a second env file (mode 600)
 with `LAUNCH_KIT_ADMIN_EMAIL` and `LAUNCH_KIT_ADMIN_PASSWORD` and no client,
-passed as `--agent-env FILE`. Delete that file afterwards. With TOTP on, that
-login answers `mfa_required`; delete the client and create a new one instead.
+passed as `--agent-env FILE`. Afterwards delete that file and the login token
+next to it, `FILE.token`. That login fails with `mfa_required` while the admin
+has TOTP. **Do not delete the working client then**: a new one has no
+capabilities, and no client can grant them. Either grant with another human
+platform admin without TOTP, or remove the factor on the server
+(`two-factor-reset`, see [below](#two-factor-sign-in)), grant, and enroll again.
 
-**A secret leaked.**
+**A `suppression:write` secret leaked.** Delete the client. Then remove the
+suppressions it added (`suppression_create`, `actor_id` = client id).
 
-1. Delete the client: `deleteClient --confirm --param slug=default --param
-   id=<client_id>`. This works with the client's own token and stops every
-   token it was issued.
-2. Read the audit log of the platform tenant and of every tenant (table
-   `audit_logs`, actor `client:<name>`, `actor_id` = client id):
-   `user_role_change`, `client_create`, `client_secret_rotate`,
-   `client_capability_change`, `tenant_import`, `tenant_export` and
-   `tenant_update`.
-3. Compare `listUsers` (role `admin`) and `listClients` of the platform tenant
-   with what you expect. Accounts that signed up themselves are audited as
-   `register`.
+**A `platform:admin` secret leaked.** Treat the whole instance as compromised.
+Whoever held it could read every tenant, make admins, and point the platform
+tenant's SMTP at their own server to catch an admin's password reset mail.
+That takeover survives the deletion of the client.
+
+1. Delete the client at once: `deleteClient --confirm --param slug=default
+   --param id=<client_id>`. This works with the client's own token and stops
+   all its tokens. The next steps need the human admin (see above).
+2. Find out when the secret leaked and what happened since: every entry in the
+   table `audit_logs`, all tenants, not only those with the client's
+   `actor_id`. A second client or a hijacked admin account has another actor.
+3. If anything there is not yours, restore the database backup from before the
+   leak. This is the only step that undoes every change. Sign-ups, contacts
+   and mails since then are lost. The backup brings the leaked client back:
+   delete it again before the instance is reachable.
+4. If you do not restore, check by hand, in this order:
+   - SMTP settings of every tenant with a `tenant_update` entry that names
+     `smtp`, the platform tenant first. Until they are right, reset mails go
+     to the attacker.
+   - New password for every platform admin; look for `password_reset_request`
+     and `password_reset` entries.
+   - `listUsers` (role `admin`) and `listClients` of **every** tenant: unknown
+     admins, clients, redirect URIs. Rotate the secret of each client with a
+     `client_secret_rotate`, `client_type_change` or `client_create` entry you
+     do not know, or delete it.
+5. A `tenant_export` entry you do not know means that tenant's users and
+   contacts are disclosed. Check your duty to notify them.
 
 ### Two-factor sign-in
 

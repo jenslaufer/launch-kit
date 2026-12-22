@@ -29,6 +29,7 @@ const (
 	ActionLeadCaptureConfirmed   Action = "lead_capture_confirmed"
 	ActionClientCreate           Action = "client_create"
 	ActionClientDelete           Action = "client_delete"
+	ActionClientUpdate           Action = "client_update"
 	ActionUserRoleChange         Action = "user_role_change"
 	ActionUserDelete             Action = "user_delete"
 	ActionClientSecretRotate     Action = "client_secret_rotate"

@@ -67,6 +67,52 @@ func TestTenantOperations_AuditNamesTheClient(t *testing.T) {
 	}
 }
 
+// A tenant:create client is named too, and learns no id of a foreign slug.
+func TestTenantCreate_AuditNamesTheCreatorClient(t *testing.T) {
+	e := newSuppressionEnv(t)
+	s := e.iam.ForTenant(e.platform.ID)
+	c, _, err := s.CreateClient("creator", []string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetClientCanCreateTenants(c.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	ts, err := e.registry.ForTenant(e.platform.ID, e.platform.Slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := ts.CreateServiceToken(c.ID, c.ID, e.platform.ID, []string{"tenant:create"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := tenant.NewExportImportHandler(e.tenants, e.iam, marketing.NewStore(e.db), e.registry, e.platform.ID)
+	h.AuditLog = e.audit
+	if rec := doAdminJSON(http.HandlerFunc(h.ListOrCreate), http.MethodPost, "/admin/tenants", tok, `{"slug":"made"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", rec.Code, rec.Body)
+	}
+	got, _ := e.audit.Query(e.platform.ID, string(audit.ActionTenantCreate), 10)
+	if len(got) != 1 || got[0].Actor != "client:creator" || got[0].ActorID != c.ID {
+		t.Errorf("audit = %+v, want the creator client", got)
+	}
+}
+
+// A tenant update that fails halfway audits what was stored.
+func TestTenantUpdate_AuditsPartialWrite(t *testing.T) {
+	e := newSuppressionEnv(t)
+	_, tok := e.platformServiceToken(t, iam.CapPlatformAdmin)
+	if _, err := e.db.Exec(`CREATE TRIGGER no_smtp BEFORE UPDATE OF smtp_host ON tenants BEGIN SELECT RAISE(ABORT, 'no'); END`); err != nil {
+		t.Fatal(err)
+	}
+	h := tenant.NewExportImportHandler(e.tenants, e.iam, marketing.NewStore(e.db), e.registry, e.platform.ID)
+	h.AuditLog = e.audit
+	rec := doAdminJSON(http.HandlerFunc(h.ExportOrDelete), http.MethodPut, "/admin/tenants/"+e.acme.ID, tok, `{"registration_enabled":false,"smtp":{"smtp_from":"a@example.com"}}`)
+	got, _ := e.audit.Query(e.platform.ID, string(audit.ActionTenantUpdate), 10)
+	if rec.Code != http.StatusInternalServerError || len(got) != 1 || got[0].Detail != "registration_enabled=false" {
+		t.Errorf("update = %d %s, audit = %+v", rec.Code, rec.Body, got)
+	}
+}
+
 func TestContactImport_AuditNamesTheAdmin(t *testing.T) {
 	e := newSuppressionEnv(t)
 	h := marketing.NewHandler(marketing.NewStore(e.db), e.iam, e.registry)

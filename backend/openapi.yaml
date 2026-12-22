@@ -914,7 +914,7 @@ paths:
         in the platform tenant.
 
         `client_secret` is shown only in this response; a public client gets
-        none. `public` appears only when `true`.
+        none. `public` appears only when `true`. Audit entry `client_create`.
       security:
         - userToken: []
         - serviceToken: []
@@ -1047,7 +1047,7 @@ paths:
       operationId: updateUser
       tags: [admin-users]
       summary: Change a user's name or role
-      description: An omitted or empty `name` or `role` keeps the stored value. `role` must be `user` or `admin`.
+      description: An omitted or empty `name` or `role` keeps the stored value. `role` must be `user` or `admin`. A role change writes the audit entry `user_role_change`.
       security:
         - userToken: []
         - serviceToken: []
@@ -1077,7 +1077,7 @@ paths:
       operationId: deleteUser
       tags: [admin-users]
       summary: Delete a user
-      description: Deleting yourself answers 400 `invalid_request`. Ends all SSO sessions of the user and revokes the refresh tokens issued under them.
+      description: Deleting yourself answers 400 `invalid_request`. Ends all SSO sessions of the user and revokes the refresh tokens issued under them. Audit entry `user_delete`, with the user id only.
       security:
         - userToken: []
         - serviceToken: []
@@ -1155,7 +1155,8 @@ paths:
           (`Cache-Control: no-store`), stored only as a bcrypt hash.
         - `public: true` on a confidential client deletes its secret: it stops
           working at once and the app must use PKCE. Issued tokens stay valid
-          until they expire.
+          until they expire. Its platform capabilities are removed in the same
+          write (audit entry `client_capability_change`).
         - `can_create_tenants: true` needs a client that is confidential after
           the change and lives in the platform tenant.
 
@@ -1202,7 +1203,7 @@ paths:
       operationId: deleteClient
       tags: [admin-clients]
       summary: Delete a client
-      description: 'Admin user token; service tokens without `platform:admin` get 403. The client''s secret stops working at once. An id that is no UUID answers 400, an unknown client 404.'
+      description: 'Admin user token; service tokens without `platform:admin` get 403. The client''s secret stops working at once. An id that is no UUID answers 400, an unknown client 404. Audit entry `client_delete`.'
       security:
         - userToken: []
         - serviceToken: []
@@ -3605,7 +3606,7 @@ paths:
       operationId: createTenant
       tags: [platform-tenants]
       summary: Create a tenant
-      description: A platform admin or a `tenant:create` service token. `name` defaults to the slug.
+      description: A platform admin or a `tenant:create` service token. `name` defaults to the slug. Audit entry `tenant_create`.
       security: &platformAdminOrCreator
         - userToken: []
         - serviceToken: []
@@ -3773,6 +3774,7 @@ paths:
         stored rate. An unknown key inside `smtp` (such as the unprefixed
         `host` of older clients) and an `smtp` block that fails validation
         (port `25` with a host set) answer 400 before anything is written.
+        Audit entry `tenant_update` with the names of the changed fields.
       security:
         - userToken: []
         - serviceToken: []
@@ -3806,7 +3808,7 @@ paths:
       operationId: deleteTenant
       tags: [platform-tenants]
       summary: Delete a tenant and all its data
-      description: Platform admin only. Cascades to every row of the tenant, its sessions and its attachment objects in S3. The platform tenant cannot be deleted (409).
+      description: Platform admin only. Cascades to every row of the tenant, its sessions and its attachment objects in S3. The platform tenant cannot be deleted (409). Audit entry `tenant_delete`.
       security:
         - userToken: []
         - serviceToken: []

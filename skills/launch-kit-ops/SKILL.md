@@ -151,14 +151,14 @@ node tools/launch-kit-admin.mjs listTenants && rm ~/.config/launch-kit/admin-too
 
 Then blank `LAUNCH_KIT_ADMIN_PASSWORD` in `.env.agent`.
 
-Only the human admin changes capabilities; the tool's own client gets 403. For a later `setClientCapabilities` the human fills a second env file (mode 600) with the admin email and password and no client; pass it with `--agent-env FILE` and delete it afterwards. `--json '{"capabilities":[]}'` revokes at once.
+Only the human admin changes capabilities; the tool's own client gets 403. For a later `setClientCapabilities` the human fills a second env file (mode 600) with the admin email and password and no client; pass it with `--agent-env FILE`, then delete `FILE` and `FILE.token`. `mfa_required`: the admin has TOTP. Do not delete the working client, a new one cannot get capabilities; follow docs/deployment.md, "Change capabilities later". `--json '{"capabilities":[]}'` revokes at once.
 
-Leaked secret: **ask the human**, then delete the client. This also works with the client's own token:
+Leaked secret: **ask the human**, then delete the client at once. This also works with the client's own token:
 
 ```sh
 node tools/launch-kit-admin.mjs deleteClient --confirm --param slug=<DEFAULT_TENANT> --param id=<client_id>
 ```
 
-Then follow docs/deployment.md, "A secret leaked": audit log, admins, clients.
+Deleting it does not undo what was done with it. A leaked `platform:admin` secret means the whole instance is compromised: go through docs/deployment.md, "A `platform:admin` secret leaked", with the human, step by step.
 
 Next: `launch-kit-tenant`.

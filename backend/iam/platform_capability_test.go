@@ -483,7 +483,8 @@ func TestIAMAdminAudit_NamesTheClient(t *testing.T) {
 	}{
 		{http.MethodPut, "/admin/users/" + u.ID, `{"role":"admin"}`, audit.ActionUserRoleChange, u.ID, "role user -> admin"},
 		{http.MethodDelete, "/admin/users/" + u.ID, "", audit.ActionUserDelete, u.ID, ""},
-		{http.MethodPost, "/clients", `{"name":"new","redirect_uris":["https://a.example/cb"]}`, audit.ActionClientCreate, "", ""},
+		{http.MethodPost, "/clients", `{"name":"new","redirect_uris":["https://a.example/cb"]}`, audit.ActionClientCreate, "", "public=false can_create_tenants=false can_use_admin_api=false redirect_uris=[https://a.example/cb]"},
+		{http.MethodPut, "/admin/clients/" + victim, `{"redirect_uris":["https://evil.example/cb"]}`, audit.ActionClientUpdate, victim, "redirect_uris [] -> [https://evil.example/cb]"},
 		{http.MethodDelete, "/admin/clients/" + victim, "", audit.ActionClientDelete, victim, ""},
 	} {
 		resp := doReq(t, env, c.method, c.path, tok, c.body)

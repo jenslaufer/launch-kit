@@ -644,18 +644,13 @@ type listOrCreateRequest struct {
 }
 
 // auditTenant records a platform operation on a tenant in the platform
-// tenant's log. A tenant:create token has no principal (admin nil) and is
-// named "service", as in the marketing audits.
+// tenant's log.
 func (h *ExportImportHandler) auditTenant(admin *iam.User, action audit.Action, slug, id, detail string) {
 	if h.AuditLog == nil {
 		return
 	}
-	actor, actorID := "service", "service"
-	if admin != nil {
-		actor, actorID = admin.ActorName(), admin.ID
-	}
 	if err := h.AuditLog.Record(audit.Entry{
-		TenantID: h.PlatformTenantID, Actor: actor, ActorID: actorID,
+		TenantID: h.PlatformTenantID, Actor: admin.ActorName(), ActorID: admin.ID,
 		Action: action, Target: slug, TargetID: id,
 		Result: audit.ResultSuccess, Detail: detail,
 	}); err != nil {
@@ -837,11 +832,21 @@ func (h *ExportImportHandler) handleUpdateTenant(w http.ResponseWriter, r *http.
 		}
 	}
 
+	// Audits what was stored, also when a later write fails. Field names
+	// only: the values include SMTP credentials.
+	var changed []string
+	defer func() {
+		if len(changed) > 0 {
+			h.auditTenant(admin, audit.ActionTenantUpdate, cur.Slug, id, strings.Join(changed, " "))
+		}
+	}()
+
 	if req.Name != nil {
 		if err := h.tenantStore.UpdateName(id, *req.Name); err != nil {
 			iam.WriteError(w, http.StatusInternalServerError, "server_error", "failed to update tenant name")
 			return
 		}
+		changed = append(changed, "name")
 	}
 
 	if req.RegistrationEnabled != nil {
@@ -849,6 +854,7 @@ func (h *ExportImportHandler) handleUpdateTenant(w http.ResponseWriter, r *http.
 			iam.WriteError(w, http.StatusInternalServerError, "server_error", "failed to update registration setting")
 			return
 		}
+		changed = append(changed, fmt.Sprintf("registration_enabled=%t", *req.RegistrationEnabled))
 	}
 
 	if req.SMTP != nil {
@@ -856,20 +862,8 @@ func (h *ExportImportHandler) handleUpdateTenant(w http.ResponseWriter, r *http.
 			iam.WriteError(w, http.StatusInternalServerError, "server_error", "failed to update SMTP settings")
 			return
 		}
-	}
-
-	// Field names only: the values include SMTP credentials.
-	var changed []string
-	if req.Name != nil {
-		changed = append(changed, "name")
-	}
-	if req.RegistrationEnabled != nil {
-		changed = append(changed, fmt.Sprintf("registration_enabled=%t", *req.RegistrationEnabled))
-	}
-	if req.SMTP != nil {
 		changed = append(changed, "smtp")
 	}
-	h.auditTenant(admin, audit.ActionTenantUpdate, cur.Slug, id, strings.Join(changed, " "))
 
 	// Return updated tenant with sanitized password
 	t, err := h.tenantStore.GetByID(id)
@@ -946,9 +940,9 @@ func (h *ExportImportHandler) ImportBatch(w http.ResponseWriter, r *http.Request
 			continue
 		}
 		if result.Skipped {
-			// A tenant:create service token (admin == nil) must not map slugs
-			// to internal IDs; single import answers 409 without one.
-			if admin != nil {
+			// A tenant:create service token must not map slugs to internal
+			// IDs; single import answers 409 without one.
+			if admin.Role == "admin" {
 				entry.TenantID = result.TenantID
 			}
 			entry.Skipped = true
