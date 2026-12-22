@@ -196,6 +196,10 @@ type importResponse struct {
 
 // --- Programmatic import ---
 
+// errRollback marks a failed import that left a half-built tenant behind: a
+// server error, whatever stopped the import.
+var errRollback = errors.New("import rollback failed")
+
 // ImportTenantConfig imports a full tenant configuration. If the tenant already
 // exists (by slug), it returns the existing tenant ID with Skipped=true.
 func ImportTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marketing.Store, cfg ImportConfig) (*ImportResult, error) {
@@ -547,7 +551,7 @@ func ImportTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marke
 		// rollback failure must be loud and travel with the import error.
 		if delErr := tenantStore.Delete(tn.ID); delErr != nil {
 			log.Printf("[tenant.import] rollback delete failed for tenant %s (%s): %v", tn.ID, tn.Slug, delErr)
-			return nil, fmt.Errorf("%w (rollback delete also failed: %v)", err, delErr)
+			return nil, fmt.Errorf("%w: %v; import error: %v", errRollback, delErr, err)
 		}
 		return nil, err
 	}
@@ -753,15 +757,24 @@ func (h *ExportImportHandler) Import(w http.ResponseWriter, r *http.Request) {
 
 	result, err := ImportTenantConfig(h.tenantStore, h.iamStore, h.mktStore, cfg)
 	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") {
-			iam.WriteError(w, http.StatusConflict, "conflict", "tenant slug already exists")
+		if errors.Is(err, errRollback) {
+			log.Printf("[tenant.import] slug=%q: %q", cfg.Slug, err)
+			iam.WriteError(w, http.StatusInternalServerError, "server_error", "failed to import tenant; a partial tenant remains, delete it before a retry")
 			return
 		}
 		if errors.Is(err, errSealed) {
 			iam.WriteError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
+		if strings.Contains(err.Error(), "UNIQUE constraint failed: tenants.slug") {
+			iam.WriteError(w, http.StatusConflict, "conflict", "tenant slug already exists")
+			return
+		}
 		log.Printf("[tenant.import] slug=%q: %q", cfg.Slug, err)
+		if strings.Contains(err.Error(), "UNIQUE constraint failed: clients.id") {
+			iam.WriteError(w, http.StatusConflict, "conflict", "a client_id in the import is already in use on this instance or listed twice")
+			return
+		}
 		iam.WriteError(w, http.StatusInternalServerError, "server_error", "failed to import tenant")
 		return
 	}

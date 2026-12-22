@@ -36,7 +36,7 @@ sed -i "s|^ADMIN_EMAIL=.*|ADMIN_EMAIL=you@example.com|" .env
 sed -i "s|^SMTP_HOST=.*|SMTP_HOST=smtp.example.com|" .env   # same for SMTP_USER, SMTP_FROM, ...
 # Type SMTP_PASSWORD into .env with an editor.
 
-# 3. Deploy the pinned version (LAUNCH_KIT_VERSION=v1.1.0 in .env).
+# 3. Deploy the pinned version (LAUNCH_KIT_VERSION=v1.2.0 in .env).
 ./deploy.sh
 
 # 4. Check. The first certificate can take 1-2 minutes.
@@ -48,8 +48,8 @@ Copy `SMTP_ENCRYPTION_KEY` and `KEY_ENCRYPTION_KEY` into a secret store off the
 server: without them, stored SMTP passwords and signing keys cannot be read.
 
 Caddy obtains TLS certificates automatically from Let's Encrypt. Health prints
-`{"commit":"0042390","status":"ok"}` for `v1.1.0`: the commit of the pinned
-tag. Log in at `https://<domain>` as `ADMIN_EMAIL` with `ADMIN_PASSWORD` from
+`{"commit":"<7 hex>","status":"ok"}`, the commit of the pinned tag
+(`git rev-parse --short=7 'v1.2.0^{commit}'`). Log in at `https://<domain>` as `ADMIN_EMAIL` with `ADMIN_PASSWORD` from
 `.env`.
 
 An agent can run these steps for you: see the `launch-kit-setup` skill in
@@ -70,7 +70,7 @@ Pulls the pinned images and restarts services with zero-downtime health checks.
 
 `docker-compose.prod.yml` pins both images to `${LAUNCH_KIT_VERSION}` rather
 than `latest`, so deployments and rollbacks are deterministic. Set it to a
-release tag (`v1.1.0`) or a per-commit tag of a newer main commit
+release tag (`v1.2.0`) or a per-commit tag of a newer main commit
 (`sha-abc1234`) in `.env`; both images must have it. The value
 is interpolated as `image: ...:<value>`, so `sha256:` digests are not valid.
 To roll back, set the previous version and re-run `./deploy.sh`.

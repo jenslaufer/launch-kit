@@ -382,7 +382,7 @@ curl http://localhost:8080/platform/admin/tenants/TENANT_ID/export \
   -H "Authorization: Bearer $PLATFORM_ADMIN_TOKEN"
 ```
 
-Returns the tenant config. The default `mode=seed` holds users, clients, segments, contacts, mails and draft campaigns, without passwords, client secrets or the SMTP password. `mode=migration` adds every campaign with its status and recipients, the SMTP password, and the password and client-secret hashes, sealed with `SMTP_ENCRYPTION_KEY` when it is set (unsealed without it): the target opens them only with the same key (current or `SMTP_ENCRYPTION_KEY_PREVIOUS`) and in the field they were exported in. Each value also belongs to its owner: keep user emails, client IDs and `smtp_host`, `smtp_port`, `smtp_user` as exported and change them after the import. Otherwise the import answers 400 and names the entry. Values in exports from v1.1.0 or older (`sealed:v1:`) are checked by their shape only: import them unedited, then delete the file. Import into the same or a newer version: an older one does not know the seal format.
+Returns the tenant config. The default `mode=seed` holds users, clients, segments, contacts, mails and draft campaigns, without passwords, client secrets or the SMTP password. `mode=migration` adds every campaign with its status and recipients, the SMTP password, and the password and client-secret hashes, sealed with `SMTP_ENCRYPTION_KEY` when it is set (unsealed without it): the target opens them only with the same key (current or `SMTP_ENCRYPTION_KEY_PREVIOUS`) and in the field they were exported in. Each value also belongs to its owner: keep user emails, client IDs and `smtp_host`, `smtp_port`, `smtp_user` as exported. An edited one makes the import answer 400 and name the entry. After the import, only the SMTP settings can change (`updateTenant`). Values in exports from v1.1.0 or older (`sealed:v1:`) are checked by their shape only: import them unedited, then delete the file. Import into the same or a newer version: an older one does not know the seal format.
 
 ### Import to Another Instance
 
@@ -394,7 +394,7 @@ curl -X POST http://localhost:8080/platform/admin/tenants/import \
   -d @tenant-export.json
 ```
 
-If the slug already exists, the import answers 409 `conflict` and changes nothing. Only the batch import skips existing slugs.
+If the slug or a client ID already exists, the import answers 409 `conflict` and changes nothing. Only the batch import skips existing slugs.
 
 ### Batch Migration
 
