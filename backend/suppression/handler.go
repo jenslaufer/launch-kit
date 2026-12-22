@@ -31,11 +31,16 @@ const (
 )
 
 func (h *AdminHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	user, ok := iam.CheckAdminCrossTenant(h.Registry, h.IAMStore, h.PlatformTenantID, w, r)
+	rest := strings.TrimPrefix(r.URL.Path, "/admin/suppressions")
+	// A relay holding only suppression:write may add entries, nothing else (#35).
+	capability := iam.CapPlatformAdmin
+	if rest == "" && r.Method == http.MethodPost {
+		capability = iam.CapSuppressionWrite
+	}
+	user, ok := iam.CheckPlatformAdminOrCapability(h.Registry, h.IAMStore, h.PlatformTenantID, capability, w, r)
 	if !ok {
 		return
 	}
-	rest := strings.TrimPrefix(r.URL.Path, "/admin/suppressions")
 	if rest == "" {
 		switch r.Method {
 		case http.MethodGet:
@@ -194,7 +199,7 @@ func (h *AdminHandler) audit(action audit.Action, user *iam.User, e *Entry) {
 		Detail: e.auditDetail(),
 	}
 	if user != nil {
-		entry.Actor, entry.ActorID = user.Email, user.ID
+		entry.Actor, entry.ActorID = user.ActorName(), user.ID
 	}
 	if err := h.AuditLog.Record(entry); err != nil {
 		log.Printf("suppression: audit %s: %v", action, err)

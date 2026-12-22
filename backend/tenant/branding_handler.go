@@ -166,7 +166,7 @@ func (h *BrandingHandler) audit(r *http.Request, user *iam.User, action audit.Ac
 	}
 	actor, actorID := "service", "service"
 	if user != nil {
-		actor, actorID = user.Email, user.ID
+		actor, actorID = user.ActorName(), user.ID
 	}
 	tid := tenantctx.FromContext(r.Context())
 	h.AuditLog.Record(audit.Entry{TenantID: tid, Actor: actor, ActorID: actorID, Action: action, Target: "branding", TargetID: tid, Result: audit.ResultSuccess})

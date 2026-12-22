@@ -80,7 +80,7 @@ tags:
   - name: debug
     description: Registered only with `MAILER_MODE=capture` (local development, E2E tests).
   - name: platform-tenants
-    description: Tenant management. Platform admin token; some operations also take a `tenant:create` service token. No tenant middleware runs in front of these routes.
+    description: Tenant management. Platform admin token (a user, or a client with `platform:admin`); some operations also take a `tenant:create` service token. No tenant middleware runs in front of these routes.
   - name: platform-suppressions
     description: Addresses that hard-bounced, complained or were blocked by an admin. One list for all tenants; no path sends mail to them. Amazon SES feeds it through the public, signature-checked SNS endpoint; other providers through a relay calling createSuppression. The admin routes take a platform admin token.
   - name: platform
@@ -1234,6 +1234,49 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/ServerError'}
+
+  /t/{slug}/auth/admin/clients/{id}/capabilities:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/Id'
+    put:
+      operationId: setClientCapabilities
+      tags: [admin-clients]
+      summary: Set a platform client's capabilities
+      description: |
+        Replaces the capabilities of a confidential client of the platform
+        tenant. Its `client_credentials` tokens then act without the admin
+        password: `platform:admin` allows every platform admin operation on
+        every tenant (the operator tool), `suppression:write` allows only
+        createSuppression (a bounce relay). The checks read the stored
+        capabilities on every request, so an empty list revokes them at once.
+        Only a human platform admin may call this; any service token and any
+        other tenant get 403. Unknown names or a public client answer 400. A
+        change writes the audit entry `client_capability_change`.
+      security:
+        - userToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ClientCapabilities'}
+      responses:
+        '200':
+          description: The stored capabilities.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ClientCapabilities'
+                  - type: object
+                    properties:
+                      client_id: {type: string, format: uuid}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '405': {$ref: '#/components/responses/MethodNotAllowed'}
         '500': {$ref: '#/components/responses/ServerError'}
 
   # ---------------------------------------------------------------- account pages
@@ -3834,15 +3877,18 @@ paths:
       tags: [platform-suppressions]
       summary: Add an address to the suppression list
       description: |
-        Platform admin only. Blocks an address by hand, or feeds in bounces and
-        complaints from a mail provider without a built-in adapter: a relay
-        verifies that provider's webhook and calls this operation with
-        `reason`, `source` (the provider, e.g. `postmark`) and `message_id`.
-        An address already on the list keeps its first report; the answer is
-        then 200 with that entry and no audit entry. A new entry writes the
-        audit entry `suppression_create` in the platform tenant.
+        Platform admin, or a platform-tenant client with the capability
+        `suppression:write` (see setClientCapabilities). Blocks an address by
+        hand, or feeds in bounces and complaints from a mail provider without
+        a built-in adapter: a relay verifies that provider's webhook and calls
+        this operation with `reason`, `source` (the provider, e.g. `postmark`)
+        and `message_id`. An address already on the list keeps its first
+        report; the answer is then 200 with that entry and no audit entry. A
+        new entry writes the audit entry `suppression_create` in the platform
+        tenant; for a client it names the client.
       security:
         - userToken: []
+        - serviceToken: []
       requestBody:
         required: true
         content:
@@ -4034,7 +4080,11 @@ components:
         marketing admin APIs, branding and `/events`. It gets 403
         `insufficient_scope` on user endpoints and the IAM admin APIs. A
         platform-tenant client with `can_create_tenants` gets `caps:
-        ["tenant:create"]`, which allows creating and importing tenants.
+        ["tenant:create"]`, which allows creating and importing tenants. A
+        platform-tenant client with capabilities (setClientCapabilities) gets
+        them in `caps` too: `platform:admin` acts as the platform admin on
+        every admin endpoint, `suppression:write` only on createSuppression.
+        The server checks the stored capabilities, not the claim.
     clientBasic:
       type: http
       scheme: basic
@@ -4388,6 +4438,15 @@ components:
         public: {type: boolean}
         can_create_tenants: {type: boolean}
         can_use_admin_api: {type: boolean, description: 'Confidential clients only; turning a client public drops it (audit `client_capability_change`).'}
+    ClientCapabilities:
+      type: object
+      required: [capabilities]
+      properties:
+        capabilities:
+          type: array
+          uniqueItems: true
+          items: {type: string, enum: ['platform:admin', 'suppression:write']}
+
     ClientSecret:
       type: object
       properties:

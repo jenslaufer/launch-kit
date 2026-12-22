@@ -819,7 +819,7 @@ func (h *Handler) auditSegment(r *http.Request, admin *iam.User, action audit.Ac
 	}
 	actor, actorID := "service", "service"
 	if admin != nil {
-		actor, actorID = admin.Email, admin.ID
+		actor, actorID = admin.ActorName(), admin.ID
 	}
 	h.AuditLog.Record(audit.Entry{
 		TenantID: tenantctx.FromContext(r.Context()),

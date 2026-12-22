@@ -32,6 +32,9 @@ func NewStore(db *sql.DB) *Store {
 		if err := EnsureTwoFactorSchema(db); err != nil {
 			log.Printf("[iam.store] two-factor schema: %v", err)
 		}
+		if err := EnsureClientCapabilitySchema(db); err != nil {
+			log.Printf("[iam.store] client capability schema: %v", err)
+		}
 	}
 	return &Store{db: db}
 }
@@ -632,6 +635,10 @@ func (s *Store) saveClient(read, c *Client) error {
 }
 
 func (s *Store) DeleteClient(id string) error {
+	// The foreign key cascades too; this also holds where foreign keys are off.
+	if _, err := s.db.Exec("DELETE FROM client_capabilities WHERE client_id IN (SELECT id FROM clients WHERE id = ? AND tenant_id = ?)", id, s.tenantID); err != nil {
+		return err
+	}
 	result, err := s.db.Exec("DELETE FROM clients WHERE id = ? AND tenant_id = ?", id, s.tenantID)
 	if err != nil {
 		return err

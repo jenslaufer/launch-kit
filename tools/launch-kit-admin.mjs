@@ -4,8 +4,9 @@
 //        [--secret-out FILE] [--out FILE] [--confirm] [--agent-env FILE]
 // --agent-env defaults to ./.env.agent if it exists (a clone of the repo), else to
 // ${XDG_CONFIG_HOME:-~/.config}/launch-kit/.env.agent, outside any project (plugin installs).
-// Logs in as the platform admin from .env.agent (POST /t/<LAUNCH_KIT_TENANT>/auth/login, no client_id) and
-// caches the one-hour token in <agent-env>.token (mode 600). Calls LAUNCH_KIT_URL only.
+// Authenticates from .env.agent: with LAUNCH_KIT_CLIENT_ID and LAUNCH_KIT_CLIENT_SECRET (a platform-tenant client
+// with platform:admin) through client_credentials, else as the platform admin (POST /t/<LAUNCH_KIT_TENANT>/auth/login,
+// no client_id). Caches the one-hour token in <agent-env>.token (mode 600). Calls LAUNCH_KIT_URL only.
 // Never prints tokens, passwords or client secrets: they are redacted, written to --secret-out, or read via --secret.
 import fs from 'node:fs'
 import os from 'node:os'
@@ -38,7 +39,7 @@ export const OPERATIONS = loadOperations()
 // Deletes, sends, secret rotation, changes that can lock people out or overwrite a tenant,
 // and createSuppression, which stops mail to an address from every tenant.
 const CONFIRM = new Set(['sendCampaign', 'activateFlow', 'rotateClientSecret', 'updateTenant', 'updateUser', 'updateClient',
-  'importTenant', 'importTenantBatch', 'importContacts', 'createSuppression'])
+  'importTenant', 'importTenantBatch', 'importContacts', 'createSuppression', 'setClientCapabilities'])
 export const needsConfirm = (op) => CONFIRM.has(op) || op.startsWith('delete') || op === 'removeSegmentContact'
 
 // Replaces every occurrence of the given values in all strings of v. Runs before
@@ -76,12 +77,25 @@ function writePrivate(file, data) {
   fs.writeFileSync(file, data, { mode: 0o600 })
 }
 
+// The identity the token belongs to: the client when one is configured, else the admin email.
+const identity = (env) => (env.LAUNCH_KIT_CLIENT_ID ? `client:${env.LAUNCH_KIT_CLIENT_ID}` : env.LAUNCH_KIT_ADMIN_EMAIL)
+
 async function login(env) {
-  const res = await fetch(`${env.LAUNCH_KIT_URL}/t/${encodeURIComponent(env.LAUNCH_KIT_TENANT || 'default')}/auth/login`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error',
-    body: JSON.stringify({ email: env.LAUNCH_KIT_ADMIN_EMAIL, password: env.LAUNCH_KIT_ADMIN_PASSWORD }),
-  })
-  if (!res.ok) throw new Error(`login failed: status ${res.status}${await errorFields(res, [env.LAUNCH_KIT_ADMIN_PASSWORD])}`)
+  const auth = `${env.LAUNCH_KIT_URL}/t/${encodeURIComponent(env.LAUNCH_KIT_TENANT || 'default')}/auth`
+  const res = env.LAUNCH_KIT_CLIENT_ID
+    ? await fetch(`${auth}/token`, {
+      method: 'POST', redirect: 'error',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        authorization: `Basic ${Buffer.from(`${encodeURIComponent(env.LAUNCH_KIT_CLIENT_ID)}:${encodeURIComponent(env.LAUNCH_KIT_CLIENT_SECRET)}`).toString('base64')}`,
+      },
+      body: 'grant_type=client_credentials',
+    })
+    : await fetch(`${auth}/login`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error',
+      body: JSON.stringify({ email: env.LAUNCH_KIT_ADMIN_EMAIL, password: env.LAUNCH_KIT_ADMIN_PASSWORD }),
+    })
+  if (!res.ok) throw new Error(`login failed: status ${res.status}${await errorFields(res, [env.LAUNCH_KIT_ADMIN_PASSWORD, env.LAUNCH_KIT_CLIENT_SECRET])}`)
   const { access_token: token, expires_in: ttl = 3600 } = await res.json()
   return { token, exp: Date.now() + ttl * 1000 }
 }
@@ -142,8 +156,10 @@ async function main() {
   const envFile = v['agent-env'] ?? (fs.existsSync('.env.agent') ? '.env.agent'
     : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'launch-kit', '.env.agent'))
   const env = readEnvFile(envFile)
-  const missing = ['LAUNCH_KIT_URL', 'LAUNCH_KIT_ADMIN_EMAIL', 'LAUNCH_KIT_ADMIN_PASSWORD'].filter((k) => !env[k])
-  if (missing.length) throw new Error(`missing in ${envFile}: ${missing.join(', ')}`)
+  if (!env.LAUNCH_KIT_URL) throw new Error(`missing in ${envFile}: LAUNCH_KIT_URL`)
+  if (!(env.LAUNCH_KIT_CLIENT_ID && env.LAUNCH_KIT_CLIENT_SECRET) && !(env.LAUNCH_KIT_ADMIN_EMAIL && env.LAUNCH_KIT_ADMIN_PASSWORD)) {
+    throw new Error(`missing in ${envFile}: LAUNCH_KIT_CLIENT_ID and LAUNCH_KIT_CLIENT_SECRET, or LAUNCH_KIT_ADMIN_EMAIL and LAUNCH_KIT_ADMIN_PASSWORD`)
+  }
   env.LAUNCH_KIT_URL = env.LAUNCH_KIT_URL.replace(/\/$/, '')
   const url = new URL(env.LAUNCH_KIT_URL)
   if (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
@@ -162,11 +178,11 @@ async function main() {
   const cacheFile = `${envFile}.token`
   let cached
   try { cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8')) } catch { /* no cache */ }
-  const fresh = cached?.url === env.LAUNCH_KIT_URL && cached?.email === env.LAUNCH_KIT_ADMIN_EMAIL && cached.exp > Date.now() + 60_000
+  const fresh = cached?.url === env.LAUNCH_KIT_URL && cached?.email === identity(env) && cached.exp > Date.now() + 60_000
   let { token } = fresh ? cached : {}
   const relogin = async () => {
     const t = await login(env)
-    writePrivate(cacheFile, JSON.stringify({ url: env.LAUNCH_KIT_URL, email: env.LAUNCH_KIT_ADMIN_EMAIL, ...t }))
+    writePrivate(cacheFile, JSON.stringify({ url: env.LAUNCH_KIT_URL, email: identity(env), ...t }))
     return t.token
   }
   token ??= await relogin()
@@ -179,7 +195,7 @@ async function main() {
   })
   let res = await send(token)
   if (res.status === 401 && fresh) res = await send(await relogin())
-  if (!res.ok) throw new Error(`${op} failed: status ${res.status}${await errorFields(res, [token, env.LAUNCH_KIT_ADMIN_PASSWORD, ...injected])}`)
+  if (!res.ok) throw new Error(`${op} failed: status ${res.status}${await errorFields(res, [token, env.LAUNCH_KIT_ADMIN_PASSWORD, env.LAUNCH_KIT_CLIENT_SECRET, ...injected])}`)
 
   const text = await res.text()
   if (v.out) {
