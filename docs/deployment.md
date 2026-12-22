@@ -323,11 +323,33 @@ Replace `<volume>` with the data volume, e.g. `deploy_launch-kit-data`.
        UNION ALL SELECT 'can_create_tenants was revoked', o.id, o.name FROM main.clients o JOIN now.clients n ON n.id = o.id WHERE o.can_create_tenants > n.can_create_tenants
        UNION ALL SELECT 'can_use_admin_api was revoked', o.id, o.name FROM main.clients o JOIN now.clients n ON n.id = o.id WHERE o.can_use_admin_api > n.can_use_admin_api
        UNION ALL SELECT c.capability || ' was revoked', o.id, o.name FROM main.client_capabilities c JOIN main.clients o ON o.id = c.client_id JOIN now.clients n ON n.id = o.id
-         WHERE NOT EXISTS (SELECT 1 FROM now.client_capabilities k WHERE k.client_id = c.client_id AND k.capability = c.capability);"
+         WHERE NOT EXISTS (SELECT 1 FROM now.client_capabilities k WHERE k.client_id = c.client_id AND k.capability = c.capability)
+       ;"
    ```
 
    `no such table: main.client_capabilities`: the backup is older than these
-   rights. Leave out the last `UNION ALL SELECT` with its `WHERE`.
+   rights. Leave out the last `UNION ALL SELECT` with its `WHERE`, and the
+   `DELETE FROM client_capabilities` below.
+
+   `no such column: o.can_use_admin_api`: the backup is older than that right,
+   and the next start would give it to every confidential client. Add the
+   column yourself with the grants of the copy, then list again:
+
+   ```bash
+   docker run --rm -u 0 -v <volume>:/data -v /root/keep:/keep keinos/sqlite3 \
+     sqlite3 -bail /data/launch-kit.db "
+       ATTACH '/keep/<copy-from-step-1>' AS now;
+       BEGIN;
+       ALTER TABLE main.clients ADD COLUMN can_use_admin_api INTEGER NOT NULL DEFAULT 0;
+       UPDATE main.clients SET can_use_admin_api = 1 WHERE public = 0
+         AND id IN (SELECT id FROM now.clients WHERE can_use_admin_api = 1);
+       COMMIT;
+       SELECT id, name, can_use_admin_api FROM main.clients WHERE public = 0;"
+   ```
+
+   The grants come from the time after the leak, so check each line it prints:
+   the attacker may have set or removed one. Correct them with the
+   `can_use_admin_api` line below (`1` grants, `0` revokes).
 
    Some of it may be the attacker's work, so decide per line. Repeat what you
    or the people concerned did, before the start. Set the ids and keep only the

@@ -115,9 +115,9 @@ git clone https://github.com/jenslaufer/launch-kit.git /opt/launch-kit && cd /op
 cp .env.example .env && chmod 600 .env
 for k in SIGNING_KEY SMTP_ENCRYPTION_KEY KEY_ENCRYPTION_KEY; do sed -i "s|^$k=\$|$k=$(openssl rand -hex 32)|" .env; done
 sed -i "s|^ADMIN_PASSWORD=\$|ADMIN_PASSWORD=$(openssl rand -base64 24)|" .env
-# Set DOMAIN, ADMIN_EMAIL and SMTP_* in .env. LAUNCH_KIT_VERSION is pinned to v1.1.0.
+# Set DOMAIN, ADMIN_EMAIL and SMTP_* in .env. LAUNCH_KIT_VERSION is pinned to v1.2.0.
 ./deploy.sh
-curl -s https://<domain>/platform/health   # {"commit":"0042390","status":"ok"}; the first certificate takes 1-2 minutes
+curl -s https://<domain>/platform/health   # {"commit":"<7 hex>","status":"ok"}, the commit of the tag; the first certificate takes 1-2 minutes
 ```
 
 Step by step, with firewall rules, updates and backups: [deploy/README.md](deploy/README.md). Reverse proxy, SMTP and key handling: [Deployment Guide](docs/deployment.md).

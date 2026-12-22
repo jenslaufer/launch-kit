@@ -16,7 +16,7 @@ curl -s <base>/version.json      # frontend commit
 
 `<base>` is `https://<domain>` in production, `http://localhost:<EXTERNAL_PORT>` locally.
 
-Both commits must match `LAUNCH_KIT_VERSION` in `deploy/.env`: `sha-<commit>` carries it in the name, a release tag points at it (`v1.1.0` is `0042390`; else `git rev-parse --short=7 '<tag>^{commit}'`). Different commits mean a partial deploy; the admin sidebar turns amber.
+Both commits must match `LAUNCH_KIT_VERSION` in `deploy/.env`: `sha-<commit>` carries it in the name, a release tag points at it (`git rev-parse --short=7 '<tag>^{commit}'`). Different commits mean a partial deploy; the admin sidebar turns amber.
 
 ## 2. Startup warnings
 
@@ -88,7 +88,7 @@ node tools/launch-kit-admin.mjs importTenant --agent-env .env.agent.target --con
 ```
 
 - 201: the tool prints only the `warnings` of the result (dropped flags, skipped contacts); the rest stays in the file.
-- 409 `conflict`: the slug exists on the target.
+- 409 `conflict`: the slug exists on the target, or a `client_id` is already in use there; the message says which.
 - `--out` keeps the import result in a mode-600 file instead of the output: after a seed import it holds the new secrets of confidential clients. The human hands them to the apps; never print the file.
 
 Then `rm ~/launch-kit-exports/<slug>.json`.
