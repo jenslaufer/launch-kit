@@ -29,6 +29,14 @@ describe('loginApi', () => {
     expect(axios.post).toHaveBeenCalledWith('/t/acme/auth/login', { email: 'a@b.com', password: 'pass' })
   })
 
+  it('adds otp only when a code is given', async () => {
+    axios.post.mockResolvedValue({ data: {} })
+    const { loginApi } = await import('../auth.js')
+
+    await loginApi('a@b.com', 'pass', 'acme', '123456')
+    expect(axios.post).toHaveBeenCalledWith('/t/acme/auth/login', { email: 'a@b.com', password: 'pass', otp: '123456' })
+  })
+
   it('propagates API errors', async () => {
     axios.post.mockRejectedValue(new Error('Network error'))
     const { loginApi } = await import('../auth.js')

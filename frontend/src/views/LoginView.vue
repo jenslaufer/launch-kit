@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth.js'
@@ -15,6 +15,10 @@ const { t } = useI18n()
 const tenant = ref('')
 const email = ref('')
 const password = ref('')
+// Set once the password is accepted and the account asks for a second factor.
+const codeStep = ref(false)
+const code = ref('')
+const codeInput = useTemplateRef('codeInput')
 const error = ref('')
 const loading = ref(false)
 
@@ -35,17 +39,36 @@ const forgotPasswordUrl = computed(() => `${authBase.value}/forgot-password`)
 const googleLoginEnabled = import.meta.env.VITE_GOOGLE_LOGIN_ENABLED === 'true'
 const googleStartUrl = computed(() => `${authBase.value}/google/start`)
 
+function backToPassword() {
+  codeStep.value = false
+  code.value = ''
+  password.value = ''
+  error.value = ''
+}
+
 async function submit() {
   error.value = ''
   loading.value = true
   try {
-    await auth.login(email.value, password.value, slug.value)
+    const otp = codeStep.value ? [code.value.trim()] : []
+    await auth.login(email.value, password.value, slug.value, ...otp)
     router.push('/dashboard')
+    return
   } catch (e) {
     if (!e?.response && e?.code !== 'not_admin') console.error(e)
-    error.value = loginErrorMessage(e, slug.value, t)
+    const apiError = e?.response?.data?.error
+    const needsCode = apiError === 'mfa_required' && !codeStep.value
+    if (needsCode) codeStep.value = true
+    // The code cannot help here: the password or the account is refused.
+    else if (codeStep.value && (apiError === 'invalid_grant' || e?.code === 'not_admin')) backToPassword()
+    if (!needsCode) error.value = loginErrorMessage(e, slug.value, t)
   } finally {
     loading.value = false
+  }
+  if (codeStep.value) {
+    code.value = ''
+    await nextTick() // the field is disabled while loading
+    codeInput.value?.focus()
   }
 }
 </script>
@@ -65,7 +88,7 @@ async function submit() {
 
     <main class="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-6 py-4 [@media(min-height:700px)]:py-8">
       <div class="mb-5 [@media(min-height:700px)]:mb-8">
-        <h1 class="text-[1.75rem]/[1.15] font-[650] tracking-[-0.025em] text-balance">{{ t('login.title') }}</h1>
+        <h1 class="text-[1.75rem]/[1.15] font-[650] tracking-[-0.025em] text-balance">{{ t(codeStep ? 'login.codeTitle' : 'login.title') }}</h1>
         <p class="mt-1 text-muted [@media(min-height:700px)]:mt-2">{{ t('login.subtitle') }}</p>
       </div>
 
@@ -78,56 +101,77 @@ async function submit() {
           {{ error }}
         </div>
 
-        <BaseInput
-          size="lg"
-          :label="t('login.tenant')"
-          v-model="tenant"
-          :hint="t('login.tenantHint')"
-          :disabled="loading"
-        />
-        <BaseInput
-          size="lg"
-          :label="t('login.email')"
-          type="email"
-          v-model="email"
-          :placeholder="t('login.emailPlaceholder')"
-          required
-          :disabled="loading"
-        />
-        <!-- The link shares the label row, as on the hosted login. -->
-        <div class="relative">
+        <template v-if="codeStep">
           <BaseInput
+            ref="codeInput"
             size="lg"
-            :label="t('login.password')"
-            type="password"
-            v-model="password"
-            placeholder="••••••••"
+            :label="t('login.code')"
+            v-model="code"
+            :hint="t('login.codeHint')"
+            autocomplete="one-time-code"
             required
             :disabled="loading"
           />
-          <a
-            :href="forgotPasswordUrl"
-            class="absolute top-0 right-0 text-sm font-medium text-muted underline-offset-3 outline-offset-2 outline-link hover:text-text hover:underline focus-visible:outline-2"
-          >{{ t('login.forgotPassword') }}</a>
-        </div>
+          <BaseButton type="submit" size="lg" :loading="loading" class="mt-2 w-full">
+            {{ t('login.verify') }}
+          </BaseButton>
+          <BaseButton variant="ghost" size="lg" :disabled="loading" class="w-full" @click="backToPassword">
+            {{ t('login.back') }}
+          </BaseButton>
+        </template>
 
-        <BaseButton type="submit" size="lg" :loading="loading" class="mt-2 w-full">
-          {{ t('login.submit') }}
-        </BaseButton>
-
-        <!-- Google login (only when configured) -->
-        <template v-if="googleLoginEnabled">
-          <div
-            class="flex items-center gap-3 text-sm text-muted before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border"
-          >
-            {{ t('login.or') }}
+        <template v-else>
+          <BaseInput
+            size="lg"
+            :label="t('login.tenant')"
+            v-model="tenant"
+            :hint="t('login.tenantHint')"
+            :disabled="loading"
+          />
+          <BaseInput
+            size="lg"
+            :label="t('login.email')"
+            type="email"
+            v-model="email"
+            :placeholder="t('login.emailPlaceholder')"
+            required
+            :disabled="loading"
+          />
+          <!-- The link shares the label row, as on the hosted login. -->
+          <div class="relative">
+            <BaseInput
+              size="lg"
+              :label="t('login.password')"
+              type="password"
+              v-model="password"
+              placeholder="••••••••"
+              required
+              :disabled="loading"
+            />
+            <a
+              :href="forgotPasswordUrl"
+              class="absolute top-0 right-0 text-sm font-medium text-muted underline-offset-3 outline-offset-2 outline-link hover:text-text hover:underline focus-visible:outline-2"
+            >{{ t('login.forgotPassword') }}</a>
           </div>
-          <a
-            :href="googleStartUrl"
-            class="flex min-h-12 items-center justify-center rounded-(--radius) border border-border-strong bg-surface px-4 text-base font-medium text-text outline-offset-2 outline-link transition-colors duration-150 hover:bg-surface-subtle focus-visible:outline-2 motion-reduce:transition-none"
-          >
-            {{ t('login.google') }}
-          </a>
+
+          <BaseButton type="submit" size="lg" :loading="loading" class="mt-2 w-full">
+            {{ t('login.submit') }}
+          </BaseButton>
+
+          <!-- Google login (only when configured) -->
+          <template v-if="googleLoginEnabled">
+            <div
+              class="flex items-center gap-3 text-sm text-muted before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border"
+            >
+              {{ t('login.or') }}
+            </div>
+            <a
+              :href="googleStartUrl"
+              class="flex min-h-12 items-center justify-center rounded-(--radius) border border-border-strong bg-surface px-4 text-base font-medium text-text outline-offset-2 outline-link transition-colors duration-150 hover:bg-surface-subtle focus-visible:outline-2 motion-reduce:transition-none"
+            >
+              {{ t('login.google') }}
+            </a>
+          </template>
         </template>
       </form>
     </main>

@@ -440,14 +440,14 @@ How it works for users:
   the user in.
 - ID tokens carry `amr`: `["pwd","otp"]`, `["pwd"]` or `["fed"]`.
 - `mode=migration` exports carry the secret sealed; `mode=seed` drops it.
+- The admin UI asks for the code after the password, under the same limits.
 
 **Staged rollout.** The JSON endpoint `POST /t/<slug>/auth/login` answers
-`401 mfa_required` for a user with TOTP. The admin UI and
-`tools/launch-kit-admin.mjs` with a password sign in through that endpoint, so
-**an admin who turns on TOTP can no longer use either that way**. Move the tool
-to a client first ([scoped tokens](#scoped-tokens-for-the-admin-tool-and-relays)).
-The admin UI has no code step yet: an admin who needs it keeps TOTP off. Roll
-out in this order:
+`401 mfa_required` for a user with TOTP unless the request carries the code in
+`otp`. `tools/launch-kit-admin.mjs` sends no code, so **an admin with TOTP
+cannot use the tool with a password**. Move the tool to a client first
+([scoped tokens](#scoped-tokens-for-the-admin-tool-and-relays)). Roll out in
+this order:
 
 1. Back up the database (`deploy/backup.sh`).
 2. Set `TWO_FACTOR_ENABLED=1` and restart `launch-kit`. The log shows

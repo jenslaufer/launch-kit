@@ -180,6 +180,45 @@ func (h *Handler) auditCodeFailure(store *Store, user *User, detail string) {
 	})
 }
 
+// jsonSecondFactor checks the code that POST /login carries next to a correct
+// password (#47). It returns how the user proved the second factor; with ok
+// false it has written the refusal. The attempt limit is that of the hosted
+// login and counts before the check, see secondFactor.
+func (h *Handler) jsonSecondFactor(w http.ResponseWriter, store *Store, user *User, code string) (method string, ok bool) {
+	fail := func(err error) (string, bool) {
+		log.Printf("[iam.login] two-factor tenant=%q: %v", store.TenantID(), err)
+		WriteError(w, http.StatusInternalServerError, "server_error", "two-factor check failed")
+		return "", false
+	}
+	if code == "" {
+		h.auditCodeFailure(store, user, "2fa=mfa_required")
+		WriteError(w, http.StatusUnauthorized, "mfa_required", "this account signs in with a second factor; send otp or use the hosted login")
+		return "", false
+	}
+	allowed, err := store.ReserveTwoFactorAttempt(user.ID)
+	if err != nil {
+		return fail(err)
+	}
+	if !allowed {
+		h.auditCodeFailure(store, user, "2fa=blocked")
+		WriteError(w, http.StatusTooManyRequests, "mfa_blocked", "too many wrong codes; try again later")
+		return "", false
+	}
+	method, err = store.VerifySecondFactor(user.ID, code)
+	if errors.Is(err, ErrTwoFactorCode) {
+		h.auditCodeFailure(store, user, "2fa=wrong_code")
+		WriteError(w, http.StatusUnauthorized, "invalid_otp", "wrong or already used code")
+		return "", false
+	}
+	if err != nil {
+		return fail(err)
+	}
+	if err := store.ClearTwoFactorFailures(user.ID); err != nil {
+		log.Printf("[iam.two_factor] clear failures tenant=%q: %v", store.TenantID(), err)
+	}
+	return method, true
+}
+
 func (h *Handler) twoFactorFailed(w http.ResponseWriter, r *http.Request, store *Store, err error) {
 	log.Printf("[iam.two_factor] tenant=%q: %v", store.TenantID(), err)
 	authCtxFor(r).message(w, http.StatusInternalServerError, "login.failed", "try_again_moment")

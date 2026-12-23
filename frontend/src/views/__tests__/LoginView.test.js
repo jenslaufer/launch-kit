@@ -330,6 +330,102 @@ describe('LoginView', () => {
     })
   })
 
+  describe('two-factor code step', () => {
+    const MFA = { response: { status: 401, data: { error: 'mfa_required' } } }
+    const refusal = (status, error) => ({ response: { status, data: { error } } })
+    const codeInput = (wrapper) => wrapper.find('input[autocomplete="one-time-code"]')
+    const button = (wrapper, name) => wrapper.findAll('button').find((b) => b.text() === name)
+
+    async function toCodeStep(i18n) {
+      const wrapper = mount(LoginView, {
+        attachTo: document.body,
+        global: { plugins: [createTestingPinia({ createSpy: vi.fn }), i18n ?? testI18n()] },
+      })
+      await tenantInput(wrapper).setValue('acme')
+      await wrapper.find('input[type="email"]').setValue('a@b.com')
+      await wrapper.find('input[type="password"]').setValue('secret')
+      await submitWithError(wrapper, MFA)
+      return wrapper
+    }
+
+    let wrapper
+    afterEach(() => wrapper?.unmount())
+
+    it('asks for the code in place of the password form, without an error', async () => {
+      wrapper = await toCodeStep()
+      expect(codeInput(wrapper).exists()).toBe(true)
+      expect(wrapper.findAll('input')).toHaveLength(1)
+      expect(wrapper.find('h1').text()).toBe('Two-factor authentication')
+      expect(wrapper.text()).toContain('recovery code')
+      expect(wrapper.find(ERROR_BOX).exists()).toBe(false)
+      expect(document.activeElement).toBe(codeInput(wrapper).element)
+    })
+
+    it('sends email, password and code together and opens the dashboard', async () => {
+      wrapper = await toCodeStep()
+      const { useAuthStore } = await import('../../stores/auth.js')
+      const auth = useAuthStore()
+      auth.login.mockResolvedValue()
+      await codeInput(wrapper).setValue(' 123456 ')
+      await wrapper.find('form').trigger('submit.prevent')
+      await flushPromises()
+      expect(auth.login).toHaveBeenLastCalledWith('a@b.com', 'secret', 'acme', '123456')
+      expect(mockPush).toHaveBeenCalledWith('/dashboard')
+    })
+
+    it.each([
+      [401, 'invalid_otp', 'The code is wrong or already used.'],
+      [401, 'mfa_required', 'The code is wrong or already used.'],
+      [429, 'mfa_blocked', 'Too many wrong codes. Please try again in 15 minutes.'],
+      [429, 'too_many_requests', 'Too many attempts. Please try again in a minute.'],
+    ])('after %i %s keeps the emptied, focused code field and says why', async (status, error, message) => {
+      wrapper = await toCodeStep()
+      await codeInput(wrapper).setValue('000000')
+      await submitWithError(wrapper, refusal(status, error))
+      expect(wrapper.find(ERROR_BOX).text()).toBe(message)
+      expect(codeInput(wrapper).element.value).toBe('')
+      expect(document.activeElement).toBe(codeInput(wrapper).element)
+    })
+
+    it('returns to the emptied password field when the password no longer fits', async () => {
+      wrapper = await toCodeStep()
+      await codeInput(wrapper).setValue('123456')
+      await submitWithError(wrapper, refusal(401, 'invalid_grant'))
+      expect(wrapper.find(ERROR_BOX).text()).toBe('Email or password is wrong.')
+      expect(wrapper.find('input[type="password"]').element.value).toBe('')
+    })
+
+    it('returns to the password form for a user without admin rights', async () => {
+      wrapper = await toCodeStep()
+      await codeInput(wrapper).setValue('123456')
+      await submitWithError(wrapper, Object.assign(new Error('not_admin'), { code: 'not_admin' }))
+      expect(wrapper.find(ERROR_BOX).text()).toBe('This account has no admin rights.')
+      expect(wrapper.find('input[type="email"]').exists()).toBe(true)
+    })
+
+    it('Back clears code, password and error, and keeps tenant and email', async () => {
+      wrapper = await toCodeStep()
+      await codeInput(wrapper).setValue('000000')
+      await submitWithError(wrapper, refusal(401, 'invalid_otp'))
+      await button(wrapper, 'Back').trigger('click')
+      expect(wrapper.find(ERROR_BOX).exists()).toBe(false)
+      expect(wrapper.find('input[type="password"]').element.value).toBe('')
+      expect(wrapper.find('input[type="email"]').element.value).toBe('a@b.com')
+      expect(tenantInput(wrapper).element.value).toBe('acme')
+      await submitWithError(wrapper, MFA)
+      expect(codeInput(wrapper).element.value).toBe('')
+    })
+
+    it('speaks German in a German browser', async () => {
+      wrapper = mountLogin(testI18n('de'))
+      await submitWithError(wrapper, MFA)
+      expect(wrapper.find('h1').text()).toBe('Zwei-Faktor-Anmeldung')
+      await submitWithError(wrapper, refusal(401, 'invalid_otp'))
+      expect(wrapper.find(ERROR_BOX).text()).toBe('Der Code ist falsch oder schon benutzt.')
+      expect(button(wrapper, 'Zurück')).toBeDefined()
+    })
+  })
+
   it('disables inputs during loading', async () => {
     const wrapper = mountLogin()
     const { useAuthStore } = await import('../../stores/auth.js')

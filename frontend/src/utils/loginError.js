@@ -22,6 +22,9 @@ export function loginErrorMessage(error, tenantSlug, t) {
   const { status } = response
   const apiError = response.data?.error
 
+  // Second factor: mfa_required here means the code was sent empty.
+  if (apiError === 'invalid_otp' || apiError === 'mfa_required') return t('login.errors.wrongCode')
+  if (apiError === 'mfa_blocked') return t('login.errors.codeBlocked')
   if (status === 429) return t('login.errors.rateLimited')
   if (status === 401 || apiError === 'invalid_grant') return t('login.errors.wrongCredentials')
   // Only name the tenant when the backend blamed it and the user typed one.
