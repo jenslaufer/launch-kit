@@ -5,7 +5,7 @@ description: Operate a running Launch Kit instance - health and build commit, ba
 
 # Operate Launch Kit
 
-Tool commands (`node tools/launch-kit-admin.mjs`) run from the repo root; installed as a plugin or extension, use `<skill folder>/../../tools/launch-kit-admin.mjs` instead, with the env file at `~/.config/launch-kit/.env.agent`. Production commands run in `deploy/` on the server and always pass `-f docker-compose.prod.yml`: without it Compose picks the repo-root `docker-compose.yml` and acts on another project without an error. **Ask the human first** before any step that changes the server. Never print secrets.
+Tool commands (`node tools/launch-kit-admin.mjs`) run from the repo root; installed as a plugin or extension, use `<skill folder>/../../tools/launch-kit-admin.mjs` instead, with the env file at `~/.config/launch-kit/.env.agent` (`$XDG_CONFIG_HOME/launch-kit/` if that variable is set); `.env.agent` below means that file, and never create one in the user's project. Production commands run in `deploy/` on the server and always pass `-f docker-compose.prod.yml`: without it Compose picks the repo-root `docker-compose.yml` and acts on another project without an error. **Ask the human first** before any step that changes the server. Never print secrets.
 
 ## 1. Health and build commit
 
@@ -85,10 +85,10 @@ node tools/launch-kit-admin.mjs exportTenant --param id=<id> --param mode=migrat
 
 `mode=migration` includes the SMTP password, password hashes, client secrets and contact history, sealed with `SMTP_ENCRYPTION_KEY`. The target must run the same or a newer version, and opens them only with the same key as `SMTP_ENCRYPTION_KEY` or `SMTP_ENCRYPTION_KEY_PREVIOUS`. Do not edit user emails, client IDs or the SMTP host, port and user in the file: the sealed values then do not open. Otherwise use `mode=seed` (default): it leaves those out, so users reset their passwords and the tenant re-enters SMTP.
 
-For the target, create a second env file (e.g. `.env.agent.target`, mode 600) as in `launch-kit-setup`, step 7. Show the human the slug and target URL. On their yes:
+For the target, create a second env file with mode 600 outside any project, `~/.config/launch-kit/.env.agent.target`, and fill it as in `launch-kit-setup`, step 7. Show the human the slug and target URL. On their yes:
 
 ```sh
-node tools/launch-kit-admin.mjs importTenant --agent-env .env.agent.target --confirm --json-file ~/launch-kit-exports/<slug>.json --out ~/launch-kit-exports/<slug>-import.json
+node tools/launch-kit-admin.mjs importTenant --agent-env ~/.config/launch-kit/.env.agent.target --confirm --json-file ~/launch-kit-exports/<slug>.json --out ~/launch-kit-exports/<slug>-import.json
 ```
 
 - 201: the tool prints only the `warnings` of the result (dropped flags, skipped contacts); the rest stays in the file.

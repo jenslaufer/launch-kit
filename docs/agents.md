@@ -29,7 +29,7 @@ Install the plugin, or clone the repo and open it in your agent. Then paste this
 prompt and pick one target:
 
 ```text
-Set up Launch Kit in production on <this server | the server I reach with ssh user@host>. Use the launch-kit-setup skill in skills/ (or follow its steps if you cannot load skills). Ask me for the domain, the admin email and the SMTP provider; I type passwords into the env files myself. Ask me before every change to the host. Never print secrets.
+Set up Launch Kit in production on <this server | the server I reach with ssh user@host>. Use the launch-kit-setup skill (or follow its steps in skills/ if you cannot load skills). Ask me for the domain, the admin email and the SMTP provider; I type passwords into the env files myself. Ask me before every change to the host. Never print secrets.
 ```
 
 For a local test instance, write "Set up Launch Kit in local test mode on this

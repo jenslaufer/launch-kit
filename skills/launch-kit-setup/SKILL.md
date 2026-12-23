@@ -1,9 +1,11 @@
 ---
 name: launch-kit-setup
-description: Set up a Launch Kit instance, either locally for testing or on a production server with Caddy and pinned images, then connect the admin tool. Use when asked to "set up launch kit", "install launch kit", "deploy launch kit to a server", "run launch kit locally", or "connect the launch kit admin tool".
+description: Set up a new Launch Kit instance, either locally for testing or on a production server with Caddy and pinned images, then connect the admin tool. Use when asked to "set up launch kit", "install launch kit", "deploy launch kit to a server", "run launch kit locally", or "connect the launch kit admin tool".
 ---
 
 # Set up Launch Kit
+
+This skill sets up new instances only. To update, change or repair one that exists, use `launch-kit-ops`.
 
 This skill works in a clone of the repo: it uses the Compose files, `deploy/` and `tools/`. Run every command from the clone's root. Step 1 finds or creates the clone; never work in the plugin's or extension's own folder, because an update replaces it together with your env files.
 
@@ -18,14 +20,17 @@ Never print secrets. Generate them into the env file without echoing, or let the
 - Ask the human: local test mode (step 2) or production (step 3)? Production runs on this machine or on a server the agent reaches with `ssh user@host`. Over ssh, run steps 3 to 6 on the server, inside its checkout (`ssh user@host 'cd /opt/launch-kit && <command>'`; the steps use paths relative to the clone's root) and step 7 on the agent's machine. Every `ssh user@host` here stands for the human's own ssh command, with its key options or `~/.ssh/config` alias.
 - On the machine that runs Launch Kit: `docker --version && docker compose version` (Compose v2) and `openssl version`, `git --version` and `curl --version` work. A server needs nothing else.
 - On the machine that runs `tools/launch-kit-admin.mjs` (step 7): `node --version` prints 22 or newer.
-- On the agent's machine: get the clone. `test -f deploy/deploy.sh && test -f tools/launch-kit-admin.mjs && git rev-parse --show-toplevel` prints the clone's root if you already stand in one; use it for local test mode and for a server over ssh. Otherwise propose `~/launch-kit` to the human (`/opt/launch-kit` for production on this machine) and clone there, never inside the project the human has open:
+- On the agent's machine: get the clone. `r=$(git rev-parse --show-toplevel) && test -f "$r/deploy/deploy.sh" && test -f "$r/tools/launch-kit-admin.mjs" && echo "$r"` prints the clone's root if you already stand in one; use it for local test mode and for a server over ssh. Otherwise propose `~/launch-kit` to the human (`/opt/launch-kit` for production on this machine) and clone there, never inside the project the human has open:
 
   ```sh
   git clone https://github.com/jenslaufer/launch-kit.git ~/launch-kit && cd ~/launch-kit
   ```
 
   `/opt` belongs to root on most hosts. If the clone fails there, ask the human to create the directory and give your user ownership; do not reach for `sudo` yourself.
-- Look for an existing instance before step 2 or 3, in every clone you use: one you already stand in, one you find, and for production always `/opt/launch-kit`, on this machine or over ssh. Run `ls -l .env deploy/.env .env.agent`. An env file that exists may belong to a running instance. Stop, tell the human which files you found and ask whether to continue with them. Never replace, delete or regenerate them.
+- Check that nothing is set up yet, in every clone you use and for production always in `/opt/launch-kit`, on this machine or over ssh: `ls .env deploy/.env .env.agent` must find none of them.
+  - `.env` or `deploy/.env` exists: an instance lives here. Stop, change nothing and tell the human. To work on it, use `launch-kit-ops`; if only the admin tool is missing, do steps 7 and 8. Only if the human confirms that the instance never started, finish its setup: the steps keep every filled key.
+  - `.env.agent` exists: it holds the credentials of another instance. Leave it alone.
+  - For a second instance, clone into a new, empty directory and start this list again there. In step 2 give it its own port, image names and Compose project (`-p`).
 
 ## 2. Local test mode
 
@@ -181,9 +186,10 @@ On the machine where the agent works, in the repo root:
 cd <clone> || exit 1
 test -e .env.agent || cp .env.agent.example .env.agent
 chmod 600 .env.agent
+grep '^LAUNCH_KIT_URL=' .env.agent
 ```
 
-Did `.env.agent` exist before, with a `LAUNCH_KIT_URL` of another instance (`grep '^LAUNCH_KIT_URL=' .env.agent`)? Then leave it alone: it holds that instance's credentials, and the tool would send them to the new one. Copy the example to `.env.agent.new` instead, use that name in the rest of this step, pass `--agent-env .env.agent.new` in step 8 and skip the move there.
+The URL must be empty or this instance's. Another URL means another instance's credentials: stop and use a new clone (step 1).
 
 Set `LAUNCH_KIT_URL` (base URL, no trailing slash), `LAUNCH_KIT_TENANT` (`DEFAULT_TENANT`, normally `default`) and `LAUNCH_KIT_ADMIN_EMAIL` (`ADMIN_EMAIL`). Fill the existing lines with `sed -i.bak "s|^KEY=.*|KEY=<value>|" .env.agent`; never append. Passwords never go on a command line: the human types `TENANT_ADMIN_PASSWORD` and `SMTP_PASSWORD` into their existing lines themselves.
 
@@ -209,6 +215,7 @@ Later the tool can use a client token instead of this password (`launch-kit-ops`
 ## 8. Final check
 
 ```sh
+cd <clone> || exit 1
 node tools/launch-kit-admin.mjs listTenants
 ```
 
@@ -224,6 +231,6 @@ test -e "$d/.env.agent" || cp -p .env.agent "$d/.env.agent"
 cmp .env.agent "$d/.env.agent" && rm -f .env.agent .env.agent.token && echo moved
 ```
 
-From then on `.env.agent` in the other skills means that file, and the tool finds it from the clone too. If it does not print `moved`, the existing file holds other values: ask the human which instance the plugin should manage.
+`moved`: from then on `.env.agent` in the other skills means that file, and the tool finds it from the clone too. Not `moved`: the plugin already manages another instance and keeps doing so. Tell the human, and pass `--agent-env <clone>/.env.agent` to every tool command for the new instance, in the other skills too.
 
 Next: `launch-kit-tenant`, `launch-kit-ops`.
