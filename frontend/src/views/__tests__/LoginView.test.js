@@ -108,8 +108,8 @@ describe('LoginView', () => {
       const wrapper = mountLogin()
       const header = wrapper.find('header')
       expect(header.exists()).toBe(true)
-      expect(header.text()).toContain('launch-kit')
-      expect(header.find('[aria-hidden="true"]').exists()).toBe(true)
+      expect(header.text()).toBe('Launch Kit')
+      expect(header.find('img[alt=""]').exists()).toBe(true)
       expect(header.find('form').exists()).toBe(false)
     })
 
