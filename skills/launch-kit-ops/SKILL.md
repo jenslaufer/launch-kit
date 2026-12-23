@@ -35,7 +35,7 @@ docker compose -f docker-compose.prod.yml logs launch-kit | grep -E 'WARNING|ref
 - Refused start, `PASSWORD_BREACH_CHECK="..."`: use `1`, `true`, `0` or `false`.
 - `ADMIN_PASSWORD is shorter than 12 characters`: the seed only sets it for a new account. The human changes the admin's password in the UI, then the value in `.env`.
 - Refused start, `Failed to import tenant config ... password must be at least`: a new tenant in the `TENANT_CONFIG` file has a password that is too short (admins need 12 characters). The human sets a longer one.
-- `breach check skipped`: api.pwnedpasswords.com did not answer; the password was accepted. If it repeats, check outbound HTTPS.
+- `breach check skipped`: api.pwnedpasswords.com did not answer; the password was accepted. If it repeats, check outbound HTTPS. `... for the remaining users ... time budget used up`: a large import had more passwords than the check could cover in 10 seconds.
 - Refused start naming `ADMIN_PASSWORD`, `SIGNING_KEY`, `CORS_ORIGINS` or a `RATE_LIMIT_*` variable: fix that value in `.env`.
 
 ## 3. Backup and restore check

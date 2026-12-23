@@ -96,6 +96,37 @@ curl -X POST http://localhost:8080/t/my-app/auth/token \
 
 `client_id` is required; a confidential client also sends its `client_secret` the same way as in step 1.
 
+## Two-Factor Sign-In
+
+With `TWO_FACTOR_ENABLED=1` on the instance
+([deployment guide](deployment.md#two-factor-sign-in)), each user can add an
+authenticator app. Launch Kit hosts the page; your app only links to it, for
+example in its account settings:
+
+```html
+<a href="https://auth.example.com/t/my-app/auth/two-factor" target="_blank" rel="noopener">Two-factor sign-in</a>
+```
+
+- The page turns the second factor on and off. From the next password sign-in
+  on, the hosted login asks for the code; your app changes nothing.
+- It needs the browser session of the hosted login (`SSO_SESSION_TTL`,
+  default 12 hours). Without one it asks the user to sign in to the app first,
+  so in a long-lived app the user signs out and in again.
+- The setting belongs to the user in the tenant: one link covers every app of
+  the tenant, but each tenant needs a link in at least one app.
+- Hide the link while the switch is off: the page then answers 404.
+- Add it only when no app of the tenant posts passwords to `POST /auth/login`
+  (as the demo app does): that endpoint answers `401 mfa_required` for a user
+  with a second factor. Move such an app to the
+  [authorization code flow](#pkce-authorization-code-flow) first.
+- The admin UI signs in through the same endpoint: a tenant admin who turns
+  the second factor on can no longer use it. Tell the admins before you add
+  the link.
+- To demand the second factor, check that the ID token's `amr` contains `otp`.
+  If it does not, send the user to the page above, then to `/auth/authorize`
+  with `prompt=login`: a running session keeps the `amr` of its sign-in.
+  Google sign-ins carry `["fed"]` and skip the code.
+
 ## Token Validation
 
 Validate tokens using the JWKS endpoint. Tokens are RS256-signed.
@@ -166,14 +197,13 @@ OIDC_ISSUER_URL=http://localhost:8080/t/my-app
 OIDC_JWKS_URI=http://launch-kit:8080/t/my-app/auth/jwks
 ```
 
-## Example: Vue 3 Frontend with OIDC Login
+## Example: Vue 3 Frontend
 
-The demo app at `example/demo-frontend/` shows a complete Vue 3 SPA that:
-
-1. Redirects to Launch Kit's `/auth/authorize` endpoint with PKCE
-2. Handles the callback with the authorization code
-3. Exchanges the code for tokens via `/auth/token`
-4. Stores tokens and attaches them to API requests
+The demo app at `example/demo-frontend/` is a small Vue 3 SPA. It keeps its own
+login form: it posts email and password to `POST /auth/login`, stores the
+access token and sends it with each API request. That is enough for a demo. For
+a real app use the [authorization code flow](#pkce-authorization-code-flow):
+only the hosted login offers single sign-on, Google and the second factor.
 
 Key configuration:
 
@@ -181,8 +211,6 @@ Key configuration:
 VITE_OIDC_ISSUER_URL=http://localhost:8080/t/my-app
 VITE_API_URL=/api
 ```
-
-The frontend builds the authorize URL from the OIDC issuer and redirects the user. On callback, it exchanges the code using the PKCE verifier stored in `sessionStorage`.
 
 ## Marketing API Integration
 
@@ -372,6 +400,8 @@ Launch Kit supports an invite flow where contacts become users:
 5. **User can now log in** via `/auth/login` or the OAuth2 flow
 
 This enables a subscribe-then-activate pattern. The demo app at `example/demo-backend/main.py` shows a complete implementation of the subscribe → activate → login flow.
+
+`POST /auth/activate/{token}` allows `RATE_LIMIT_LOGIN` (default 10) requests per minute and IP. The demo posts it from its backend, so all its users share one IP and one budget (the demo raises the limit). Prefer the hosted form behind `{{.InviteURL}}`, or forward the client IP from a proxy listed in `TRUSTED_PROXIES`.
 
 ## Tenant Import/Export for Data Migration
 

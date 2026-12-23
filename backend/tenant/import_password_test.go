@@ -138,3 +138,32 @@ func TestBatchImportPasswordError(t *testing.T) {
 		t.Errorf("log = %q, want the slug without the email", out)
 	}
 }
+
+// The client secrets of a batch are shown once, so its answer must come before
+// the write timeout: an outage costs one timeout per batch, not per tenant.
+func TestBatchImportOutageCostsOneTimeout(t *testing.T) {
+	env := newExportEnv(t)
+	tok := seedGlobalAdmin(t, env)
+	rt := &rangeTransport{fail: true}
+	useRange(t, rt)
+	env.iamStore.EnableBreachCheck()
+
+	var batch []map[string]interface{}
+	for i := 0; i < 5; i++ {
+		batch = append(batch, importUsers(fmt.Sprintf("outage-%d", i), "passwort-eins"))
+	}
+	for run := 1; run <= 2; run++ { // the next batch asks again
+		resp := doBatchImport(t, env, batch, tok)
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusCreated || strings.Contains(string(body), `"error"`) {
+			t.Fatalf("status %d, body %s", resp.StatusCode, body)
+		}
+		if rt.calls != run {
+			t.Fatalf("%d range requests after batch %d, want %d", rt.calls, run, run)
+		}
+		for i := range batch {
+			batch[i]["slug"] = fmt.Sprintf("again-%d", i)
+		}
+	}
+}

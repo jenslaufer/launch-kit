@@ -1322,6 +1322,9 @@ paths:
         HTML form takes `password` and `confirm`. A form post answers HTML
         pages, JSON answers JSON. An accepted invite marks the email verified.
         An empty token (`/activate/`) answers 400 `invalid_request` (JSON).
+
+        Rate limit `RATE_LIMIT_LOGIN` (default 10/min) per IP, in one bucket
+        shared by `/activate/`, `/reset-password/` and `/verify-email/`.
       security: []
       requestBody:
         required: true
@@ -1357,6 +1360,7 @@ paths:
             text/html:
               schema: {type: string}
         '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/TooManyRequestsHtml'}
 
   /t/{slug}/auth/forgot-password:
     parameters:
@@ -1495,6 +1499,9 @@ paths:
         `sessionStorage` finds none: on a missing `state` it should discard
         the code and restart the login once, silently. The SSO session
         answers at once with a fresh code.
+
+        Rate limit `RATE_LIMIT_LOGIN` (default 10/min) per IP, in one bucket
+        shared by `/activate/`, `/reset-password/` and `/verify-email/`.
       security: []
       parameters:
         - {name: client_id, in: query, schema: {type: string}}
@@ -1540,6 +1547,7 @@ paths:
           content:
             text/html:
               schema: {type: string}
+        '429': {$ref: '#/components/responses/TooManyRequestsHtml'}
 
   /t/{slug}/auth/reset-password/{token}:
     parameters:
@@ -1582,6 +1590,9 @@ paths:
         all SSO sessions of the user and revokes their refresh tokens. Audit
         entry `password_reset`. An empty token (`/reset-password/`) answers
         400 `invalid_request` (JSON).
+
+        Rate limit `RATE_LIMIT_LOGIN` (default 10/min) per IP, in one bucket
+        shared by `/activate/`, `/reset-password/` and `/verify-email/`.
       security: []
       parameters:
         - {name: client_id, in: query, schema: {type: string}}
@@ -1619,6 +1630,7 @@ paths:
             text/html:
               schema: {type: string}
         '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/TooManyRequestsHtml'}
 
   # ---------------------------------------------------------------- branding
   /t/{slug}/auth/admin/branding:
@@ -4220,7 +4232,7 @@ components:
           schema: {$ref: '#/components/schemas/Error'}
           example: {error: too_many_requests, error_description: rate limit exceeded}
     TooManyRequestsHtml:
-      description: Over the rate limit. Browser requests (`Accept text/html` or a urlencoded form) get the German page "Bitte kurz warten", others JSON `too_many_requests`.
+      description: Over the rate limit. Browser requests (`Accept text/html` or a urlencoded form) get the German page "Bitte kurz warten", others JSON `too_many_requests`. On `/forgot-password`, `/register` and the mail link forms only a urlencoded post gets the page.
       headers:
         Retry-After: {$ref: '#/components/headers/RetryAfter'}
       content:
@@ -4791,7 +4803,7 @@ components:
               email: {type: string}
               name: {type: string}
               role: {type: string}
-              password: {type: string, minLength: 8, maxLength: 72, description: 'Plaintext, 8 to 72 bytes (12 for role `admin`), and not breached with `PASSWORD_BREACH_CHECK` on, else 400. Omitted (default export): the user gets no password and signs in after a password reset.'}
+              password: {type: string, minLength: 8, maxLength: 72, description: 'Plaintext, 8 to 72 bytes (12 for role `admin`), and not breached with `PASSWORD_BREACH_CHECK` on, else 400. After an outage of the breach service or 10 seconds of checks per request, the remaining passwords are accepted unchecked. Omitted (default export): the user gets no password and signs in after a password reset.'}
               password_hash: {type: string, description: 'Sealed hash from a migration export.'}
               email_verified: {type: boolean}
               two_factor: {type: string, description: 'Sealed TOTP secret and recovery-code hashes from a migration export; only an instance with the same SMTP_ENCRYPTION_KEY opens it. Never in seed exports.'}
