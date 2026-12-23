@@ -130,25 +130,6 @@ func TestDevelopmentDocsMentionCurrentPackages(t *testing.T) {
 	}
 }
 
-func TestDevelopmentDocsSchemaCoversNewTables(t *testing.T) {
-	doc := readRepoFile(t, "docs/development.md")
-	// The schema table in the Developer Guide should mention tables that
-	// exist in the current migration set. This isn't exhaustive — it lists
-	// the ones the ticket calls out as missing.
-	required := []string{
-		"mails",
-		"flows",
-		"flow_enrollments",
-		"attachments",
-		"audit_logs",
-	}
-	for _, tbl := range required {
-		if !strings.Contains(doc, tbl) {
-			t.Errorf("docs/development.md schema table missing %q", tbl)
-		}
-	}
-}
-
 func TestDevelopmentDocsUseStableMigrationAnchor(t *testing.T) {
 	doc := readRepoFile(t, "docs/development.md")
 	// Hard-coded line ranges like main.go:261-406 rot on every touch of

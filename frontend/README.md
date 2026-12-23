@@ -34,7 +34,7 @@ src/
     FlowDetailView.vue   One flow: YAML editor, enrollments
     BrandingView.vue     Look of the hosted sign-in pages
     TenantsView.vue      All tenants (platform admin)
-    TenantDetailView.vue One tenant (SMTP, registration, keys)
+    TenantDetailView.vue One tenant (SMTP, registration)
     SettingsView.vue     Password, theme, language
     StyleguideView.vue   Design tokens and components (platform admin)
   components/         Shared UI; the styleguide shows them

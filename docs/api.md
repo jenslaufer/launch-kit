@@ -19,9 +19,10 @@ dispatches based on the URL prefix:
    `/platform/health`.
 4. **Agent entry point** — `GET /llms.txt` (no tenant, no auth): a markdown index for coding agents.
 
-A path without `/t/{slug}` goes to the tenant named in `DEFAULT_TENANT`.
+Any other path answers `404`. `DEFAULT_TENANT` names the platform tenant; its
+paths start with `/t/{slug}` too.
 
-A **platform admin** (an admin of the default tenant) manages all tenants. A
+A **platform admin** (an admin of the platform tenant) manages all tenants. A
 **tenant admin** sees only their own. `registration_enabled` decides per tenant
 whether people can sign up, on the hosted page, through `POST /register` or with
 a new Google login.

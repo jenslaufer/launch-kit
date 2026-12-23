@@ -90,6 +90,7 @@ docker compose up
 A FastAPI and Vue app that signs in through Launch Kit:
 
 ```bash
+docker compose build   # in the repo root; needs the root .env, builds the images the demo uses
 cd example && cp .env.example .env && docker compose up
 ```
 

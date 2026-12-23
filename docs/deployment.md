@@ -63,9 +63,9 @@ See [.env.example](../.env.example) for all supported variables with description
 | `AWS_SECRET_ACCESS_KEY` | — | AWS credentials (default chain) |
 | `EXTERNAL_PORT` | `3000` | Host port for the frontend |
 | `SES_SNS_TOPIC_ARN` | — | Comma list of SNS topic ARNs whose SES feedback `/platform/ses-feedback` accepts; unset turns the endpoint off (404) — see [below](#ses-bounces-and-complaints) |
-| `DEV_MODE` | — | Local development only: `1` accepts weak admin passwords, missing keys and `CORS_ORIGINS=*` |
+| `DEV_MODE` | — | Local development only. Any value, even `0`, turns it on: weak admin passwords and `CORS_ORIGINS=*` pass, and with missing keys the signing keys and SMTP passwords are stored in plaintext. Leave it unset in production |
 | `MAILER_MODE` | — | Tests only: `capture` keeps mails in memory instead of sending them |
-| `DISABLE_SECURE_COOKIE` | — | Local development only: `true` drops the `Secure` flag of the sign-in cookies |
+| `DISABLE_SECURE_COOKIE` | — | Local development only: `true` drops the `Secure` flag of the sign-in cookies. The compose files do not pass it on |
 
 ### SMTP_ENCRYPTION_KEY
 
@@ -717,14 +717,17 @@ The default database path is `/data/launch-kit.db` inside the container.
 Never copy the database file of a running instance: the newest rows sit in the
 WAL file. `deploy/backup.sh` takes a consistent snapshot, checks its integrity
 and removes old ones; see [Backup](../deploy/README.md#backup). For the root
-`docker-compose.yml`, name its volume:
+`docker-compose.yml`, name its volume (`docker volume ls` shows it) and a
+directory outside the clone, because the snapshots hold password hashes and
+contacts:
 
 ```bash
-VOLUME=launch-kit_launch-kit-data ./deploy/backup.sh   # writes to ./backups/
+VOLUME=<project>_launch-kit-data ./deploy/backup.sh /path/to/backups
 ```
 
-Keep `SMTP_ENCRYPTION_KEY` and `KEY_ENCRYPTION_KEY` with the backups, in a
-secret store: without them, stored SMTP passwords and signing keys cannot be read.
+Keep a copy of `SMTP_ENCRYPTION_KEY` and `KEY_ENCRYPTION_KEY` in a secret store,
+**apart from the backups**: without the keys, stored SMTP passwords and signing
+keys cannot be read; whoever has a backup and the keys can forge tokens.
 
 ### Performance
 

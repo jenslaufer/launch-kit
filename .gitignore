@@ -13,3 +13,6 @@ frontend/coverage/
 
 # Local Compose overrides (own image names, pinned subnet)
 docker-compose.override.yml
+
+# Database snapshots of deploy/backup.sh
+/deploy/backups/

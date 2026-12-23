@@ -60,6 +60,9 @@ func TestDevelopmentDocsListEveryTable(t *testing.T) {
 	}
 }
 
+// advisoryForm is a GitHub page of the repo, not a file in it.
+const advisoryForm = "../../security/advisories/new"
+
 var (
 	codeFence  = regexp.MustCompile("(?ms)^ *```.*?^ *```")
 	heading    = regexp.MustCompile(`(?m)^#+ +(.+)$`)
@@ -90,16 +93,13 @@ func TestDocLinksResolve(t *testing.T) {
 	for _, f := range files {
 		doc := codeFence.ReplaceAllString(readRepoFile(t, f), "")
 		for _, m := range relMDLink.FindAllStringSubmatch(doc, -1) {
-			if isExternal.MatchString(m[1]) {
+			if isExternal.MatchString(m[1]) || m[1] == advisoryForm {
 				continue
 			}
 			path, anchor, _ := strings.Cut(m[1], "#")
 			target := f
 			if path != "" {
 				target = filepath.Join(filepath.Dir(f), path)
-			}
-			if strings.HasPrefix(target, "..") {
-				continue // a GitHub page of the repo, such as the advisory form
 			}
 			if _, err := os.Stat(filepath.Join("..", target)); err != nil {
 				t.Errorf("%s links to %s, which does not exist", f, m[1])
