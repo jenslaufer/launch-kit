@@ -22,7 +22,7 @@ func seedVerificationTenant(t *testing.T, env *exportEnv, slug string) *tenant.T
 		t.Fatalf("create tenant: %v", err)
 	}
 	s := env.iamStore.ForTenant(tn.ID)
-	if err := s.SeedAdmin("admin@ev.com", "adminpass1", "Admin"); err != nil {
+	if err := s.SeedAdmin("admin@ev.com", "adminpass1-long", "Admin"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.CreateUser("plain@ev.com", "plainpass1", "Plain"); err != nil {
@@ -127,7 +127,7 @@ func TestImport_EmailVerifiedField(t *testing.T) {
 		"slug": "ev-field",
 		"name": "EV Field",
 		"users": []map[string]interface{}{
-			{"email": "admin@ev.com", "password": "adminpass1", "name": "A", "role": "admin", "email_verified": false},
+			{"email": "admin@ev.com", "password": "adminpass1-long", "name": "A", "role": "admin", "email_verified": false},
 			{"email": "proven@ev.com", "password": "provenpass1", "name": "P", "role": "user", "email_verified": true},
 			{"email": "plain@ev.com", "password": "plainpass1", "name": "U", "role": "user", "email_verified": false},
 		},
@@ -154,7 +154,7 @@ func TestImport_OldExportWithoutEmailVerified(t *testing.T) {
 	legacy := map[string]interface{}{
 		"slug":  "ev-legacy",
 		"name":  "EV Legacy",
-		"admin": map[string]string{"email": "boss@ev.com", "password": "bosspass1"},
+		"admin": map[string]string{"email": "boss@ev.com", "password": "bosspass1-long"},
 		"users": []map[string]interface{}{
 			{"email": "member@ev.com", "password": "memberpass1", "name": "M", "role": "member"},
 		},

@@ -212,6 +212,15 @@ func ImportTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marke
 		return &ImportResult{TenantID: existing.ID, Skipped: true}, nil
 	}
 
+	// Merge admin field into users list for unified processing.
+	users := mergeAdminAndUsers(cfg.Admin, cfg.Users)
+	if err := validateUsers(users); err != nil {
+		return nil, err
+	}
+	if err := checkBreachedPasswords(iamStore, users); err != nil {
+		return nil, err
+	}
+
 	smtp := SMTPConfig{}
 	if cfg.SMTP != nil {
 		smtp = *cfg.SMTP
@@ -256,13 +265,6 @@ func ImportTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marke
 
 		scopedIAM := iamStore.ForTenant(tn.ID)
 		scopedMkt := mktStore.ForTenant(tn.ID)
-
-		// Merge admin field into users list for unified processing.
-		users := mergeAdminAndUsers(cfg.Admin, cfg.Users)
-
-		if err := validateUsers(users); err != nil {
-			return nil, err
-		}
 
 		for _, u := range users {
 			if u.Role == "member" {
@@ -558,6 +560,11 @@ func ImportTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marke
 	return result, nil
 }
 
+// hasPlainPassword reports whether the import sets a password from plaintext.
+func (u UserConfig) hasPlainPassword() bool {
+	return u.PasswordHash == "" && u.Password != ""
+}
+
 // validRoles are the allowed values for UserConfig.Role. The canonical roles are
 // the iam values "user" and "admin" (see backend/iam/store.go), so an exported
 // tenant — whose users carry role "user" — re-imports cleanly. "member" is still
@@ -565,6 +572,13 @@ func ImportTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marke
 var validRoles = map[string]bool{"admin": true, "user": true, "member": true}
 
 var validCampaignStatuses = map[string]bool{"draft": true, "sending": true, "sent": true, "failed": true, "": true}
+
+// isPasswordError reports a refused password. Its message names the user and
+// the rule, never the password, so it may answer the caller.
+func isPasswordError(err error) bool {
+	var pe *iam.PasswordError
+	return errors.As(err, &pe)
+}
 
 // validateUsers checks emails, names, roles and plaintext password length.
 func validateUsers(users []UserConfig) error {
@@ -584,9 +598,38 @@ func validateUsers(users []UserConfig) error {
 		if !validRoles[u.Role] {
 			return fmt.Errorf("invalid role %q for user %s, must be admin or user", u.Role, u.Email)
 		}
-		// A plaintext password follows the sign-up rule; bcrypt rejects more than 72 bytes.
-		if u.PasswordHash == "" && u.Password != "" && (len(u.Password) < 8 || len(u.Password) > 72) {
-			return fmt.Errorf("password for user %s must be 8 to 72 bytes", u.Email)
+		if u.hasPlainPassword() {
+			if err := iam.CheckPasswordLength(u.Password, u.Role); err != nil {
+				return fmt.Errorf("user %s: %w", u.Email, err)
+			}
+		}
+	}
+	return nil
+}
+
+// importBreachBudget bounds the breach check of one import; the rest of a long
+// user list is then imported unchecked, like during an outage.
+const importBreachBudget = 10 * time.Second
+
+// checkBreachedPasswords refuses plaintext passwords from known breaches
+// (PASSWORD_BREACH_CHECK). It stops at the first outage, so an unreachable API
+// costs one timeout, not one per user.
+func checkBreachedPasswords(store *iam.Store, users []UserConfig) error {
+	start := time.Now()
+	for _, u := range users {
+		if !u.hasPlainPassword() {
+			continue
+		}
+		hit, err := store.PasswordBreached(u.Password)
+		if err == nil && !hit && time.Since(start) > importBreachBudget {
+			err = errors.New("time budget used up")
+		}
+		if err != nil {
+			log.Printf("[tenant.import] breach check skipped for the remaining users, passwords accepted: %v", err)
+			return nil
+		}
+		if hit {
+			return fmt.Errorf("user %s: %w", u.Email, iam.ErrPasswordBreached)
 		}
 	}
 	return nil
@@ -745,7 +788,11 @@ func (h *ExportImportHandler) Import(w http.ResponseWriter, r *http.Request) {
 
 	merged := mergeAdminAndUsers(cfg.Admin, cfg.Users)
 	if err := validateUsers(merged); err != nil {
-		iam.WriteError(w, http.StatusBadRequest, "invalid_request", "invalid user configuration")
+		msg := "invalid user configuration"
+		if isPasswordError(err) {
+			msg = err.Error()
+		}
+		iam.WriteError(w, http.StatusBadRequest, "invalid_request", msg)
 		return
 	}
 	if cfg.Branding != nil {
@@ -762,7 +809,7 @@ func (h *ExportImportHandler) Import(w http.ResponseWriter, r *http.Request) {
 			iam.WriteError(w, http.StatusInternalServerError, "server_error", "failed to import tenant; a partial tenant remains, delete it before a retry")
 			return
 		}
-		if errors.Is(err, errSealed) {
+		if errors.Is(err, errSealed) || isPasswordError(err) {
 			iam.WriteError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
@@ -953,8 +1000,14 @@ func (h *ExportImportHandler) ImportBatch(w http.ResponseWriter, r *http.Request
 
 		result, err := ImportTenantConfig(h.tenantStore, h.iamStore, h.mktStore, cfg)
 		if err != nil {
-			log.Printf("[tenant.import_batch] slug=%q: %q", cfg.Slug, err)
 			entry.Error = "import failed"
+			if isPasswordError(err) {
+				// The caller learns whose password was refused, the log does not.
+				entry.Error = err.Error()
+				log.Printf("[tenant.import_batch] slug=%q: password refused", cfg.Slug)
+			} else {
+				log.Printf("[tenant.import_batch] slug=%q: %q", cfg.Slug, err)
+			}
 			results = append(results, entry)
 			continue
 		}

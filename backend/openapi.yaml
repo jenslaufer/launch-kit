@@ -142,7 +142,7 @@ paths:
           verified, exists only once the user opens the link and sets the
           password there. `client_id` is optional; when sent it must name a
           client of this tenant. `password` is optional and never stored;
-          when sent it must be 8 to 72 bytes. `name` is 1 to 200 bytes after
+          when sent it must pass the password rules (see `PasswordJson`). `name` is 1 to 200 bytes after
           trimming. Breaking change: this used to create an unverified
           account at once and answer 201 with the user, or 409 for a known
           email.
@@ -169,7 +169,7 @@ paths:
               required: [email, name]
               properties:
                 email: {type: string, format: email, maxLength: 254}
-                password: {type: string, minLength: 8, description: 'Optional, 8 to 72 bytes, never stored: the password is set behind the mail link.'}
+                password: {type: string, minLength: 8, description: 'Optional, 8 to 72 bytes and not breached (see `PasswordJson`), never stored: the password is set behind the mail link.'}
                 name: {type: string, minLength: 1, maxLength: 200}
                 client_id: {type: string}
             example: {email: user@example.com, name: Jane Doe}
@@ -190,7 +190,7 @@ paths:
                   status: {type: string, enum: [verification_sent]}
               example: {status: verification_sent}
         '400':
-          description: Invalid email, password under 8 or over 72 bytes, missing or over-long name, unknown `client_id`, or invalid JSON (`invalid_request`). The form gets itself back with an error.
+          description: Invalid email, password under 8 or over 72 bytes or breached, missing or over-long name, unknown `client_id`, or invalid JSON (`invalid_request`). The form gets itself back with an error.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -965,7 +965,7 @@ paths:
               required: [current_password, new_password]
               properties:
                 current_password: {type: string}
-                new_password: {type: string, minLength: 8, description: '8 to 72 bytes (UTF-8, so umlauts count twice).'}
+                new_password: {type: string, minLength: 8, description: '8 to 72 bytes (UTF-8, so umlauts count twice), 12 to 72 for a user with role `admin`. With `PASSWORD_BREACH_CHECK` on, no password from a known data breach.'}
       responses:
         '200':
           description: Changed.
@@ -976,7 +976,7 @@ paths:
                 properties:
                   status: {type: string, const: password_changed}
         '400':
-          description: New password under 8 or over 72 bytes, or invalid JSON (`invalid_request`).
+          description: New password under 8 (12 for role `admin`) or over 72 bytes, or breached, or invalid JSON (`invalid_request`). `error_description` names the rule.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -1343,7 +1343,7 @@ paths:
             text/html:
               schema: {type: string}
         '400':
-          description: Password under 8 or over 72 bytes, invalid JSON or form, or (form) the two passwords differ. JSON `invalid_request` or an HTML page with a retry link.
+          description: Password under 8 or over 72 bytes, or breached, invalid JSON or form, or (form) the two passwords differ. JSON `invalid_request` or an HTML page with a retry link.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -1514,7 +1514,7 @@ paths:
         '302':
           description: Redirect to `redirect_uri` with `code` and `state`.
         '400':
-          description: Not a form, password under 8 or over 72 bytes, the passwords differ, or `name` is empty or over 200 bytes. The token stays valid.
+          description: Not a form, password under 8 or over 72 bytes or breached, the passwords differ, or `name` is empty or over 200 bytes. The token stays valid.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -1605,7 +1605,7 @@ paths:
             text/html:
               schema: {type: string}
         '400':
-          description: Password under 8 or over 72 bytes, invalid body, or (form) the passwords differ.
+          description: Password under 8 (12 for role `admin`) or over 72 bytes, or breached, invalid body, or (form) the passwords differ.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -3693,7 +3693,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/TenantImportResult'}
         '400':
-          description: Missing or invalid slug, invalid users, invalid branding, a sealed value that does not open, or invalid JSON (`invalid_request`).
+          description: Missing or invalid slug, invalid users, a refused password (the message names the user and the rule), invalid branding, a sealed value that does not open, or invalid JSON (`invalid_request`).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -3714,10 +3714,10 @@ paths:
       summary: Import several tenants
       description: |
         The body is an array of import configurations. Each entry is imported
-        on its own: one failure does not stop the others. Every failed entry
-        reads `"error": "import failed"`; the server log holds the reason. Users
-        and branding are validated as in a single import; a failure reads
-        `import failed`. An existing
+        on its own: one failure does not stop the others. A refused password
+        names the user and the rule in `error`; every other failed entry reads
+        `import failed` and the server log holds the reason. Users and
+        branding are validated as in a single import. An existing
         slug is skipped; its `tenant_id` is shown only to a platform admin, a
         `tenant:create` service token gets `slug` and `skipped` without it.
         Each imported tenant writes the audit entry `tenant_import`.
@@ -4338,12 +4338,12 @@ components:
       type: object
       required: [password]
       properties:
-        password: {type: string, minLength: 8, description: '8 to 72 bytes.'}
+        password: {type: string, minLength: 8, description: '8 to 72 bytes. A password reset of a user with role `admin` needs at least 12. With `PASSWORD_BREACH_CHECK` on, a password from a known data breach answers 400.'}
     PasswordForm:
       type: object
       required: [password, confirm]
       properties:
-        password: {type: string, minLength: 8, description: '8 to 72 bytes.'}
+        password: {type: string, minLength: 8, description: '8 to 72 bytes. A password reset of a user with role `admin` needs at least 12. With `PASSWORD_BREACH_CHECK` on, a password from a known data breach answers 400.'}
         confirm: {type: string, description: 'Must equal `password`.'}
         name: {type: string, description: 'Sign-up only (`/verify-email/{token}`): the account name, 1 to 200 bytes after trimming.'}
 
@@ -4782,7 +4782,7 @@ components:
           type: object
           properties:
             email: {type: string}
-            password: {type: string, minLength: 8, maxLength: 72, description: '8 to 72 bytes, else 400.'}
+            password: {type: string, minLength: 12, maxLength: 72, description: '12 to 72 bytes, and not breached with `PASSWORD_BREACH_CHECK` on, else 400.'}
         users:
           type: array
           items:
@@ -4791,7 +4791,7 @@ components:
               email: {type: string}
               name: {type: string}
               role: {type: string}
-              password: {type: string, minLength: 8, maxLength: 72, description: 'Plaintext, 8 to 72 bytes, else 400. Omitted (default export): the user gets no password and signs in after a password reset.'}
+              password: {type: string, minLength: 8, maxLength: 72, description: 'Plaintext, 8 to 72 bytes (12 for role `admin`), and not breached with `PASSWORD_BREACH_CHECK` on, else 400. Omitted (default export): the user gets no password and signs in after a password reset.'}
               password_hash: {type: string, description: 'Sealed hash from a migration export.'}
               email_verified: {type: boolean}
               two_factor: {type: string, description: 'Sealed TOTP secret and recovery-code hashes from a migration export; only an instance with the same SMTP_ENCRYPTION_KEY opens it. Never in seed exports.'}

@@ -734,7 +734,7 @@
       "confirm": "Neues Passwort bestätigen",
       "submit": "Passwort ändern",
       "currentRequired": "Bitte das aktuelle Passwort eingeben.",
-      "tooShort": "Das Passwort braucht mindestens 8 Zeichen.",
+      "tooShort": "Das Passwort braucht mindestens 12 Zeichen.",
       "mismatch": "Die Passwörter stimmen nicht überein.",
       "changed": "Passwort geändert.",
       "failed": "Das Passwort konnte nicht geändert werden."

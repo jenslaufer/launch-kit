@@ -48,7 +48,7 @@ func TestTwoFactorSwitch(t *testing.T) {
 		if tc.unset {
 			os.Unsetenv("TWO_FACTOR_ENABLED")
 		}
-		got, err := twoFactorEnabled()
+		got, err := envSwitch("TWO_FACTOR_ENABLED")
 		if tc.wantErr {
 			if err == nil || !strings.Contains(err.Error(), "TWO_FACTOR_ENABLED") {
 				t.Errorf("%q: err = %v, want an error naming TWO_FACTOR_ENABLED", tc.value, err)

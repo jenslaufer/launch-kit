@@ -201,13 +201,11 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	}
 	// The password is set behind the mail link. One sent here is still
 	// checked, so old clients keep their errors, but never stored.
-	if req.Password != "" && len(req.Password) < 8 {
-		WriteError(w, http.StatusBadRequest, "invalid_request", "password must be at least 8 characters")
-		return
-	}
-	if len(req.Password) > 72 {
-		WriteError(w, http.StatusBadRequest, "invalid_request", "password must not exceed 72 bytes")
-		return
+	if req.Password != "" {
+		if err := h.tenantStore(r).CheckPassword(req.Password, "user"); err != nil {
+			writePasswordError(w, r, err, true, "")
+			return
+		}
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" || len(name) > maxSignupName {
@@ -1761,18 +1759,19 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if len(req.NewPassword) < 8 {
-		WriteError(w, http.StatusBadRequest, "invalid_request", "password must be at least 8 characters")
-		return
-	}
-	if len(req.NewPassword) > 72 {
-		WriteError(w, http.StatusBadRequest, "invalid_request", "password must be at most 72 characters")
+	if err := CheckPasswordLength(req.NewPassword, user.Role); err != nil {
+		writePasswordError(w, r, err, true, "")
 		return
 	}
 
 	store := h.tenantStore(r)
 	if _, err := store.AuthenticateUser(user.Email, req.CurrentPassword); err != nil {
 		WriteError(w, http.StatusUnauthorized, "invalid_grant", "current password is incorrect")
+		return
+	}
+	// Only after the current password: a stolen token alone calls nobody.
+	if err := store.checkBreach(req.NewPassword); err != nil {
+		writePasswordError(w, r, err, true, "")
 		return
 	}
 
@@ -2225,11 +2224,12 @@ func isValidRedirectURI(client *Client, uri string) bool {
 
 // parsePasswordFromRequest reads and validates the new password from an activation
 // or password-reset POST body. It accepts both a JSON body and an HTML form (with a
-// confirm field), enforces the confirm-match and 8–72 byte length rules, and writes
-// the matching JSON or HTML error response — returning ok=false — on any violation.
-// isJSON reports the request encoding so callers can shape their own responses.
-// HTML error pages link to retryURL, the form the user submitted.
-func parsePasswordFromRequest(w http.ResponseWriter, r *http.Request, retryURL string) (password string, isJSON bool, ok bool) {
+// confirm field), enforces the confirm-match and the password rules for role, and
+// writes the matching JSON or HTML error response — returning ok=false — on any
+// violation. isJSON reports the request encoding so callers can shape their own
+// responses. HTML error pages link to retryURL, the form the user submitted. Call it
+// only once the link's token is known to be valid: the breach check may call out.
+func parsePasswordFromRequest(w http.ResponseWriter, r *http.Request, store *Store, role, retryURL string) (password string, isJSON bool, ok bool) {
 	// Only a form post is a form; every other body is JSON, as on
 	// forgot-password (#471).
 	isJSON = !IsFormPost(r)
@@ -2254,30 +2254,18 @@ func parsePasswordFromRequest(w http.ResponseWriter, r *http.Request, retryURL s
 		}
 	}
 
-	if len(password) < 8 {
-		if isJSON {
-			WriteError(w, http.StatusBadRequest, "invalid_request", "password must be at least 8 characters")
-		} else {
-			passwordError(w, r, "pw.short", "pw.short_body", retryURL)
-		}
-		return "", isJSON, false
-	}
-	if len(password) > 72 {
-		if isJSON {
-			WriteError(w, http.StatusBadRequest, "invalid_request", "password must not exceed 72 bytes")
-		} else {
-			passwordError(w, r, "pw.long", "pw.long_body", retryURL)
-		}
+	if err := store.CheckPassword(password, role); err != nil {
+		writePasswordError(w, r, err, isJSON, retryURL)
 		return "", isJSON, false
 	}
 	return password, isJSON, true
 }
 
 // passwordError answers a rejected password form with a 400 page that links
-// back to the form; heading and body are text keys.
+// back to the form; heading is a text key, body the finished text.
 func passwordError(w http.ResponseWriter, r *http.Request, heading, body, retryURL string) {
 	c := authCtxFor(r)
-	c.render(w, http.StatusBadRequest, messagePageData{Heading: c.t.get(heading), Body: c.t.get(body), RetryURL: retryURL})
+	c.render(w, http.StatusBadRequest, messagePageData{Heading: c.t.get(heading), Body: body, RetryURL: retryURL})
 }
 
 // Activate handles the invite activation flow (public, no auth).
@@ -2307,21 +2295,29 @@ func (h *Handler) Activate(w http.ResponseWriter, r *http.Request) {
 			Email:         email,
 			PasswordLabel: c.t.get("password"),
 			SubmitLabel:   c.t.get("activate.submit"),
+			MinLength:     minPassword,
 		})
 
 	case http.MethodPost:
-		password, isJSON, ok := parsePasswordFromRequest(w, r, h.tenantAuthBase(r)+r.URL.Path)
+		invalid := func() {
+			if IsFormPost(r) {
+				authCtxFor(r).message(w, http.StatusNotFound, "activate.invalid", "")
+			} else {
+				WriteError(w, http.StatusNotFound, "not_found", "invalid or expired invite")
+			}
+		}
+		if _, activated, err := store.GetContactByInviteToken(token); err != nil || activated {
+			invalid()
+			return
+		}
+		password, isJSON, ok := parsePasswordFromRequest(w, r, store, "user", h.tenantAuthBase(r)+r.URL.Path)
 		if !ok {
 			return
 		}
 
 		user, err := store.ActivateContact(token, password)
 		if err != nil {
-			if isJSON {
-				WriteError(w, http.StatusNotFound, "not_found", "invalid or expired invite")
-			} else {
-				authCtxFor(r).message(w, http.StatusNotFound, "activate.invalid", "")
-			}
+			invalid()
 			return
 		}
 
@@ -2504,22 +2500,32 @@ func (h *Handler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 			Email:         user.Email,
 			PasswordLabel: c.t.get("reset.new_password"),
 			SubmitLabel:   c.t.get("reset.title"),
+			MinLength:     minPasswordFor(user.Role),
 		})
 
 	case http.MethodPost:
+		invalid := func() {
+			if IsFormPost(r) {
+				authCtxFor(r).message(w, http.StatusNotFound, "reset.invalid", "")
+			} else {
+				WriteError(w, http.StatusNotFound, "not_found", "invalid or expired reset link")
+			}
+		}
+		// The account's role sets the minimum length.
+		account, err := store.GetUserByResetToken(token)
+		if err != nil {
+			invalid()
+			return
+		}
 		// The form posts back to the mail link, so r.URL keeps the authorize query.
-		password, isJSON, ok := parsePasswordFromRequest(w, r, withAuthorizeQuery(h.tenantAuthBase(r)+r.URL.Path, r.URL.Query()))
+		password, isJSON, ok := parsePasswordFromRequest(w, r, store, account.Role, withAuthorizeQuery(h.tenantAuthBase(r)+r.URL.Path, r.URL.Query()))
 		if !ok {
 			return
 		}
 
 		resetUser, err := store.ConsumeResetToken(token, password)
 		if err != nil {
-			if isJSON {
-				WriteError(w, http.StatusNotFound, "not_found", "invalid or expired reset link")
-			} else {
-				authCtxFor(r).message(w, http.StatusNotFound, "reset.invalid", "")
-			}
+			invalid()
 			return
 		}
 

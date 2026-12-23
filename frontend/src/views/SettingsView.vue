@@ -39,11 +39,14 @@ const confirmPassword = ref('')
 const loading = ref(false)
 const errors = ref({})
 
+// The minimum for admins, as in backend/iam/password.go: only admins sign in here.
+const MIN_PASSWORD = 12
+
 // Errors hold locale keys, so a language switch re-words them.
 function validate() {
   const e = {}
   if (!currentPassword.value) e.currentPassword = 'settings.password.currentRequired'
-  if (newPassword.value.length < 8) e.newPassword = 'settings.password.tooShort'
+  if (newPassword.value.length < MIN_PASSWORD) e.newPassword = 'settings.password.tooShort'
   if (newPassword.value !== confirmPassword.value) e.confirmPassword = 'settings.password.mismatch'
   errors.value = e
   return Object.keys(e).length === 0

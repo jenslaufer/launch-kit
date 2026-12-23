@@ -116,12 +116,19 @@ func main() {
 	if err != nil {
 		log.Fatalf("startup config: %v", err)
 	}
-	twoFactor, err := twoFactorEnabled()
+	twoFactor, err := envSwitch("TWO_FACTOR_ENABLED")
 	if err == nil {
 		err = checkTwoFactorConfig(twoFactor, keyEncryptionKey)
 	}
 	if err != nil {
 		log.Fatalf("startup config: %v", err)
+	}
+	breachCheck, err := envSwitch("PASSWORD_BREACH_CHECK")
+	if err != nil {
+		log.Fatalf("startup config: %v", err)
+	}
+	if w := shortAdminPasswordWarning(adminPassword); w != "" {
+		log.Println(w)
 	}
 
 	db, err := openDB(envOr("DATABASE_PATH", "launch-kit.db"))
@@ -288,6 +295,12 @@ func main() {
 				log.Printf("Tenant %q import: %d warnings (dropped can_create_tenants flags, skipped contacts)", cfg.Slug, n)
 			}
 		}
+	}
+
+	// Only after the seed and the startup import: a boot needs no network.
+	if breachCheck {
+		iamStore.EnableBreachCheck()
+		log.Println("Breached-password check enabled (PASSWORD_BREACH_CHECK)")
 	}
 
 	// SMTP configuration
@@ -764,17 +777,17 @@ func newFederationHandler(clientID, clientSecret, issuer string, iamStore *iam.S
 	}
 }
 
-// twoFactorEnabled reads the instance switch TWO_FACTOR_ENABLED (#33): "1"
-// or "true" turn TOTP sign-in on, unset, "0" or "false" leave it off. Any
-// other value is an error, so main refuses to start rather than guess.
-func twoFactorEnabled() (bool, error) {
-	switch v := strings.ToLower(os.Getenv("TWO_FACTOR_ENABLED")); v {
+// envSwitch reads an on/off env variable: "1" or "true" turn it on, unset,
+// "0" or "false" leave it off. Any other value is an error, so main refuses to
+// start rather than guess.
+func envSwitch(name string) (bool, error) {
+	switch v := strings.ToLower(os.Getenv(name)); v {
 	case "", "0", "false":
 		return false, nil
 	case "1", "true":
 		return true, nil
 	default:
-		return false, fmt.Errorf("TWO_FACTOR_ENABLED=%q: expected 1, true, 0 or false", v)
+		return false, fmt.Errorf("%s=%q: expected 1, true, 0 or false", name, v)
 	}
 }
 

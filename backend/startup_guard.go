@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/jenslaufer/launch-kit/iam"
 )
 
 // startupConfig captures security-sensitive env values we audit at boot.
@@ -74,6 +76,16 @@ func sharedKeyWarning(cfg startupConfig) string {
 		return ""
 	}
 	return "WARNING: " + strings.Join(shared, ", ") + " share a value. Give each its own `openssl rand -hex 32`; see docs/deployment.md (Rotating SMTP_ENCRYPTION_KEY)."
+}
+
+// shortAdminPasswordWarning warns about an ADMIN_PASSWORD under the minimum for
+// admins, or returns "". The start goes on: the seed only sets the password of
+// a new account, and existing instances must keep booting.
+func shortAdminPasswordWarning(password string) string {
+	if password == "" || len(password) >= iam.MinAdminPassword {
+		return ""
+	}
+	return fmt.Sprintf("WARNING: ADMIN_PASSWORD is shorter than %d characters, the minimum for admins. Use `openssl rand -base64 24`.", iam.MinAdminPassword)
 }
 
 func isInsecureAdminPassword(password string) bool {
