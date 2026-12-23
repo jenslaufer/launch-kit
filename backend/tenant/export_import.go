@@ -177,6 +177,10 @@ type ClientImported struct {
 
 var slugRegex = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
+// clientIDRegex keeps an imported client_id one URL path segment: it lands in
+// admin API paths, so "/", "." or "%" could steer a request elsewhere.
+var clientIDRegex = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
 // ValidateSlug checks that a slug matches the required format.
 func ValidateSlug(slug string) error {
 	if !slugRegex.MatchString(slug) {
@@ -304,6 +308,9 @@ func importTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marke
 			}
 		}
 
+		if err := validateClientIDs(cfg.Clients); err != nil {
+			return nil, err
+		}
 		for _, c := range cfg.Clients {
 			if c.Name == "" || len(c.Name) > 200 {
 				return nil, fmt.Errorf("client name must be 1-200 characters: %q", c.Name)
@@ -585,6 +592,17 @@ func isPasswordError(err error) bool {
 }
 
 // validateUsers checks emails, names, roles and plaintext password length.
+// validateClientIDs refuses a client_id outside clientIDRegex. An empty one
+// is fine: the import then mints a UUID.
+func validateClientIDs(clients []ClientConfig) error {
+	for _, c := range clients {
+		if c.ClientID != "" && !clientIDRegex.MatchString(c.ClientID) {
+			return fmt.Errorf("client_id of client %q must be 1-128 letters, digits, - or _", c.Name)
+		}
+	}
+	return nil
+}
+
 func validateUsers(users []UserConfig) error {
 	seen := map[string]bool{}
 	for _, u := range users {
@@ -814,6 +832,10 @@ func (h *ExportImportHandler) Import(w http.ResponseWriter, r *http.Request) {
 			msg = err.Error()
 		}
 		iam.WriteError(w, http.StatusBadRequest, "invalid_request", msg)
+		return
+	}
+	if err := validateClientIDs(cfg.Clients); err != nil {
+		iam.WriteError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
 	if cfg.Branding != nil {

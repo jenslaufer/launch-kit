@@ -4833,7 +4833,7 @@ components:
           items:
             type: object
             properties:
-              client_id: {type: string}
+              client_id: {type: string, pattern: '^[A-Za-z0-9_-]{1,128}$', description: 'Optional; a UUID is minted when omitted. Anything outside the pattern is refused with 400.'}
               secret: {type: string}
               secret_hash: {type: string, description: 'Sealed hash from a migration export.'}
               name: {type: string}
