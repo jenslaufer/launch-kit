@@ -674,6 +674,23 @@ func (h *FederationHandler) resolveUser(w http.ResponseWriter, store *Store, ide
 			"an account with this email already exists: reset its password, then sign in with google again")
 		return nil, false
 	}
+	if errors.Is(err, ErrSecondFactorAccount) {
+		// Mailbox control alone must not beat the code: no first link into a
+		// TOTP account. A Google identity linked before keeps working.
+		if h.AuditLog != nil {
+			h.AuditLog.Record(audit.Entry{
+				TenantID: tenantID,
+				Actor:    identity.Email,
+				Action:   audit.ActionLoginFailed,
+				Target:   identity.Email,
+				Result:   audit.ResultFailure,
+				Detail:   "provider=google reason=second_factor_account",
+			})
+		}
+		WriteError(w, http.StatusConflict, "account_conflict",
+			"an account with this email uses a sign-in code: sign in with password and code")
+		return nil, false
+	}
 	if errors.Is(err, ErrAccountConflict) {
 		// An unverified Google email colliding with an existing account (the
 		// security boundary in ResolveOrCreateFederatedUser). Only reached with

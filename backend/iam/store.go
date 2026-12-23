@@ -1016,6 +1016,11 @@ var ErrAccountConflict = errors.New("account conflict")
 // password holder the provider identity. It is an ErrAccountConflict.
 var ErrUnverifiedAccount = fmt.Errorf("%w: email of existing account not verified", ErrAccountConflict)
 
+// ErrSecondFactorAccount: the existing account has TOTP on. Linking a new
+// Google identity would start sessions without the code, so the user signs in
+// with password and code instead.
+var ErrSecondFactorAccount = fmt.Errorf("%w: existing account has a second factor", ErrAccountConflict)
+
 // isUniqueViolation reports a SQLite UNIQUE constraint failure by driver code,
 // not message text.
 func isUniqueViolation(err error) bool {
@@ -1054,6 +1059,11 @@ func (s *Store) ResolveOrCreateFederatedUser(provider, providerSub, email, name 
 		if err == nil {
 			if !existing.EmailVerified {
 				return nil, ErrUnverifiedAccount
+			}
+			if totp, err := s.TwoFactorActive(existing.ID); err != nil {
+				return nil, err
+			} else if totp {
+				return nil, ErrSecondFactorAccount
 			}
 			if linkErr := s.LinkFederatedIdentity(provider, providerSub, existing.ID); linkErr != nil {
 				return nil, linkErr
