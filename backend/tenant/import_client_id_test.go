@@ -23,7 +23,7 @@ func TestImport_RejectsClientIDOutsideTokenCharset(t *testing.T) {
 		"x?y=1",
 		"a b",
 		"a%2Fb",
-		"a.b",
+		".",
 		strings.Repeat("a", 129),
 	} {
 		slug := "cid-bad"
@@ -44,8 +44,8 @@ func TestImport_AcceptsTokenAndUUIDClientIDs(t *testing.T) {
 	env := newExportEnv(t)
 	tok := seedGlobalAdmin(t, env)
 
-	for i, id := range []string{"demo-backend-service", "App_2", "3f2b8c1e-0000-4000-8000-000000000001", strings.Repeat("a", 128)} {
-		slug := []string{"cid-a", "cid-b", "cid-c", "cid-d"}[i]
+	for i, id := range []string{"demo-backend-service", "App_2", "3f2b8c1e-0000-4000-8000-000000000001", strings.Repeat("a", 128), "com.example.ios", "1234.apps.googleusercontent.com"} {
+		slug := []string{"cid-a", "cid-b", "cid-c", "cid-d", "cid-e", "cid-f"}[i]
 		cfg := tenant.ImportConfig{Slug: slug, Name: "Ok", Clients: []tenant.ClientConfig{{
 			ClientID: id, Name: "App", Public: true, RedirectURIs: []string{"https://app.example/cb"},
 		}}}
@@ -64,8 +64,8 @@ func TestImportBatch_RejectsClientIDOutsideTokenCharset(t *testing.T) {
 		ClientID: "../x", Name: "Planted", Public: true, RedirectURIs: []string{"https://app.example/cb"},
 	}}}}
 	status, body := importStatus(t, env, "/admin/tenants/import-batch", cfgs, tok)
-	if status != http.StatusCreated || !strings.Contains(body, `"error"`) {
-		t.Errorf("status %d %s, want 201 with a per-entry error", status, body)
+	if status != http.StatusCreated || !strings.Contains(body, "invalid client_id") {
+		t.Errorf("status %d %s, want 201 with a per-entry error naming client_id", status, body)
 	}
 	if _, err := env.tenantStore.GetBySlug("cid-batch"); err == nil {
 		t.Fatal("tenant created despite the refusal")

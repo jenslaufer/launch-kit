@@ -51,6 +51,19 @@ describe('admin api id paths', () => {
     expect(authClient.post).toHaveBeenCalledWith('/admin/clients/x%3Fa%3D1/secret')
   })
 
+  it('refuses dot-segment ids before any request', () => {
+    for (const id of ['.', '..']) {
+      expect(() => deleteClient(id)).toThrow()
+      expect(() => rotateClientSecret(id)).toThrow()
+      expect(() => deleteUser(id)).toThrow()
+      expect(() => deleteContact(id)).toThrow()
+      expect(() => removeContactFromSegment('s1', id)).toThrow()
+    }
+    expect(authClient.delete).not.toHaveBeenCalled()
+    expect(authClient.post).not.toHaveBeenCalled()
+    expect(marketingClient.delete).not.toHaveBeenCalled()
+  })
+
   it('encodes user ids', async () => {
     await getUser(evil)
     await updateUser(evil, { role: 'user' })

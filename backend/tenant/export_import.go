@@ -178,8 +178,12 @@ type ClientImported struct {
 var slugRegex = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // clientIDRegex keeps an imported client_id one URL path segment: it lands in
-// admin API paths, so "/", "." or "%" could steer a request elsewhere.
-var clientIDRegex = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+// admin API paths, so "/", "%" or the ids "." and ".." could steer a request
+// elsewhere. Dots inside an id (com.example.ios) are fine.
+var clientIDRegex = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+
+// errInvalidClientID marks a refused client_id, so callers can show why.
+var errInvalidClientID = errors.New("invalid client_id")
 
 // ValidateSlug checks that a slug matches the required format.
 func ValidateSlug(slug string) error {
@@ -223,6 +227,9 @@ func importTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marke
 	// Merge admin field into users list for unified processing.
 	users := mergeAdminAndUsers(cfg.Admin, cfg.Users)
 	if err := validateUsers(users); err != nil {
+		return nil, err
+	}
+	if err := validateClientIDs(cfg.Clients); err != nil {
 		return nil, err
 	}
 	if err := budget.check(iamStore.PasswordBreached, users); err != nil {
@@ -308,9 +315,6 @@ func importTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marke
 			}
 		}
 
-		if err := validateClientIDs(cfg.Clients); err != nil {
-			return nil, err
-		}
 		for _, c := range cfg.Clients {
 			if c.Name == "" || len(c.Name) > 200 {
 				return nil, fmt.Errorf("client name must be 1-200 characters: %q", c.Name)
@@ -591,18 +595,19 @@ func isPasswordError(err error) bool {
 	return errors.As(err, &pe)
 }
 
-// validateUsers checks emails, names, roles and plaintext password length.
-// validateClientIDs refuses a client_id outside clientIDRegex. An empty one
-// is fine: the import then mints a UUID.
+// validateClientIDs refuses a client_id outside clientIDRegex, and the ids
+// "." and "..". An empty one is fine: the import then mints a UUID.
 func validateClientIDs(clients []ClientConfig) error {
 	for _, c := range clients {
-		if c.ClientID != "" && !clientIDRegex.MatchString(c.ClientID) {
-			return fmt.Errorf("client_id of client %q must be 1-128 letters, digits, - or _", c.Name)
+		id := c.ClientID
+		if id != "" && (!clientIDRegex.MatchString(id) || id == "." || id == "..") {
+			return fmt.Errorf("%w for client %q: 1-128 letters, digits, '.', '-' or '_', and not \".\" or \"..\"", errInvalidClientID, c.Name)
 		}
 	}
 	return nil
 }
 
+// validateUsers checks emails, names, roles and plaintext password length.
 func validateUsers(users []UserConfig) error {
 	seen := map[string]bool{}
 	for _, u := range users {
@@ -1045,7 +1050,9 @@ func (h *ExportImportHandler) ImportBatch(w http.ResponseWriter, r *http.Request
 		result, err := importTenantConfig(h.tenantStore, h.iamStore, h.mktStore, cfg, budget)
 		if err != nil {
 			entry.Error = "import failed"
-			if isPasswordError(err) {
+			if errors.Is(err, errInvalidClientID) {
+				entry.Error = err.Error()
+			} else if isPasswordError(err) {
 				// The caller learns whose password was refused, the log does not.
 				entry.Error = err.Error()
 				log.Printf("[tenant.import_batch] slug=%q: password refused", cfg.Slug)
