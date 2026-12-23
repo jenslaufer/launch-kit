@@ -9,6 +9,7 @@ Admin dashboard for managing tenants, users, OAuth2 clients, contacts, segments,
 - Tailwind CSS 4
 - Vue Router 5
 - Pinia 3 (state management)
+- vue-i18n (German and English)
 - Axios (HTTP client)
 - Heroicons (icons)
 - Playwright (E2E tests)
@@ -18,49 +19,41 @@ Admin dashboard for managing tenants, users, OAuth2 clients, contacts, segments,
 
 ```
 src/
-  views/              Page components
-    LoginView.vue        Login form
-    DashboardView.vue    Overview stats
-    UsersView.vue        User management (CRUD, role assignment)
-    ClientsView.vue      OAuth2 client management
-    ContactsView.vue     Marketing contacts (create, import, delete)
-    SegmentsView.vue     Contact segments (CRUD, assign contacts)
-    MailsView.vue        Reusable mail templates (create, edit, preview)
-    CampaignsView.vue    Email campaigns (create, edit, send, stats)
-    FlowsView.vue        Automated flows (YAML editor, enrollments)
-    TenantsView.vue      Multi-tenant management (platform admin)
-    TenantDetailView.vue Single-tenant configuration (SMTP, registration, keys)
-    SettingsView.vue     User settings (password change)
-  components/         Reusable UI
-    AppLayout.vue       Main layout shell
-    AppSidebar.vue      Navigation sidebar
-    AppTopBar.vue       Top bar with tenant selector
-    BaseModal.vue       Modal dialog
-    BaseInput.vue       Form input
-    BaseButton.vue      Button
-    ConfirmDialog.vue   Confirmation prompt
-    StatRow.vue         Row of figures (dashboard)
-    RoleBadge.vue       User role badge
-    ToastContainer.vue  Toast notifications
-    ToastItem.vue       Single toast
-  api/                HTTP client modules
-    client.js           Axios instance (auth + tenant interceptors)
-    auth.js             Login
-    account.js          Password change
-    users.js            Admin user API
-    clients.js          Admin client API
-    contacts.js         Admin contact API
-    segments.js         Admin segment API
-    campaigns.js        Admin campaign API
-    tenants.js          Admin tenant API
-  stores/             Pinia stores
-    auth.js             JWT token, login/logout
-    tenant.js           Tenant list, selector, platform admin flag
-    toast.js            Toast notifications
+  views/              One component per page
+    LoginView.vue        Sign-in, with the two-factor step
+    DashboardView.vue    Key figures
+    UsersView.vue        Users and roles
+    ClientsView.vue      OAuth2 clients
+    ContactsView.vue     Contacts (create, import, delete)
+    SegmentsView.vue     Segments and double opt-in
+    MailsView.vue        Mail templates
+    MailEditorView.vue   Edit and preview one mail
+    CampaignsView.vue    Campaigns
+    CampaignDetailView.vue  One campaign: send, figures
+    FlowsView.vue        Automated flows
+    FlowDetailView.vue   One flow: YAML editor, enrollments
+    BrandingView.vue     Look of the hosted sign-in pages
+    TenantsView.vue      All tenants (platform admin)
+    TenantDetailView.vue One tenant (SMTP, registration, keys)
+    SettingsView.vue     Password, theme, language
+    StyleguideView.vue   Design tokens and components (platform admin)
+  components/         Shared UI; the styleguide shows them
+  composables/        Shared view logic (CRUD, confirm, unsaved changes)
+  api/                One HTTP module per resource, on api/client.js
+  stores/             Pinia: auth, tenant, toast
+  locales/            de.json, en.json
   router/             Vue Router configuration
-e2e/                  Playwright E2E tests (66 tests)
+e2e/                  Playwright E2E tests
 nginx.conf            Production Nginx config (SPA + backend proxy)
 ```
+
+## Design
+
+- **Tokens.** Colours, shadow, radius and fonts are role tokens in one `@theme` block in `frontend/src/style.css` (`--color-surface`, `--color-muted`, `--color-danger`, …). Components use only the utilities Tailwind generates from them: `bg-surface`, `text-muted`, `border-border`, `rounded-(--radius)`. No palette classes such as `bg-slate-900` or `text-white`, no accent colour: colour marks status only. The tokens shared with the hosted sign-in pages must match `backend/iam/styles/auth.css`; `src/__tests__/tokens.test.js` checks that and the contrast ratios.
+- **Themes.** The theme follows the system. On Settings an admin can pin light or dark; `src/theme.js` stores the choice as `lk-theme` in `localStorage` and sets `data-theme` on `<html>`. The dark values sit in `style.css` twice, under `prefers-color-scheme: dark` and under `:root[data-theme="dark"]`, and must stay equal.
+- **Languages.** `vue-i18n` with `src/locales/de.json` and `src/locales/en.json`. The browser language picks German or English; Settings stores a choice as `lk-locale`. Every user-facing string is a key in both files, and `src/__tests__/locales.test.js` checks that they hold the same keys. The German UI calls a tenant "Mandant".
+- **Styleguide.** Platform admins open `/styleguide`. It shows every token in both themes and every shared component in its states, built from `src/views/StyleguideView.vue`. It is the visual reference: a new shared component goes there too.
+- **Guard.** `src/__tests__/designGuard.test.js` fails for any `.vue` file with a palette class or a hard-coded user-facing string. There is no escape list.
 
 ## Development
 
@@ -114,7 +107,7 @@ In production, Nginx serves the SPA with security headers (CSP, frame and
 sniffing protection) and proxies `/t/` and `/platform/` to the launch-kit
 container with `X-Forwarded-For` set to the connecting address (overwritten, as
 Nginx is the edge), which the backend's rate limiter reads (see
-`TRUSTED_PROXIES` in the root README). The CSP allows only same-origin scripts,
+[TRUSTED_PROXIES](../docs/deployment.md#trusted_proxies)). The CSP allows only same-origin scripts,
 styles, fonts and requests, plus `data:` images: add no inline script or
 external resource without widening it here and in `deploy/Caddyfile`.
 

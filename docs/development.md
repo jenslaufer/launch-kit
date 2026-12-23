@@ -40,6 +40,9 @@ backend/
 
 frontend/                  Vue 3 admin UI (see frontend/README.md)
 example/                   Demo app (FastAPI + Vue 3)
+deploy/                    Production compose stack, deploy and backup scripts
+tools/                     Admin tool for operators and agents
+skills/                    Agent skills (see docs/agents.md)
 ```
 
 ## Running Locally
@@ -47,7 +50,7 @@ example/                   Demo app (FastAPI + Vue 3)
 ### Prerequisites
 
 - Go 1.26+
-- Node.js 18+ and npm
+- Node.js 22+ and npm
 - Docker and Docker Compose (for full stack)
 
 ### Backend
@@ -81,6 +84,25 @@ Dev server starts on port 3000. Vite proxies `/t/*` and `/platform/*` to `http:/
 cp .env.example .env
 docker compose up
 ```
+
+### Demo App
+
+A FastAPI and Vue app that signs in through Launch Kit:
+
+```bash
+cd example && cp .env.example .env && docker compose up
+```
+
+| Service | Port | Purpose |
+|---|---|---|
+| Launch Kit | `:8080` | Auth endpoints (direct access) |
+| Admin UI | `:3001` | Platform admin UI |
+| Demo frontend | `:4000` | Example app (register, login, notes) |
+| Demo backend | internal | FastAPI, validates tokens via JWKS |
+
+For local use only: `example/.env.example` sets `DEV_MODE=1` and public demo
+passwords. The ports listen on `127.0.0.1`, and the backend refuses the demo
+admin password once `DEV_MODE` is off.
 
 ## Running Tests
 
@@ -209,6 +231,8 @@ SQLite with WAL mode and foreign keys. Tables:
 |---|---|---|
 | `tenants` | id, slug, name, registration_enabled, smtp_* | Tenant registry |
 | `users` | id, tenant_id, email, password_hash, name, role, reset_token, email_verified | User accounts |
+| `signup_tokens` | token_hash, tenant_id, email, name, expires_at | Sign-ups waiting for their verification link |
+| `signup_notices` | tenant_id, email, sent_at | Last "you already have an account" mail per address |
 | `clients` | id, tenant_id, name, redirect_uris, post_logout_redirect_uris, public, can_create_tenants | OAuth2 clients |
 | `client_capabilities` | client_id, capability | Platform capabilities of default-tenant clients (`platform:admin`, `suppression:write`) |
 | `auth_codes` | code, tenant_id, client_id, user_id, code_challenge, auth_time, session_id | Authorization codes (PKCE) |
@@ -225,6 +249,7 @@ SQLite with WAL mode and foreign keys. Tables:
 | `contact_properties` | contact_id, tenant_id, key, value | Arbitrary contact key/value properties |
 | `segments` | id, tenant_id, name, description | Contact segments |
 | `contact_segments` | contact_id, segment_id | Many-to-many junction |
+| `lead_confirmations` | id, tenant_id, segment_id, email, attributes, token_hash, expires_at | Leads waiting for their double opt-in |
 | `mails` | id, tenant_id, slug, subject, html_body, attachment_ids | Reusable mail templates |
 | `campaigns` | id, tenant_id, subject, html_body, status, mail_id, mail_snapshot | Email campaigns |
 | `campaign_segments` | campaign_id, segment_id | Campaign targeting |
@@ -233,6 +258,7 @@ SQLite with WAL mode and foreign keys. Tables:
 | `flows` | id, tenant_id, name, trigger_event, yaml_definition, status | Automated email flows |
 | `flow_enrollments` | id, flow_id, contact_id, current_step, status, next_run_at | Contact enrollment state |
 | `flow_send_log` | id, enrollment_id, step_index, campaign_id, mail_id | Idempotency log for flow sends |
+| `flow_step_log` | enrollment_id, step_index, tenant_id, applied_at | Steps already applied, so a retry does not repeat them |
 | `flow_webhook_log` | id, enrollment_id, step_index, url_host, status_code | Outbound webhook attempt log |
 | `tracking_events` | id, tenant_id, contact_id, event_type, email_slug, link_url | Open + click tracking |
 | `notifications` | id, tenant_id, contact_id, team, message | Team notifications from flow steps |
