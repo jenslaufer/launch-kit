@@ -66,10 +66,10 @@ Roll back the same way with the previous tag. A rollback to a version from befor
 Follow docs/deployment.md, section "Rotating SMTP_ENCRYPTION_KEY", in order. **Ask the human first.**
 
 1. `RETENTION_DAYS=36500 ./backup.sh /root/keep` (kept out of the rotation).
-2. Generate the new key into a file, never on screen: `openssl rand -hex 32 > /root/keep/smtp-key.new && chmod 600 /root/keep/smtp-key.new`. The human stores it in the secret store **before** the restart.
+2. Generate the new key into a file, never on screen: `openssl rand -hex 32 > /root/smtp-key.new && chmod 600 /root/smtp-key.new`. The human stores it in the secret store **before** the restart.
 3. In `deploy/.env`, uncomment `# SMTP_ENCRYPTION_KEY_PREVIOUS=` and give it the current value; set `SMTP_ENCRYPTION_KEY` to the new one. Edit the lines in place, without echoing values.
 4. `docker compose -f docker-compose.prod.yml up -d launch-kit`. The log shows `SMTP key rotation: N re-encrypted, M already current, K unreadable`. A refused start means `SMTP_ENCRYPTION_KEY_PREVIOUS` is not the old key: fix it. Do **not** run the recovery steps.
-5. Once `unreadable` equals the count from before (normally 0), comment out `SMTP_ENCRYPTION_KEY_PREVIOUS` and start again. The human keeps the old key with the older backups and exports. Delete `/root/keep/smtp-key.new`.
+5. Once `unreadable` equals the count from before (normally 0), comment out `SMTP_ENCRYPTION_KEY_PREVIOUS` and start again. The human keeps the old key in the secret store, apart from the backups, as long as older backups or exports exist. Delete `/root/smtp-key.new`.
 
 Never rotate `SIGNING_KEY`: it breaks the click links in every mail already sent. There is no rotation path for `KEY_ENCRYPTION_KEY`: losing or changing it makes every signing key unreadable.
 

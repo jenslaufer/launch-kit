@@ -45,8 +45,8 @@ docker compose up --build
 
 Open http://localhost:3000 and log in as `admin@launch-kit.local` with the
 `ADMIN_PASSWORD` from `.env` (open the file; do not paste the password into a
-chat or shared terminal). Mails go out once you set `SMTP_HOST`; until then the
-log shows recipient and subject. If you keep the instance,
+chat or shared terminal). Mails go out once you set `SMTP_HOST` or a tenant's
+own SMTP server; until then the log shows recipient and subject. If you keep the instance,
 [back up its keys](docs/deployment.md#backups).
 
 To see an app that signs in through Launch Kit, start the
