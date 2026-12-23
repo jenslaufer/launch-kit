@@ -1679,3 +1679,59 @@ func TestRateLimitPageIsBranded(t *testing.T) {
 		t.Errorf("429 page not branded: %s", w.Body.String())
 	}
 }
+
+func postMailLink(handler http.Handler, path, ip, contentType string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("password=x"))
+	req.Header.Set("Content-Type", contentType)
+	req.RemoteAddr = ip + ":1234"
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	return w
+}
+
+// The password forms behind mail links share one per-IP budget (/login rate):
+// another path or token buys no attempts, opening the link is free.
+func TestRateLimitMailLinksShareOneBudget(t *testing.T) {
+	t.Setenv("RATE_LIMIT_LOGIN", "3")
+	limits, err := authRateLimits()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rl := NewRateLimiter(limits, 5*time.Minute)
+	defer rl.Stop()
+	handler := rl.Middleware(okHandler())
+	const form = "application/x-www-form-urlencoded"
+
+	for i := 0; i < 20; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/t/default/auth/reset-password/tok", nil)
+		req.RemoteAddr = "1.2.3.4:1234"
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %d: got %d, want 200", i+1, w.Code)
+		}
+	}
+	for _, p := range []string{"activate/a", "reset-password/b", "verify-email/c"} {
+		if code := postMailLink(handler, "/t/default/auth/"+p, "1.2.3.4", form).Code; code != http.StatusOK {
+			t.Fatalf("%s: got %d, want 200", p, code)
+		}
+	}
+	for _, p := range []string{"activate/d", "reset-password/e", "verify-email/f"} {
+		w := postMailLink(handler, "/t/default/auth/"+p, "1.2.3.4", form)
+		if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+			t.Errorf("%s: got %d, want 429 with Retry-After", p, w.Code)
+		}
+		if !strings.Contains(w.Body.String(), "Zu viele Versuche.") {
+			t.Errorf("%s: form post got no page: %q", p, w.Body.String())
+		}
+	}
+	if body := postMailLink(handler, "/t/default/auth/activate/g", "1.2.3.4", "application/json").Body.String(); !strings.Contains(body, "too_many_requests") {
+		t.Errorf("JSON post body = %q, want the JSON error", body)
+	}
+	if code := postMailLink(handler, "/t/default/auth/activate/a", "5.6.7.8", form).Code; code != http.StatusOK {
+		t.Errorf("other IP: got %d, want 200", code)
+	}
+	if code := postAuthorizeFormTo(handler, "/t/default/auth/login", "1.2.3.4", "x@example.com").Code; code != http.StatusOK {
+		t.Errorf("/login shares the mail link bucket: got %d", code)
+	}
+}

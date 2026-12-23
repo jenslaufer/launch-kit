@@ -204,6 +204,7 @@ naming the variable.
 | `/password` | POST only | `RATE_LIMIT_LOGIN`, 10 | POST (tenant + user, own bucket) |
 | `/register` | POST only (GET renders the sign-up form, free) | `RATE_LIMIT_REGISTER`, 5 | urlencoded POST |
 | `/forgot-password` | POST only (GET renders the form, free) | `RATE_LIMIT_FORGOT_PASSWORD`, 3 | POST |
+| `/activate/{token}`, `/reset-password/{token}`, `/verify-email/{token}` | POST only (GET renders the form, free); one shared bucket | `RATE_LIMIT_LOGIN`, 10 | — |
 | `/token`, `/logout`, `/revoke` | all (own bucket each) | `RATE_LIMIT_TOKEN`, 20 | — |
 | `/public/lead-capture` | all | `RATE_LIMIT_LEAD_CAPTURE`, 5 | — |
 | `/confirm/{token}`, `/public/confirm` | all; hosted pages and the JSON endpoint share one bucket | `RATE_LIMIT_LEAD_CONFIRM`, 10 | — |
@@ -211,8 +212,8 @@ naming the variable.
 Over the limit: `429` with a `Retry-After` header (seconds). JSON body
 `{"error":"too_many_requests","error_description":"rate limit exceeded"}`;
 browser requests to `/authorize`, `/logout` and `/confirm/` (`Accept: text/html` or a
-urlencoded form) and urlencoded `POST /forgot-password` and `POST /register`
-get the German message
+urlencoded form) and urlencoded posts to `/forgot-password`, `/register` and the
+mail link forms get the German message
 page "Bitte kurz warten" instead. `/token`, `/revoke` and JSON posts keep the
 JSON body.
 
