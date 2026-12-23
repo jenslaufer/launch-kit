@@ -8,8 +8,11 @@ test.describe('Login page', () => {
   test('shows login page at /login', async ({ page }) => {
     await page.goto('/login')
     await expect(page).toHaveURL('/login')
-    await expect(page).toHaveTitle('launch-kit Admin')
-    await expect(page.getByRole('banner')).toHaveText(/launch-kit/)
+    await expect(page).toHaveTitle('Launch Kit Admin')
+    await expect(page.getByRole('banner')).toHaveText(/Launch Kit/)
+    // The logo file is served and decodes, not just referenced.
+    const logo = page.getByRole('banner').locator('img')
+    await expect.poll(() => logo.evaluate((img) => img.naturalWidth)).toBeGreaterThan(0)
     await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeVisible()
     await expect(page.getByLabel('Tenant')).toBeVisible()
     await expect(page.getByText('Leave empty for platform admin')).toBeVisible()

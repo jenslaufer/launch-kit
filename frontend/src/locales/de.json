@@ -671,7 +671,7 @@
     }
   },
   "shell": {
-    "brand": "launch-kit",
+    "brand": "Launch Kit",
     "sidebar": "Hauptnavigation",
     "sections": "Bereiche",
     "openNav": "Navigation öffnen",
@@ -873,7 +873,7 @@
     }
   },
   "login": {
-    "product": "launch-kit",
+    "product": "Launch Kit",
     "title": "Anmelden",
     "subtitle": "Identitäts- und Zugriffsverwaltung",
     "tenant": "Mandant",

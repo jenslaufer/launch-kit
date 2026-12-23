@@ -1,4 +1,9 @@
-# Launch Kit
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+    <img src="docs/images/logo.svg" alt="Launch Kit" width="320">
+  </picture>
+</h1>
 
 **Sign-in and email marketing for all your apps, from one server you own.**
 

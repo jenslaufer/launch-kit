@@ -29,7 +29,8 @@ defineExpose({ focusMenu: () => menuButton.value?.focus() })
     >
       <Bars3Icon class="size-6" aria-hidden="true" />
     </button>
-    <span class="font-semibold tracking-tight">{{ t('shell.brand') }}</span>
+    <img src="/favicon.svg" alt="" class="size-6 shrink-0" />
+    <span class="shrink-0 font-semibold tracking-tight">{{ t('shell.brand') }}</span>
     <span
       v-if="tenantStore.currentSlug"
       data-testid="topbar-tenant"
