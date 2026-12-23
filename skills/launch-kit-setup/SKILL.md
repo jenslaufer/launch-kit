@@ -5,7 +5,11 @@ description: Set up a Launch Kit instance, either locally for testing or on a pr
 
 # Set up Launch Kit
 
-This skill needs a clone of the repo (`git clone https://github.com/jenslaufer/launch-kit.git`): it uses the Compose files, `deploy/` and `tools/`. Run every command from the clone's root.
+This skill works in a clone of the repo: it uses the Compose files, `deploy/` and `tools/`. Run every command from the clone's root. Step 1 finds or creates the clone; never work in the plugin's or extension's own folder, because an update replaces it together with your env files.
+
+Many agents reset the shell to the start folder after each call. Then a relative path hits the wrong project: start every call with `cd <clone> || exit 1`, with the clone's absolute path for `<clone>`, also inside `ssh`. For production on this machine `<clone>` is `/opt/launch-kit` in every step.
+
+`sed -i.bak` works with GNU and BSD (macOS) sed, but its `.bak` file holds the same secrets: remove it after every edit (`rm -f .env.bak deploy/.env.bak .env.agent.bak`).
 
 Never print secrets. Generate them into the env file without echoing, or let the human type them. Never overwrite a key that already holds a value: a lost `SMTP_ENCRYPTION_KEY` or `KEY_ENCRYPTION_KEY` makes stored SMTP passwords or signing keys unreadable.
 
@@ -14,19 +18,30 @@ Never print secrets. Generate them into the env file without echoing, or let the
 - Ask the human: local test mode (step 2) or production (step 3)? Production runs on this machine or on a server the agent reaches with `ssh user@host`. Over ssh, run steps 3 to 6 on the server, inside its checkout (`ssh user@host 'cd /opt/launch-kit && <command>'`; the steps use paths relative to the clone's root) and step 7 on the agent's machine. Every `ssh user@host` here stands for the human's own ssh command, with its key options or `~/.ssh/config` alias.
 - On the machine that runs Launch Kit: `docker --version && docker compose version` (Compose v2) and `openssl version`, `git --version` and `curl --version` work. A server needs nothing else.
 - On the machine that runs `tools/launch-kit-admin.mjs` (step 7): `node --version` prints 22 or newer.
+- On the agent's machine: get the clone. `test -f deploy/deploy.sh && test -f tools/launch-kit-admin.mjs && git rev-parse --show-toplevel` prints the clone's root if you already stand in one; use it for local test mode and for a server over ssh. Otherwise propose `~/launch-kit` to the human (`/opt/launch-kit` for production on this machine) and clone there, never inside the project the human has open:
+
+  ```sh
+  git clone https://github.com/jenslaufer/launch-kit.git ~/launch-kit && cd ~/launch-kit
+  ```
+
+  `/opt` belongs to root on most hosts. If the clone fails there, ask the human to create the directory and give your user ownership; do not reach for `sudo` yourself.
+- Look for an existing instance before step 2 or 3, in every clone you use: one you already stand in, one you find, and for production always `/opt/launch-kit`, on this machine or over ssh. Run `ls -l .env deploy/.env .env.agent`. An env file that exists may belong to a running instance. Stop, tell the human which files you found and ask whether to continue with them. Never replace, delete or regenerate them.
 
 ## 2. Local test mode
 
 Uses the repo-root `docker-compose.yml`; it builds both images.
 
 ```sh
-cp .env.example .env && chmod 600 .env
-for k in SIGNING_KEY SMTP_ENCRYPTION_KEY KEY_ENCRYPTION_KEY; do sed -i "s|^$k=\$|$k=$(openssl rand -hex 32)|" .env; done
-sed -i "s|^ADMIN_PASSWORD=\$|ADMIN_PASSWORD=$(openssl rand -base64 24)|" .env
+cd <clone> || exit 1
+test -e .env || cp .env.example .env
+chmod 600 .env
+for k in SIGNING_KEY SMTP_ENCRYPTION_KEY KEY_ENCRYPTION_KEY; do sed -i.bak "s|^$k=\$|$k=$(openssl rand -hex 32)|" .env; done
+sed -i.bak "s|^ADMIN_PASSWORD=\$|ADMIN_PASSWORD=$(openssl rand -base64 24)|" .env
+rm -f .env.bak
 for k in ADMIN_PASSWORD SIGNING_KEY SMTP_ENCRYPTION_KEY KEY_ENCRYPTION_KEY; do echo "$k $(grep -c "^$k=." .env)"; done
 ```
 
-Each key must print `1`. The `sed` fills only empty lines, so a rerun keeps existing keys.
+Each key must print `1`. The copy skips an existing file and the `sed` fills only empty lines, so a rerun keeps existing keys.
 
 - Port 3000 busy (`ss -ltn | grep ':3000 '`)? Pick a free port, e.g. 13000. In `.env` set `EXTERNAL_PORT=13000`, `ISSUER_URL=http://localhost:13000`, `CORS_ORIGINS=http://localhost:13000`. Edit the existing lines; never append a second one.
 - The build tags the images `ghcr.io/solytics/launch-kit*:latest`. Another local stack may use the same tags. Give this stack its own image names in a `docker-compose.override.yml` in the repo root (git-ignored; Compose loads it without `-f`).
@@ -55,12 +70,15 @@ Teardown: `docker compose -p launch-kit-local down -v`, then `docker image rm lk
 
 ## 3. Production: `deploy/.env`
 
-Run this on the server, in a clone at `/opt/launch-kit` (`git clone https://github.com/jenslaufer/launch-kit.git /opt/launch-kit`).
+**Ask the human first**: this step creates `/opt/launch-kit` and its env file on the server. Run it there, in a clone at `/opt/launch-kit` (`git clone https://github.com/jenslaufer/launch-kit.git /opt/launch-kit`, unless step 1 already made it).
 
 ```sh
-cp deploy/.env.example deploy/.env && chmod 600 deploy/.env
-for k in SIGNING_KEY SMTP_ENCRYPTION_KEY KEY_ENCRYPTION_KEY; do sed -i "s|^$k=\$|$k=$(openssl rand -hex 32)|" deploy/.env; done
-sed -i "s|^ADMIN_PASSWORD=\$|ADMIN_PASSWORD=$(openssl rand -base64 24)|" deploy/.env
+cd /opt/launch-kit || exit 1
+test -e deploy/.env || cp deploy/.env.example deploy/.env
+chmod 600 deploy/.env
+for k in SIGNING_KEY SMTP_ENCRYPTION_KEY KEY_ENCRYPTION_KEY; do sed -i.bak "s|^$k=\$|$k=$(openssl rand -hex 32)|" deploy/.env; done
+sed -i.bak "s|^ADMIN_PASSWORD=\$|ADMIN_PASSWORD=$(openssl rand -base64 24)|" deploy/.env
+rm -f deploy/.env.bak
 for k in ADMIN_PASSWORD SIGNING_KEY SMTP_ENCRYPTION_KEY KEY_ENCRYPTION_KEY; do echo "$k $(grep -c "^$k=." deploy/.env)"; done
 ```
 
@@ -73,12 +91,13 @@ Each key must print `1`. Then ask the human for:
 Edit the existing lines; never append a second one:
 
 ```sh
-sed -i "s|^DOMAIN=.*|DOMAIN=<domain>|" deploy/.env
-sed -i "s|^ADMIN_EMAIL=.*|ADMIN_EMAIL=<email>|" deploy/.env
-sed -i "s|^SMTP_HOST=.*|SMTP_HOST=<host>|" deploy/.env   # same for SMTP_PORT, SMTP_USER, SMTP_FROM, SMTP_FROM_NAME
+sed -i.bak "s|^DOMAIN=.*|DOMAIN=<domain>|" deploy/.env
+sed -i.bak "s|^ADMIN_EMAIL=.*|ADMIN_EMAIL=<email>|" deploy/.env
+sed -i.bak "s|^SMTP_HOST=.*|SMTP_HOST=<host>|" deploy/.env   # same for SMTP_PORT, SMTP_USER, SMTP_FROM, SMTP_FROM_NAME
+rm -f deploy/.env.bak
 ```
 
-If a value holds `&`, `|`, `\`, `$`, `` ` `` or `"`, use single quotes and escape `&`, `|` and `\` with a backslash: `sed -i 's|^SMTP_FROM_NAME=.*|SMTP_FROM_NAME=Acme \& Co|' deploy/.env`.
+If a value holds `&`, `|`, `\`, `$`, `` ` `` or `"`, use single quotes and escape `&`, `|` and `\` with a backslash: `sed -i.bak 's|^SMTP_FROM_NAME=.*|SMTP_FROM_NAME=Acme \& Co|' deploy/.env`.
 
 Tell the human now: copy `SMTP_ENCRYPTION_KEY` and `KEY_ENCRYPTION_KEY` from `deploy/.env` into a secret store off this host, apart from the backups. Wait for their confirmation.
 
@@ -87,7 +106,7 @@ Tell the human now: copy `SMTP_ENCRYPTION_KEY` and `KEY_ENCRYPTION_KEY` from `de
 Pin the release tag `v1.2.0`:
 
 ```sh
-sed -i "s|^LAUNCH_KIT_VERSION=.*|LAUNCH_KIT_VERSION=v1.2.0|" deploy/.env
+sed -i.bak "s|^LAUNCH_KIT_VERSION=.*|LAUNCH_KIT_VERSION=v1.2.0|" deploy/.env && rm -f deploy/.env.bak
 ```
 
 A newer release, or a newer commit on main as `sha-<7 hex>`, also works if GHCR has it for both images. List the published tags (curl and grep only):
@@ -159,14 +178,19 @@ Check: run `deploy/backup.sh` once by hand; it creates the target directory and 
 On the machine where the agent works, in the repo root:
 
 ```sh
-cp .env.agent.example .env.agent && chmod 600 .env.agent
+cd <clone> || exit 1
+test -e .env.agent || cp .env.agent.example .env.agent
+chmod 600 .env.agent
 ```
 
-Set `LAUNCH_KIT_URL` (base URL, no trailing slash), `LAUNCH_KIT_TENANT` (`DEFAULT_TENANT`, normally `default`) and `LAUNCH_KIT_ADMIN_EMAIL` (`ADMIN_EMAIL`). Fill the existing lines with `sed -i "s|^KEY=.*|KEY=<value>|" .env.agent`; never append. Passwords never go on a command line: the human types `TENANT_ADMIN_PASSWORD` and `SMTP_PASSWORD` into their existing lines themselves.
+Did `.env.agent` exist before, with a `LAUNCH_KIT_URL` of another instance (`grep '^LAUNCH_KIT_URL=' .env.agent`)? Then leave it alone: it holds that instance's credentials, and the tool would send them to the new one. Copy the example to `.env.agent.new` instead, use that name in the rest of this step, pass `--agent-env .env.agent.new` in step 8 and skip the move there.
+
+Set `LAUNCH_KIT_URL` (base URL, no trailing slash), `LAUNCH_KIT_TENANT` (`DEFAULT_TENANT`, normally `default`) and `LAUNCH_KIT_ADMIN_EMAIL` (`ADMIN_EMAIL`). Fill the existing lines with `sed -i.bak "s|^KEY=.*|KEY=<value>|" .env.agent`; never append. Passwords never go on a command line: the human types `TENANT_ADMIN_PASSWORD` and `SMTP_PASSWORD` into their existing lines themselves.
 
 The human copies `ADMIN_PASSWORD` from the server's env file into `LAUNCH_KIT_ADMIN_PASSWORD=` themselves. If the human allows it, copy it without printing it: define the filter, then run the one pipeline that fits, in the same shell call. The filter writes the value into the existing line and handles any character.
 
 ```sh
+cd <clone> || exit 1
 fill_admin_pw() { cut -d= -f2- | node -e '
 const fs = require("fs"), f = ".env.agent", v = fs.readFileSync(0, "utf8").replace(/\r?\n$/, "");
 if (!v) { console.error("no ADMIN_PASSWORD found, .env.agent unchanged"); process.exit(1); }
@@ -189,5 +213,17 @@ node tools/launch-kit-admin.mjs listTenants
 ```
 
 It prints a JSON array that holds the platform tenant (slug = `DEFAULT_TENANT`). `login failed: status 401`: wrong email or password in `.env.agent`.
+
+Installed as a plugin or extension? The other skills then run in any project and read `~/.config/launch-kit/.env.agent` (`$XDG_CONFIG_HOME/launch-kit/` if that variable is set). Move the file there, so the admin password lives in one place; keep an existing file, which may belong to another instance:
+
+```sh
+cd <clone> || exit 1
+d="${XDG_CONFIG_HOME:-$HOME/.config}/launch-kit"
+mkdir -p "$d"
+test -e "$d/.env.agent" || cp -p .env.agent "$d/.env.agent"
+cmp .env.agent "$d/.env.agent" && rm -f .env.agent .env.agent.token && echo moved
+```
+
+From then on `.env.agent` in the other skills means that file, and the tool finds it from the clone too. If it does not print `moved`, the existing file holds other values: ask the human which instance the plugin should manage.
 
 Next: `launch-kit-tenant`, `launch-kit-ops`.
