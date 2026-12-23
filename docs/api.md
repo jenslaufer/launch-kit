@@ -309,7 +309,7 @@ forgot-password, unsubscribe and double-opt-in pages itself.
   flow: it answers `202 {"status":"verification_sent"}` for every valid
   email and sends the same mails. **Breaking change:** it used to create an
   unverified account at once (201, or 409 for a known email). An optional
-  `password` in the body is checked (8 to 72 bytes) but never stored; the
+  `password` in the body is checked (8 to 72 bytes, [password rules](deployment.md#password-rules)) but never stored; the
   user sets the password behind the link.
 - Mail links open a new tab: the verify link of the sign-up, and the app
   login linked after a password reset. The app's callback then runs in that

@@ -194,3 +194,20 @@ func TestSharedKeyWarnings(t *testing.T) {
 		})
 	}
 }
+
+// A short ADMIN_PASSWORD warns without naming the value; it does not stop the
+// start, or an existing instance would no longer boot after an update (#36).
+func TestShortAdminPasswordWarning(t *testing.T) {
+	for pw, warns := range map[string]bool{"": false, "elf-zeichen": true, "zwoelf-zeich": false} {
+		w := shortAdminPasswordWarning(pw)
+		if (w != "") != warns {
+			t.Errorf("%q: warning = %q, want warning = %v", pw, w, warns)
+		}
+		if pw != "" && strings.Contains(w, pw) {
+			t.Errorf("warning prints the password: %q", w)
+		}
+	}
+	if err := validateStartupConfig(startupConfig{AdminPassword: "elf-zeichen", DevMode: true}); err != nil {
+		t.Errorf("start refused: %v", err)
+	}
+}

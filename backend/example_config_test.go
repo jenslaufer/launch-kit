@@ -10,6 +10,10 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/jenslaufer/launch-kit/iam"
+	"github.com/jenslaufer/launch-kit/marketing"
+	"github.com/jenslaufer/launch-kit/tenant"
 )
 
 func readExampleEnv(t *testing.T) map[string]string {
@@ -110,5 +114,28 @@ func TestExampleEnv_StartsUnderStartupGuard(t *testing.T) {
 	}
 	if !isInsecureAdminPassword(env["ADMIN_PASSWORD"]) {
 		t.Errorf("example ADMIN_PASSWORD %q is not on the weak-default blocklist", env["ADMIN_PASSWORD"])
+	}
+}
+
+// The demo stack seeds every tenant of the file at its first start; one that
+// the import refuses ends the start (#36).
+func TestExampleTenants_ImportOnAFreshDatabase(t *testing.T) {
+	raw, err := os.ReadFile("../example/tenant-demo.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	configs, err := parseTenantConfigs(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := openDB(t.TempDir() + "/demo.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, cfg := range configs {
+		if _, err := tenant.ImportTenantConfig(tenant.NewStore(db), iam.NewStore(db), marketing.NewStore(db), cfg); err != nil {
+			t.Errorf("tenant %q: %v", cfg.Slug, err)
+		}
 	}
 }

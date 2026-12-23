@@ -83,7 +83,7 @@ func (env *audienceEnv) seedTenant(t *testing.T, slug string) (tn *tenant.Tenant
 		}
 	}
 	scoped := env.iamStore.ForTenant(tn.ID)
-	if err := scoped.SeedAdmin("admin@"+slug+".test", "adminpass1", "Admin"); err != nil {
+	if err := scoped.SeedAdmin("admin@"+slug+".test", "adminpass1-long", "Admin"); err != nil {
 		t.Fatal(err)
 	}
 	client, _, err := scoped.CreateClient(slug+" app", []string{"https://" + slug + ".test/cb"})
@@ -99,7 +99,7 @@ func (env *audienceEnv) seedTenant(t *testing.T, slug string) (tn *tenant.Tenant
 // login signs in the slug's admin; clientID "" is the admin UI login.
 func (env *audienceEnv) login(t *testing.T, slug, clientID string) string {
 	t.Helper()
-	body := map[string]string{"email": "admin@" + slug + ".test", "password": "adminpass1"}
+	body := map[string]string{"email": "admin@" + slug + ".test", "password": "adminpass1-long"}
 	if clientID != "" {
 		body["client_id"] = clientID
 	}

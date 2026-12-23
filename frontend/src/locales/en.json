@@ -734,7 +734,7 @@
       "confirm": "Confirm New Password",
       "submit": "Change Password",
       "currentRequired": "Current password is required",
-      "tooShort": "Password must be at least 8 characters",
+      "tooShort": "Password must be at least 12 characters",
       "mismatch": "Passwords do not match",
       "changed": "Password changed successfully",
       "failed": "Failed to change password"

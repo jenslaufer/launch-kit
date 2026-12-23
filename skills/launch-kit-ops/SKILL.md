@@ -32,6 +32,10 @@ docker compose -f docker-compose.prod.yml logs launch-kit | grep -E 'WARNING|ref
 - Refused start, `decrypts none of the stored v1 SMTP passwords`: wrong key. Follow docs/deployment.md, section SMTP_ENCRYPTION_KEY, exactly; try every key candidate before clearing anything.
 - Refused start, `KEY_ENCRYPTION_KEY cannot decrypt the stored signing keys`: restore the right key. Nothing was changed.
 - Refused start, `TWO_FACTOR_ENABLED needs KEY_ENCRYPTION_KEY` or `TWO_FACTOR_ENABLED="..."`: set the key, or use `1`, `true`, `0` or `false`.
+- Refused start, `PASSWORD_BREACH_CHECK="..."`: use `1`, `true`, `0` or `false`.
+- `ADMIN_PASSWORD is shorter than 12 characters`: the seed only sets it for a new account. The human changes the admin's password in the UI, then the value in `.env`.
+- Refused start, `Failed to import tenant config ... password must be at least`: a new tenant in the `TENANT_CONFIG` file has a password that is too short (admins need 12 characters). The human sets a longer one.
+- `breach check skipped`: api.pwnedpasswords.com did not answer; the password was accepted. If it repeats, check outbound HTTPS.
 - Refused start naming `ADMIN_PASSWORD`, `SIGNING_KEY`, `CORS_ORIGINS` or a `RATE_LIMIT_*` variable: fix that value in `.env`.
 
 ## 3. Backup and restore check

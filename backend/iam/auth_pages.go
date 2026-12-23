@@ -95,6 +95,7 @@ type passwordFormData struct {
 	Name          string
 	PasswordLabel string
 	SubmitLabel   string
+	MinLength     int // characters, by the role of the account
 	CSRF          string
 }
 

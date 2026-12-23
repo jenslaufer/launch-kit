@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"strings"
 	"time"
 
@@ -23,6 +24,7 @@ type Store struct {
 	db            *sql.DB
 	tenantID      string
 	encryptionKey string
+	breach        *http.Client // nil: PASSWORD_BREACH_CHECK is off
 }
 
 func NewStore(db *sql.DB) *Store {
@@ -41,7 +43,7 @@ func NewStore(db *sql.DB) *Store {
 
 // ForTenant returns a copy of the store scoped to the given tenant.
 func (s *Store) ForTenant(tenantID string) *Store {
-	return &Store{db: s.db, tenantID: tenantID, encryptionKey: s.encryptionKey}
+	return &Store{db: s.db, tenantID: tenantID, encryptionKey: s.encryptionKey, breach: s.breach}
 }
 
 // SetEncryptionKey sets the passphrase used to encrypt RSA keys at rest.

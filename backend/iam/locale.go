@@ -57,8 +57,9 @@ var authTexts = map[string]texts{
 		"login.too_large": "Die Anfrage ist zu groß. Bitte starte die Anmeldung in der App neu.",
 		// password rules
 		"pw.mismatch": "Passwörter stimmen nicht überein",
-		"pw.short":    "Passwort zu kurz", "pw.short_body": "Das Passwort muss mindestens 8 Zeichen lang sein.",
+		"pw.short":    "Passwort zu kurz", "pw.short_body": "Das Passwort muss mindestens %d Zeichen lang sein.",
 		"pw.long": "Passwort zu lang", "pw.long_body": "Das Passwort darf höchstens 72 Byte lang sein.",
+		"pw.breached": "Passwort ist nicht sicher", "pw.breached_body": "Dieses Passwort steht in einem bekannten Datenleck. Angreifer probieren solche Passwörter zuerst. Bitte wähle ein anderes.",
 		// activate
 		"activate.title": "Konto aktivieren", "activate.submit": "Aktivieren",
 		"activate.invalid": "Ungültiger oder abgelaufener Einladungslink.",
@@ -154,8 +155,9 @@ var authTexts = map[string]texts{
 		"login.bad_link":  "This sign-in link is invalid. Please start the sign-in again in the app.",
 		"login.too_large": "The request is too large. Please start the sign-in again in the app.",
 		"pw.mismatch":     "Passwords do not match",
-		"pw.short":        "Password too short", "pw.short_body": "The password must be at least 8 characters long.",
+		"pw.short":        "Password too short", "pw.short_body": "The password must be at least %d characters long.",
 		"pw.long": "Password too long", "pw.long_body": "The password must not exceed 72 bytes.",
+		"pw.breached": "Password is not safe", "pw.breached_body": "This password appears in a known data breach. Attackers try such passwords first. Please choose another one.",
 		"activate.title": "Activate account", "activate.submit": "Activate",
 		"activate.invalid": "Invalid or expired invitation link.",
 		"activate.done":    "Account activated", "activate.done_body": "Your account has been created. You can sign in now.",

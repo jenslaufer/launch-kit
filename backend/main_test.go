@@ -5145,7 +5145,7 @@ func TestImportTenantWithFixedClientID(t *testing.T) {
 		Name: "Fixed Client Test",
 		Admin: &tenant.AdminConfig{
 			Email:    "admin@fixed.test",
-			Password: "admin1234",
+			Password: "admin1234-demo",
 		},
 		Clients: []tenant.ClientConfig{{
 			ClientID:     "00000000-0000-0000-0000-000000000001",
