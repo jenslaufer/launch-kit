@@ -174,8 +174,8 @@ links in every mail already sent.
    the recovery steps above.
 5. Once `unreadable` matches the count of unreadable passwords from before the
    rotation (normally 0), remove `SMTP_ENCRYPTION_KEY_PREVIOUS` and restart.
-   Keep the old key with the backups taken before the rotation: they and
-   exports sealed before it need the old key. While
+   Keep the old key in the secret store, apart from the backups, as long as
+   you keep backups or sealed exports from before the rotation: they need it. While
    `SMTP_ENCRYPTION_KEY_PREVIOUS` is set, imports also accept exports sealed
    with the old key.
 
