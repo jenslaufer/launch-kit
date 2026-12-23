@@ -105,16 +105,16 @@ const (
 	maxDetailLen = 2048
 )
 
-// capField cuts s to at most n bytes without splitting a UTF-8 rune.
+// capField cuts s to at most n bytes, at a rune start so the cut splits no
+// UTF-8 sequence.
 func capField(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	s = s[:n]
-	for len(s) > 0 && !utf8.ValidString(s) {
-		s = s[:len(s)-1]
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
-	return s
+	return s[:n]
 }
 
 func (l *Log) Record(e Entry) error {

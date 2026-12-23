@@ -158,11 +158,11 @@ func (rl *RateLimiter) allow(ip, path string) (bool, int) {
 	return true, 0
 }
 
-// accountKey is the bucket key for one email within one tenant, so tenants
-// never share an account budget. Slugs contain no ":", so keys cannot collide.
 // maxEmailLen is the longest address an account can have (RFC 5321 path).
 const maxEmailLen = 254
 
+// accountKey is the bucket key for one email within one tenant, so tenants
+// never share an account budget. Slugs contain no ":", so keys cannot collide.
 func accountKey(slug, email string) string {
 	return "acct:" + slug + ":" + strings.ToLower(email)
 }

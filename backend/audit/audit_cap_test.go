@@ -46,3 +46,19 @@ func TestRecord_KeepsShortFieldsAndValidUTF8(t *testing.T) {
 		t.Errorf("actor cut badly: %d bytes, valid=%v", len(gotActor), utf8.ValidString(gotActor))
 	}
 }
+
+// An invalid byte early in an overlong value must not wipe the whole field.
+func TestRecord_CapKeepsPrefixDespiteEarlyInvalidByte(t *testing.T) {
+	l, db := newTestLog(t)
+	actor := "\xff" + strings.Repeat("a", maxFieldLen*2)
+	if err := l.Record(Entry{TenantID: "t1", Actor: actor, Action: ActionLoginFailed, Result: ResultFailure}); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := db.QueryRow("SELECT actor FROM audit_logs").Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) < maxFieldLen-utf8.UTFMax || len(got) > maxFieldLen {
+		t.Errorf("actor stored %d bytes, want close to %d", len(got), maxFieldLen)
+	}
+}
