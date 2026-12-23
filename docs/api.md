@@ -19,6 +19,14 @@ dispatches based on the URL prefix:
    `/platform/health`.
 4. **Agent entry point** — `GET /llms.txt` (no tenant, no auth): a markdown index for coding agents.
 
+Any other path answers `404`. `DEFAULT_TENANT` names the platform tenant; its
+paths start with `/t/{slug}` too.
+
+A **platform admin** (an admin of the platform tenant) manages all tenants. A
+**tenant admin** sees only their own. `registration_enabled` decides per tenant
+whether people can sign up, on the hosted page, through `POST /register` or with
+a new Google login.
+
 Legacy paths like `/t/{slug}/login` are 308-redirected to `/t/{slug}/auth/login`
 (see `backend/pathutil/legacy.go`) — new integrations should use the domain
 prefix directly.
@@ -472,3 +480,9 @@ Use Go template syntax in mail `html_body`:
 | `{{.InviteURL}}` | Account activation link. Campaign sends only; in flow mails the placeholder stays as literal text |
 | `{{.ConfirmURL}}` | Double-opt-in confirmation link; only in a segment's confirmation mail, which must contain it |
 | `{{.Attr.<key>}}` | Contact attribute value, HTML-escaped (e.g. `{{.Attr.score}}`). A missing key renders as an empty string; a placeholder whose key is not `[a-z0-9_]{1,40}` is left untouched. Substitution is a single pass: a value that looks like a placeholder stays literal text. **URL safety:** the only safe ways to use an attribute in an `href` are a `_url` key or an ID inside a fixed URL, after its path slash (`https://example.com/r/{{.Attr.result_id}}`). A `_url` value renders only when it parses as an absolute `http(s)` URL, else empty. Other keys are HTML-escaped but not URL-checked. Lead capture rejects link-like values (see the `leadCapture` operation in the spec); `_url` values can come from tenant import. |
+
+Attributes are kept apart from the flow engine's `contact_properties` on
+purpose: the public lead-capture endpoint writes attributes and must never set
+flow-controlled keys such as `tracking_consent` or `tag:*`. Flows can read
+attributes through `user.attr(...)`, never write them (see
+[Flow grammar](#flow-grammar)).
