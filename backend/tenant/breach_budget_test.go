@@ -1,34 +1,62 @@
 package tenant
 
 import (
+	"errors"
 	"testing"
 	"time"
-
-	"github.com/jenslaufer/launch-kit/iam"
 )
 
-// A used-up time budget accepts the rest unchecked, also for later tenants.
+var budgetUsers = []UserConfig{{Email: "a@example.com", Password: "passwort-eins"}, {Email: "b@example.com", Password: "passwort-zwei"}}
+
+// Only the checks spend the budget. Bcrypt and inserts of earlier tenants must
+// not leave later ones unchecked.
+func TestBreachBudgetCountsOnlyChecks(t *testing.T) {
+	calls := 0
+	b := &breachBudget{left: 40 * time.Millisecond}
+	ask := func(string) (bool, error) { calls++; return false, nil }
+	if err := b.check(ask, budgetUsers); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(60 * time.Millisecond) // the import work between two tenants
+	if err := b.check(ask, budgetUsers); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 4 {
+		t.Errorf("%d checks, want 4", calls)
+	}
+}
+
+// A used-up budget accepts the rest unchecked, breached passwords included.
 func TestBreachBudgetRunsOut(t *testing.T) {
 	calls := 0
-	b := &breachBudget{deadline: time.Now().Add(time.Hour)}
-	users := []UserConfig{{Email: "a@example.com", Password: "passwort-eins"}, {Email: "b@example.com", Password: "passwort-zwei"}}
-	ask := func(pw string) (bool, error) {
+	b := &breachBudget{left: time.Millisecond}
+	slowHit := func(string) (bool, error) {
 		calls++
-		if calls == 2 {
-			b.deadline = time.Now().Add(-time.Second)
-		}
-		return false, nil
+		time.Sleep(3 * time.Millisecond)
+		return true, nil
+	}
+	if err := b.check(slowHit, budgetUsers); !isPasswordError(err) {
+		t.Fatalf("err = %v, want the breached password refused", err)
 	}
 	for i := 0; i < 3; i++ {
-		if err := b.check(ask, users); err != nil {
+		if err := b.check(slowHit, budgetUsers); err != nil {
+			t.Fatalf("after the budget: %v", err)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("%d checks, want 1", calls)
+	}
+}
+
+func TestBreachBudgetStopsAtOutage(t *testing.T) {
+	calls := 0
+	b := newBreachBudget()
+	for i := 0; i < 2; i++ {
+		if err := b.check(func(string) (bool, error) { calls++; return false, errors.New("down") }, budgetUsers); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if calls != 2 {
-		t.Errorf("%d checks, want 2", calls)
-	}
-	hit := newBreachBudget()
-	if err := hit.check(func(string) (bool, error) { return true, nil }, users); !isPasswordError(err) {
-		t.Errorf("err = %v, want %v", err, iam.ErrPasswordBreached)
+	if calls != 1 {
+		t.Errorf("%d checks, want 1", calls)
 	}
 }

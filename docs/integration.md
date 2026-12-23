@@ -115,11 +115,16 @@ example in its account settings:
 - The setting belongs to the user in the tenant: one link covers every app of
   the tenant, but each tenant needs a link in at least one app.
 - Hide the link while the switch is off: the page then answers 404.
-- Do not add it to an app that posts passwords to `POST /auth/login` (as the
-  demo app does): that endpoint answers `401 mfa_required` for a user with a
-  second factor. Move the app to the
+- Add it only when no app of the tenant posts passwords to `POST /auth/login`
+  (as the demo app does): that endpoint answers `401 mfa_required` for a user
+  with a second factor. Move such an app to the
   [authorization code flow](#pkce-authorization-code-flow) first.
+- The admin UI signs in through the same endpoint: a tenant admin who turns
+  the second factor on can no longer use it. Tell the admins before you add
+  the link.
 - To demand the second factor, check that the ID token's `amr` contains `otp`.
+  If it does not, send the user to the page above, then to `/auth/authorize`
+  with `prompt=login`: a running session keeps the `amr` of its sign-in.
   Google sign-ins carry `["fed"]` and skip the code.
 
 ## Token Validation
@@ -395,6 +400,8 @@ Launch Kit supports an invite flow where contacts become users:
 5. **User can now log in** via `/auth/login` or the OAuth2 flow
 
 This enables a subscribe-then-activate pattern. The demo app at `example/demo-backend/main.py` shows a complete implementation of the subscribe → activate → login flow.
+
+`POST /auth/activate/{token}` allows `RATE_LIMIT_LOGIN` (default 10) requests per minute and IP. The demo posts it from its backend, so all its users share one IP and one budget (the demo raises the limit). Prefer the hosted form behind `{{.InviteURL}}`, or forward the client IP from a proxy listed in `TRUSTED_PROXIES`.
 
 ## Tenant Import/Export for Data Migration
 

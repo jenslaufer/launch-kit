@@ -410,8 +410,9 @@ breaches. Unset, `0` and `false` mean off; any other value refuses the start.
   firewall must allow outbound HTTPS to that host.
 - If the service does not answer within 3 seconds, the password is accepted
   and the log shows `breach check skipped`. An outage blocks no sign-up.
-- One import request, single or batch, spends about 10 seconds on the check and
-  stops at the first outage; it accepts the remaining passwords unchecked.
+- One import request, single or batch, waits about 10 seconds in total for the
+  check and stops at the first outage; it accepts the remaining passwords
+  unchecked and logs `breach check skipped for the remaining users`.
 - `ADMIN_PASSWORD` and the startup import from `TENANT_CONFIG` are not
   checked, so a start needs no network.
 

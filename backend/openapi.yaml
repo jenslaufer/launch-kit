@@ -4232,7 +4232,7 @@ components:
           schema: {$ref: '#/components/schemas/Error'}
           example: {error: too_many_requests, error_description: rate limit exceeded}
     TooManyRequestsHtml:
-      description: Over the rate limit. Browser requests (`Accept text/html` or a urlencoded form) get the German page "Bitte kurz warten", others JSON `too_many_requests`.
+      description: Over the rate limit. Browser requests (`Accept text/html` or a urlencoded form) get the German page "Bitte kurz warten", others JSON `too_many_requests`. On `/forgot-password`, `/register` and the mail link forms only a urlencoded post gets the page.
       headers:
         Retry-After: {$ref: '#/components/headers/RetryAfter'}
       content:
@@ -4803,7 +4803,7 @@ components:
               email: {type: string}
               name: {type: string}
               role: {type: string}
-              password: {type: string, minLength: 8, maxLength: 72, description: 'Plaintext, 8 to 72 bytes (12 for role `admin`), and not breached with `PASSWORD_BREACH_CHECK` on, else 400. Omitted (default export): the user gets no password and signs in after a password reset.'}
+              password: {type: string, minLength: 8, maxLength: 72, description: 'Plaintext, 8 to 72 bytes (12 for role `admin`), and not breached with `PASSWORD_BREACH_CHECK` on, else 400. After an outage of the breach service or 10 seconds of checks per request, the remaining passwords are accepted unchecked. Omitted (default export): the user gets no password and signs in after a password reset.'}
               password_hash: {type: string, description: 'Sealed hash from a migration export.'}
               email_verified: {type: boolean}
               two_factor: {type: string, description: 'Sealed TOTP secret and recovery-code hashes from a migration export; only an instance with the same SMTP_ENCRYPTION_KEY opens it. Never in seed exports.'}

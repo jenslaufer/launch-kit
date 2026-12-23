@@ -611,42 +611,46 @@ func validateUsers(users []UserConfig) error {
 	return nil
 }
 
-// importBreachBudget bounds the breach check of one import request; the rest
-// of a long list is then imported unchecked, like during an outage.
+// importBreachBudget bounds the time one import request waits for the breach
+// check; the rest of a long list is then imported unchecked, like during an
+// outage.
 const importBreachBudget = 10 * time.Second
 
-// breachBudget is what one import request, single or batch, may spend on the
-// breach check. It ends at the first outage or at the deadline, so the answer
-// with the client secrets, shown only once, beats the server's write timeout.
+// breachBudget is what one import request, single or batch, may still wait
+// for the breach check. An outage ends it, so a batch pays one timeout, not one
+// per tenant: its answer carries client secrets that are shown only once and
+// must beat the server's write timeout. Other import work costs no budget.
 type breachBudget struct {
-	deadline time.Time
-	spent    bool
+	left time.Duration
 }
 
 func newBreachBudget() *breachBudget {
-	return &breachBudget{deadline: time.Now().Add(importBreachBudget)}
+	return &breachBudget{left: importBreachBudget}
 }
 
 // check refuses plaintext passwords from known breaches
 // (PASSWORD_BREACH_CHECK); breached is iam.Store.PasswordBreached.
 func (b *breachBudget) check(breached func(string) (bool, error), users []UserConfig) error {
 	for _, u := range users {
-		if b.spent {
+		if b.left <= 0 {
 			return nil
 		}
 		if !u.hasPlainPassword() {
 			continue
 		}
+		start := time.Now()
 		hit, err := breached(u.Password)
-		if hit {
-			return fmt.Errorf("user %s: %w", u.Email, iam.ErrPasswordBreached)
-		}
-		if err == nil && time.Now().After(b.deadline) {
+		b.left -= time.Since(start)
+		if err != nil {
+			b.left = 0
+		} else if b.left <= 0 {
 			err = errors.New("time budget used up")
 		}
 		if err != nil {
-			b.spent = true
 			log.Printf("[tenant.import] breach check skipped for the remaining users, passwords accepted: %v", err)
+		}
+		if hit {
+			return fmt.Errorf("user %s: %w", u.Email, iam.ErrPasswordBreached)
 		}
 	}
 	return nil

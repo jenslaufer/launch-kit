@@ -363,8 +363,8 @@ func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
 			path = ssoAuthorizePath
 		}
 		// GET /authorize without a session, GET /forgot-password, GET
-		// /register and GET on a mail link only render a form, GET /password is a 405; just the POST
-		// spends the budget.
+		// /register and GET on a mail link only render a form, GET /password
+		// is a 405; just the POST spends the budget.
 		postOnly := path == "/authorize" || path == "/forgot-password" || path == "/register" || path == "/password" || path == "/two-factor" || path == mailLinkPath
 		if _, isLimited := rl.limits[path]; isLimited && (!postOnly || r.Method == http.MethodPost) {
 			ip := rl.clientIP(r)
