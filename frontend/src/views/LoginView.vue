@@ -55,7 +55,8 @@ async function submit() {
     router.push('/dashboard')
     return
   } catch (e) {
-    if (!e?.response && e?.code !== 'not_admin') console.error(e)
+    // Code or message only: the axios error carries the password and the code.
+    if (!e?.response && e?.code !== 'not_admin') console.error('Sign-in failed', e?.code ?? e?.message)
     const apiError = e?.response?.data?.error
     const needsCode = apiError === 'mfa_required' && !codeStep.value
     if (needsCode) codeStep.value = true
