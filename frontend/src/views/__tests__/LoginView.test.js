@@ -240,6 +240,21 @@ describe('LoginView', () => {
     expect(wrapper.find(ERROR_BOX).text()).toBe('Server unreachable. Please try again later.')
   })
 
+  it('logs a failure without a response, but neither password nor code', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const wrapper = mountLogin()
+    await submitWithError(
+      wrapper,
+      Object.assign(new Error('Network Error'), {
+        code: 'ERR_NETWORK',
+        request: {},
+        config: { data: JSON.stringify({ email: 'a@b.com', password: 'secret-pw', otp: '123456' }) },
+      }),
+    )
+    expect(log.mock.calls).toEqual([['Sign-in failed', 'ERR_NETWORK']])
+    log.mockRestore()
+  })
+
   it('calls auth.login on form submit', async () => {
     const wrapper = mountLogin()
     const { useAuthStore } = await import('../../stores/auth.js')
