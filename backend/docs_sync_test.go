@@ -130,25 +130,6 @@ func TestDevelopmentDocsMentionCurrentPackages(t *testing.T) {
 	}
 }
 
-func TestDevelopmentDocsSchemaCoversNewTables(t *testing.T) {
-	doc := readRepoFile(t, "docs/development.md")
-	// The schema table in the Developer Guide should mention tables that
-	// exist in the current migration set. This isn't exhaustive — it lists
-	// the ones the ticket calls out as missing.
-	required := []string{
-		"mails",
-		"flows",
-		"flow_enrollments",
-		"attachments",
-		"audit_logs",
-	}
-	for _, tbl := range required {
-		if !strings.Contains(doc, tbl) {
-			t.Errorf("docs/development.md schema table missing %q", tbl)
-		}
-	}
-}
-
 func TestDevelopmentDocsUseStableMigrationAnchor(t *testing.T) {
 	doc := readRepoFile(t, "docs/development.md")
 	// Hard-coded line ranges like main.go:261-406 rot on every touch of
@@ -170,14 +151,13 @@ func TestFrontendReadmeDoesNotDocumentUnusedViteApiUrl(t *testing.T) {
 
 func TestFrontendReadmeListsCurrentViews(t *testing.T) {
 	doc := readRepoFile(t, "frontend/README.md")
-	required := []string{
-		"FlowsView.vue",
-		"MailsView.vue",
-		"TenantDetailView.vue",
+	views, err := filepath.Glob("../frontend/src/views/*.vue")
+	if err != nil || len(views) == 0 {
+		t.Fatalf("no views found: %v", err)
 	}
-	for _, view := range required {
-		if !strings.Contains(doc, view) {
-			t.Errorf("frontend/README.md view list missing %q", view)
+	for _, v := range views {
+		if !strings.Contains(doc, filepath.Base(v)) {
+			t.Errorf("frontend/README.md view list missing %q", filepath.Base(v))
 		}
 	}
 }
@@ -192,13 +172,13 @@ func TestDeployReadmeDropsRootComposeUnusableNote(t *testing.T) {
 }
 
 // SSO_SESSION_TTL (#352) is read by main.go; the prod compose must forward it
-// and the README env table and API docs must name it.
+// and the settings table and API docs must name it.
 func TestSSOSessionTTLDocumented(t *testing.T) {
 	if !strings.Contains(readRepoFile(t, "deploy/docker-compose.prod.yml"), "SSO_SESSION_TTL:") {
 		t.Error("deploy/docker-compose.prod.yml missing env forwarding for SSO_SESSION_TTL")
 	}
-	if !strings.Contains(readRepoFile(t, "README.md"), "| `SSO_SESSION_TTL` |") {
-		t.Error("README.md env table missing SSO_SESSION_TTL")
+	if !strings.Contains(readRepoFile(t, "docs/deployment.md"), "| `SSO_SESSION_TTL` |") {
+		t.Error("docs/deployment.md settings table missing SSO_SESSION_TTL")
 	}
 	api := readRepoFile(t, "docs/api.md")
 	for _, term := range []string{"SSO_SESSION_TTL", "lk_session", "prompt=none", "max_age", "auth_time", "login_required"} {

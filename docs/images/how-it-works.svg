@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 540" role="img" aria-labelledby="t d" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <title id="t">How Launch Kit works</title>
+  <desc id="d">Your apps send users to Launch Kit to sign in and get a signed token back. Landing pages send it new leads. Scripts and AI agents control it through the API. Inside, every app has its own tenant with sign-in and email marketing. Mails go out through your SMTP provider.</desc>
+  <style>
+    .bg{fill:#f6f6f7}.box{fill:#fff;stroke:#868892;stroke-width:1.5}.kit{fill:#efeff2;stroke:#17181c;stroke-width:2}
+    .ten{fill:#fff;stroke:#dcdde2;stroke-width:1.5}.id{fill:#e3ebfb}.ml{fill:#dff2e7}
+    .h{fill:#17181c;font-weight:600;font-size:17px}.big{font-size:21px}.p{fill:#63656f;font-size:14px}.t{fill:#17181c;font-size:14px}.b{font-weight:600;font-size:15px}
+    .l{stroke:#17181c;stroke-width:1.75;fill:none}.a{fill:#17181c}
+    @media (prefers-color-scheme:dark){
+      .bg{fill:#0d0e10}.box{fill:#131417;stroke:#62646e}.kit{fill:#1b1c21;stroke:#ececef}
+      .ten{fill:#131417;stroke:#2b2d33}.id{fill:#1d2a45}.ml{fill:#173426}
+      .h,.t{fill:#ececef}.p{fill:#9b9da7}.l{stroke:#ececef}.a{fill:#ececef}
+    }
+  </style>
+  <defs><marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="a" d="M0 0 10 5 0 10z"/></marker></defs>
+  <rect class="bg" width="1000" height="540" rx="14"/>
+
+  <rect class="box" x="24" y="96" width="172" height="92" rx="8"/>
+  <text class="h" x="110" y="137" text-anchor="middle">Your apps</text>
+  <text class="p" x="110" y="160" text-anchor="middle">web, mobile, API</text>
+  <rect class="box" x="24" y="236" width="172" height="92" rx="8"/>
+  <text class="h" x="110" y="277" text-anchor="middle">Landing pages</text>
+  <text class="p" x="110" y="300" text-anchor="middle">sign-up forms</text>
+  <rect class="box" x="24" y="376" width="172" height="92" rx="8"/>
+  <text class="h" x="110" y="417" text-anchor="middle">You</text>
+  <text class="p" x="110" y="440" text-anchor="middle">admin UI, AI agents</text>
+
+  <path class="l" d="M196 124H328" marker-end="url(#m)"/><text class="t" x="262" y="115" text-anchor="middle">user signs in</text>
+  <path class="l" d="M328 164H196" marker-end="url(#m)"/><text class="t" x="262" y="184" text-anchor="middle">signed token</text>
+  <path class="l" d="M196 282H328" marker-end="url(#m)"/><text class="t" x="262" y="273" text-anchor="middle">new contact</text>
+  <path class="l" d="M196 422H328" marker-end="url(#m)"/><text class="t" x="262" y="413" text-anchor="middle">manage</text>
+
+  <rect class="kit" x="330" y="24" width="420" height="492" rx="12"/>
+  <text class="h big" x="354" y="60">Launch Kit</text>
+  <text class="p" x="726" y="59" text-anchor="end">one server, one database</text>
+
+  <rect class="ten" x="354" y="82" width="372" height="236" rx="8"/>
+  <text class="h" x="374" y="111">Tenant: shop</text>
+  <rect class="id" x="374" y="126" width="160" height="174" rx="6"/>
+  <text class="t b" x="390" y="152">Sign-in</text>
+  <text class="t" x="390" y="179">Users</text>
+  <text class="t" x="390" y="203">Branded login</text>
+  <text class="t" x="390" y="227">Single sign-on</text>
+  <text class="t" x="390" y="251">Google login</text>
+  <text class="t" x="390" y="275">Two-factor</text>
+  <rect class="ml" x="546" y="126" width="160" height="174" rx="6"/>
+  <text class="t b" x="562" y="152">Email</text>
+  <text class="t" x="562" y="179">Contacts</text>
+  <text class="t" x="562" y="203">Segments</text>
+  <text class="t" x="562" y="227">Campaigns</text>
+  <text class="t" x="562" y="251">Automated flows</text>
+  <text class="t" x="562" y="275">Double opt-in</text>
+
+  <rect class="ten" x="354" y="334" width="372" height="72" rx="8"/>
+  <text class="h" x="374" y="376">Tenant: blog</text>
+  <rect class="id" x="546" y="354" width="70" height="32" rx="6"/><text class="t" x="581" y="375" text-anchor="middle">Sign-in</text>
+  <rect class="ml" x="626" y="354" width="80" height="32" rx="6"/><text class="t" x="666" y="375" text-anchor="middle">Email</text>
+  <rect class="ten" x="354" y="422" width="372" height="72" rx="8"/>
+  <text class="h" x="374" y="464">Tenant: client</text>
+  <rect class="id" x="546" y="442" width="70" height="32" rx="6"/><text class="t" x="581" y="463" text-anchor="middle">Sign-in</text>
+  <rect class="ml" x="626" y="442" width="80" height="32" rx="6"/><text class="t" x="666" y="463" text-anchor="middle">Email</text>
+
+  <path class="l" d="M750 213H822" marker-end="url(#m)"/><text class="t" x="786" y="204" text-anchor="middle">mails</text>
+  <rect class="box" x="824" y="167" width="152" height="92" rx="8"/>
+  <text class="h" x="900" y="208" text-anchor="middle">Mail server</text>
+  <text class="p" x="900" y="231" text-anchor="middle">any SMTP provider</text>
+  <path class="l" d="M900 259V374" marker-end="url(#m)"/><text class="t" x="890" y="321" text-anchor="end">delivers</text>
+  <rect class="box" x="824" y="376" width="152" height="92" rx="8"/>
+  <text class="h" x="900" y="417" text-anchor="middle">Your users</text>
+  <text class="p" x="900" y="440" text-anchor="middle">and leads</text>
+</svg>

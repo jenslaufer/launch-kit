@@ -1,11 +1,14 @@
 # Deployment Guide
 
-## Docker Compose (Production)
+Settings, keys, SMTP, proxies and day-to-day operation. To install Launch Kit on a
+server with automatic HTTPS, start with [deploy/README.md](../deploy/README.md).
+
+## Docker Compose
 
 The root `docker-compose.yml` runs two services:
 
 - **launch-kit** — Go backend (IAM + marketing API)
-- **frontend** — Nginx serving the Vue admin UI, proxying `/auth/` to the backend
+- **frontend** — Nginx serving the Vue admin UI, proxying `/t/` and `/platform/` to the backend
 
 ```bash
 cp .env.example .env   # edit credentials and URLs
@@ -38,9 +41,21 @@ See [.env.example](../.env.example) for all supported variables with description
 | `SMTP_FROM_NAME` | `launch-kit` | Sender display name |
 | `SMTP_RATE_MS` | `100` | Delay between emails (ms) |
 | `SMTP_ENCRYPTION_KEY` | — | **REQUIRED** (unless `DEV_MODE=1`). Hex-encoded 32-byte key (`openssl rand -hex 32`) that encrypts stored tenant SMTP passwords and seals secrets in migration exports — see [below](#smtp_encryption_key) |
+| `SMTP_ENCRYPTION_KEY_PREVIOUS` | — | Only during a key rotation: the old `SMTP_ENCRYPTION_KEY` — see [below](#rotating-smtp_encryption_key) |
 | `KEY_ENCRYPTION_KEY` | — | **REQUIRED** (unless `DEV_MODE=1`), at least 32 characters (`openssl rand -hex 32`). Encrypts the RSA signing keys at rest — see [below](#key_encryption_key) |
+| `SIGNING_KEY` | — | **REQUIRED** (unless `DEV_MODE=1`). Hex-encoded 32-byte key (`openssl rand -hex 32`) that signs click links, sign-in forms and the Google login state. Never change it on a running instance: click links in mails already sent stop working |
 | `TWO_FACTOR_ENABLED` | — | `1` or `true` lets users add an authenticator app (TOTP) to their sign-in; unset = off — see [below](#two-factor-sign-in) |
 | `PASSWORD_BREACH_CHECK` | — | `1` or `true` refuses new passwords from known data breaches (Have I Been Pwned); unset = off — see [below](#password-rules) |
+| `SSO_SESSION_TTL` | `12h` | How long one sign-in covers every app of a tenant, and how long their refresh tokens live (Go duration, absolute) — see [SSO session](api.md#sso-session) |
+| `GOOGLE_OAUTH_CLIENT_ID` | — | Enables Login with Google; unset = off. Apps that demand re-authentication need "Session age claims" enabled for the Google client |
+| `GOOGLE_OAUTH_CLIENT_SECRET` | — | Google OAuth client secret |
+| `RATE_LIMIT_LOGIN` | `10` | Requests per minute; the paths of each limit are in [Rate limits](api.md#rate-limits) |
+| `RATE_LIMIT_REGISTER` | `5` | Requests per minute |
+| `RATE_LIMIT_FORGOT_PASSWORD` | `3` | Requests per minute |
+| `RATE_LIMIT_TOKEN` | `20` | Requests per minute |
+| `RATE_LIMIT_LEAD_CAPTURE` | `5` | Requests per minute |
+| `RATE_LIMIT_LEAD_CONFIRM` | `10` | Requests per minute |
+| `LEAD_CAPTURE_TENANT_HOURLY` | `100` | Lead-capture requests per tenant and hour — see [Rate limits](api.md#rate-limits) |
 | `S3_BUCKET` | — | Bucket for campaign email attachments (empty = disabled) |
 | `S3_REGION` | `eu-central-1` | Bucket region |
 | `S3_ENDPOINT` | — | Custom endpoint for MinIO/R2/S3-compatible storage (empty = AWS) |
@@ -48,6 +63,9 @@ See [.env.example](../.env.example) for all supported variables with description
 | `AWS_SECRET_ACCESS_KEY` | — | AWS credentials (default chain) |
 | `EXTERNAL_PORT` | `3000` | Host port for the frontend |
 | `SES_SNS_TOPIC_ARN` | — | Comma list of SNS topic ARNs whose SES feedback `/platform/ses-feedback` accepts; unset turns the endpoint off (404) — see [below](#ses-bounces-and-complaints) |
+| `DEV_MODE` | — | Local development only. Any value, even `0`, turns it on: weak admin passwords and `CORS_ORIGINS=*` pass, and with missing keys the signing keys and SMTP passwords are stored in plaintext. Leave it unset in production |
+| `MAILER_MODE` | — | Tests only: `capture` keeps mails in memory instead of sending them |
+| `DISABLE_SECURE_COOKIE` | — | Local development only: `true` drops the `Secure` flag of the sign-in cookies. The compose files do not pass it on |
 
 ### SMTP_ENCRYPTION_KEY
 
@@ -696,13 +714,20 @@ The default database path is `/data/launch-kit.db` inside the container.
 
 ### Backups
 
+Never copy the database file of a running instance: the newest rows sit in the
+WAL file. `deploy/backup.sh` takes a consistent snapshot, checks its integrity
+and removes old ones; see [Backup](../deploy/README.md#backup). For the root
+`docker-compose.yml`, name its volume (`docker volume ls` shows it) and a
+directory outside the clone, because the snapshots hold password hashes and
+contacts:
+
 ```bash
-# Copy the database file while the container is running (WAL-safe)
-docker compose exec launch-kit sqlite3 /data/launch-kit.db ".backup /data/backup.db"
-docker compose cp launch-kit:/data/backup.db ./backup.db
+VOLUME=<project>_launch-kit-data ./deploy/backup.sh /path/to/backups
 ```
 
-SQLite WAL mode allows concurrent reads during backup. For zero-downtime backups, use `.backup` rather than copying the file directly.
+Keep a copy of `SMTP_ENCRYPTION_KEY` and `KEY_ENCRYPTION_KEY` in a secret store,
+**apart from the backups**: without the keys, stored SMTP passwords and signing
+keys cannot be read; whoever has a backup and the keys can forge tokens.
 
 ### Performance
 
