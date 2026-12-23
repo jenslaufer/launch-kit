@@ -4,17 +4,37 @@ Coding agents can set up Launch Kit, connect apps and write mails. They use the
 skills in [`skills/`](../skills/) and the admin tool
 [`tools/launch-kit-admin.mjs`](../tools/launch-kit-admin.mjs).
 
+## Install the plugin
+
+The plugin brings the skills and the admin tool to any project: to set up a new
+instance, connect the app you work on, or manage a running one. Keep the credentials in
+`~/.config/launch-kit/.env.agent` (or `$XDG_CONFIG_HOME/launch-kit/.env.agent`;
+mode 600): the tool reads them there when the working directory has no
+`.env.agent`, so they never sit in a project you commit.
+
+| Agent | Install |
+|---|---|
+| Claude Code | `/plugin install launch-kit --marketplace jenslaufer/launch-kit` (before 2.1.275: `/plugin marketplace add jenslaufer/launch-kit`, then `/plugin install launch-kit@launch-kit`) |
+| OpenAI Codex | `codex plugin marketplace add jenslaufer/launch-kit`, then `codex plugin add launch-kit@launch-kit` |
+| GitHub Copilot CLI | `copilot plugin marketplace add jenslaufer/launch-kit`, then `copilot plugin install launch-kit@launch-kit` |
+| VS Code (Copilot agent mode) | Command palette: *Chat: Install Plugin from Source*, enter `https://github.com/jenslaufer/launch-kit` |
+| Gemini CLI | `gemini extensions install https://github.com/jenslaufer/launch-kit` |
+| Cursor | *Customize → Plugins*, add from GitHub repository `jenslaufer/launch-kit` |
+
+Inside a clone, agents may list the skills twice (project and plugin); either copy works.
+
 ## Set up an instance
 
-Clone the repo, open it in your coding agent and paste this prompt. Pick one target:
+Install the plugin, or clone the repo and open it in your agent. Then paste this
+prompt and pick one target:
 
 ```text
 Set up Launch Kit in production on <this server | the server I reach with ssh user@host>. Use the launch-kit-setup skill in skills/ (or follow its steps if you cannot load skills). Ask me for the domain, the admin email and the SMTP provider; I type passwords into the env files myself. Ask me before every change to the host. Never print secrets.
 ```
 
 For a local test instance, write "Set up Launch Kit in local test mode on this
-machine" instead. The skill builds the images, starts them and connects the
-admin tool.
+machine" instead. The skill clones the repo if needed, builds the images, starts
+them and connects the admin tool.
 
 ## Skills
 
@@ -37,26 +57,6 @@ The admin tool reads `.env.agent` (mode 600, git-ignored, from
 [capability](deployment.md#scoped-tokens-for-the-admin-tool-and-relays), or as
 the platform admin. Deletes, sends and changes that can lock people out need
 `--confirm`, and the agent asks you first.
-
-## Install as a plugin
-
-The plugin brings the skills and the admin tool to any project, for example to
-manage the tenants of a running instance. Keep the credentials in
-`~/.config/launch-kit/.env.agent` (or `$XDG_CONFIG_HOME/launch-kit/.env.agent`;
-mode 600): the tool reads them there when the working directory has no
-`.env.agent`, so they never sit in a project you commit. Setting up a new
-instance still needs a clone.
-
-| Agent | Install |
-|---|---|
-| Claude Code | `/plugin install launch-kit --marketplace jenslaufer/launch-kit` (before 2.1.275: `/plugin marketplace add jenslaufer/launch-kit`, then `/plugin install launch-kit@launch-kit`) |
-| OpenAI Codex | `codex plugin marketplace add jenslaufer/launch-kit`, then `codex plugin add launch-kit@launch-kit` |
-| GitHub Copilot CLI | `copilot plugin marketplace add jenslaufer/launch-kit`, then `copilot plugin install launch-kit@launch-kit` |
-| VS Code (Copilot agent mode) | Command palette: *Chat: Install Plugin from Source*, enter `https://github.com/jenslaufer/launch-kit` |
-| Gemini CLI | `gemini extensions install https://github.com/jenslaufer/launch-kit` |
-| Cursor | *Customize → Plugins*, add from GitHub repository `jenslaufer/launch-kit` |
-
-Inside a clone, agents may list the skills twice (project and plugin); either copy works.
 
 ## Without the skills
 

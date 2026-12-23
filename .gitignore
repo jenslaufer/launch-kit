@@ -1,5 +1,7 @@
 /.env
+/.env.bak
 deploy/.env
+deploy/.env.bak
 test-results/
 example/.env
 example/tenant-demo copy.json

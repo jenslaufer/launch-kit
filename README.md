@@ -27,12 +27,33 @@ users, keys, contacts, mails and login design, separate from all others.
 | Sign-up with verified email, password reset | Double opt-in forms for landing pages | Admin UI in English and German |
 | Single sign-on across a tenant's apps | Flows in YAML: send, wait, branch, webhook | One OpenAPI spec for every endpoint |
 | Google login, two-factor codes (TOTP) | Open and click tracking with consent | Audit log, rate limits, encrypted keys |
-| Branding per tenant | Suppression of bounces and complaints | Skills for coding agents |
+| Branding per tenant | Suppression of bounces and complaints | [Plugin for coding agents](#start-with-your-coding-agent) |
 
 Your app relies on standard OIDC only, so you can move to Keycloak, Auth0 or
 another provider later.
 
-## Try it
+## Start with your coding agent
+
+The Launch Kit plugin teaches your agent to set up an instance, connect your
+apps and send mails. Install it once, here in Claude Code:
+
+```text
+/plugin install launch-kit --marketplace jenslaufer/launch-kit
+```
+
+Then tell your agent what you want:
+
+> Set up Launch Kit in local test mode on this machine.
+
+> Set up Launch Kit in production on the server I reach with `ssh user@host`.
+
+> Connect this app to Launch Kit.
+
+It asks before it changes a server and never prints passwords. The
+[agent guide](docs/agents.md) lists all skills and the install commands for
+Codex, Copilot, VS Code, Gemini CLI and Cursor.
+
+## Start by hand
 
 You need Docker with Compose v2 and `openssl`.
 
@@ -62,7 +83,7 @@ To see an app that signs in through Launch Kit, start the
 | I want to … | Read |
 |---|---|
 | run it on a server with HTTPS | [Production setup](deploy/README.md) |
-| let my agent set it up and run it | [Agent guide](docs/agents.md) |
+| see what my agent can do with it | [Agent guide](docs/agents.md) |
 | connect my app or landing page | [Integration guide](docs/integration.md) |
 | look up a setting, SMTP, keys, two-factor sign-in | [Deployment guide](docs/deployment.md) |
 | call the API or write a flow | [API reference](docs/api.md), [OpenAPI spec](backend/openapi.yaml) |
