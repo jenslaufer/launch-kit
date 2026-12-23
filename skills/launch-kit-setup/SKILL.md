@@ -7,6 +7,8 @@ description: Set up a Launch Kit instance, either locally for testing or on a pr
 
 This skill works in a clone of the repo: it uses the Compose files, `deploy/` and `tools/`. Run every command from the clone's root. Step 1 finds or creates the clone; never work in the plugin's or extension's own folder, because an update replaces it together with your env files.
 
+Many agents reset the shell to the start folder after each call. Then a relative path hits the wrong project: start every call with `cd <clone> || exit 1`, with the clone's absolute path for `<clone>`, also inside `ssh`.
+
 Never print secrets. Generate them into the env file without echoing, or let the human type them. Never overwrite a key that already holds a value: a lost `SMTP_ENCRYPTION_KEY` or `KEY_ENCRYPTION_KEY` makes stored SMTP passwords or signing keys unreadable.
 
 ## 1. Preflight
@@ -20,20 +22,23 @@ Never print secrets. Generate them into the env file without echoing, or let the
   git clone https://github.com/jenslaufer/launch-kit.git ~/launch-kit && cd ~/launch-kit
   ```
 
-  If the directory exists, look before you act: a clone with a filled `.env` or `deploy/.env` is a running instance. Keep its files and ask the human.
+  `/opt` belongs to root on most hosts. If the clone fails there, ask the human to create the directory and give your user ownership; do not reach for `sudo` yourself.
+- Look for an existing instance before step 2 or 3, in every clone you use: one you already stand in, one you find, and over ssh the server's `/opt/launch-kit`. Run `ls -l .env deploy/.env .env.agent`. An env file that exists may belong to a running instance. Stop, tell the human which files you found and ask whether to continue with them. Never replace, delete or regenerate them.
 
 ## 2. Local test mode
 
 Uses the repo-root `docker-compose.yml`; it builds both images.
 
 ```sh
-cp .env.example .env && chmod 600 .env
+cd <clone> || exit 1
+test -e .env || cp .env.example .env
+chmod 600 .env
 for k in SIGNING_KEY SMTP_ENCRYPTION_KEY KEY_ENCRYPTION_KEY; do sed -i "s|^$k=\$|$k=$(openssl rand -hex 32)|" .env; done
 sed -i "s|^ADMIN_PASSWORD=\$|ADMIN_PASSWORD=$(openssl rand -base64 24)|" .env
 for k in ADMIN_PASSWORD SIGNING_KEY SMTP_ENCRYPTION_KEY KEY_ENCRYPTION_KEY; do echo "$k $(grep -c "^$k=." .env)"; done
 ```
 
-Each key must print `1`. The `sed` fills only empty lines, so a rerun keeps existing keys.
+Each key must print `1`. The copy skips an existing file and the `sed` fills only empty lines, so a rerun keeps existing keys.
 
 - Port 3000 busy (`ss -ltn | grep ':3000 '`)? Pick a free port, e.g. 13000. In `.env` set `EXTERNAL_PORT=13000`, `ISSUER_URL=http://localhost:13000`, `CORS_ORIGINS=http://localhost:13000`. Edit the existing lines; never append a second one.
 - The build tags the images `ghcr.io/solytics/launch-kit*:latest`. Another local stack may use the same tags. Give this stack its own image names in a `docker-compose.override.yml` in the repo root (git-ignored; Compose loads it without `-f`).
@@ -62,10 +67,12 @@ Teardown: `docker compose -p launch-kit-local down -v`, then `docker image rm lk
 
 ## 3. Production: `deploy/.env`
 
-Run this on the server, in a clone at `/opt/launch-kit` (`git clone https://github.com/jenslaufer/launch-kit.git /opt/launch-kit`, unless step 1 already made it).
+**Ask the human first**: this step creates `/opt/launch-kit` and its env file on the server. Run it there, in a clone at `/opt/launch-kit` (`git clone https://github.com/jenslaufer/launch-kit.git /opt/launch-kit`, unless step 1 already made it).
 
 ```sh
-cp deploy/.env.example deploy/.env && chmod 600 deploy/.env
+cd /opt/launch-kit || exit 1
+test -e deploy/.env || cp deploy/.env.example deploy/.env
+chmod 600 deploy/.env
 for k in SIGNING_KEY SMTP_ENCRYPTION_KEY KEY_ENCRYPTION_KEY; do sed -i "s|^$k=\$|$k=$(openssl rand -hex 32)|" deploy/.env; done
 sed -i "s|^ADMIN_PASSWORD=\$|ADMIN_PASSWORD=$(openssl rand -base64 24)|" deploy/.env
 for k in ADMIN_PASSWORD SIGNING_KEY SMTP_ENCRYPTION_KEY KEY_ENCRYPTION_KEY; do echo "$k $(grep -c "^$k=." deploy/.env)"; done
@@ -166,7 +173,9 @@ Check: run `deploy/backup.sh` once by hand; it creates the target directory and 
 On the machine where the agent works, in the repo root:
 
 ```sh
-cp .env.agent.example .env.agent && chmod 600 .env.agent
+cd <clone> || exit 1
+test -e .env.agent || cp .env.agent.example .env.agent
+chmod 600 .env.agent
 ```
 
 Set `LAUNCH_KIT_URL` (base URL, no trailing slash), `LAUNCH_KIT_TENANT` (`DEFAULT_TENANT`, normally `default`) and `LAUNCH_KIT_ADMIN_EMAIL` (`ADMIN_EMAIL`). Fill the existing lines with `sed -i "s|^KEY=.*|KEY=<value>|" .env.agent`; never append. Passwords never go on a command line: the human types `TENANT_ADMIN_PASSWORD` and `SMTP_PASSWORD` into their existing lines themselves.
@@ -197,14 +206,15 @@ node tools/launch-kit-admin.mjs listTenants
 
 It prints a JSON array that holds the platform tenant (slug = `DEFAULT_TENANT`). `login failed: status 401`: wrong email or password in `.env.agent`.
 
-Installed as a plugin or extension? The other skills then run in any project and read `~/.config/launch-kit/.env.agent` (`$XDG_CONFIG_HOME/launch-kit/` if that variable is set). Copy the file there, but keep an existing one, which may belong to another instance:
+Installed as a plugin or extension? The other skills then run in any project and read `~/.config/launch-kit/.env.agent` (`$XDG_CONFIG_HOME/launch-kit/` if that variable is set). Move the file there, so the admin password lives in one place; keep an existing file, which may belong to another instance:
 
 ```sh
+cd <clone> || exit 1
 mkdir -p ~/.config/launch-kit
 test -e ~/.config/launch-kit/.env.agent || cp -p .env.agent ~/.config/launch-kit/.env.agent
-cmp .env.agent ~/.config/launch-kit/.env.agent && echo same
+cmp .env.agent ~/.config/launch-kit/.env.agent && rm .env.agent && echo moved
 ```
 
-If it does not print `same`, that file holds other values: ask the human which instance the plugin should manage.
+From then on `.env.agent` in the other skills means that file, and the tool finds it from the clone too. If it does not print `moved`, the existing file holds other values: ask the human which instance the plugin should manage.
 
 Next: `launch-kit-tenant`, `launch-kit-ops`.

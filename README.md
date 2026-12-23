@@ -49,9 +49,9 @@ Then tell your agent what you want:
 
 > Connect this app to Launch Kit.
 
-It asks before it changes a server, and you type passwords into the env files
-yourself. The [agent guide](docs/agents.md) lists all skills and the install
-commands for Codex, Copilot, VS Code, Gemini CLI and Cursor.
+It asks before it changes a server and never prints passwords. The
+[agent guide](docs/agents.md) lists all skills and the install commands for
+Codex, Copilot, VS Code, Gemini CLI and Cursor.
 
 ## Start by hand
 
