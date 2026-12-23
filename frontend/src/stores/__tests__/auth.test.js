@@ -53,6 +53,17 @@ describe('auth store', () => {
     expect(localStorage.getItem('admin_email')).toBe('admin@example.com')
   })
 
+  it('login hands the two-factor code to the API and stores neither code nor password', async () => {
+    loginApi.mockResolvedValue({ access_token: makeJwt({ role: 'admin' }) })
+
+    await useAuthStore().login('admin@example.com', 'secret-pw', 'acme', '123456')
+
+    expect(loginApi).toHaveBeenCalledWith('admin@example.com', 'secret-pw', 'acme', '123456')
+    const stored = JSON.stringify({ ...localStorage })
+    expect(stored).not.toContain('secret-pw')
+    expect(stored).not.toContain('123456')
+  })
+
   it('login rejects non-admin users', async () => {
     const token = makeJwt({ role: 'user', sub: 'user@example.com' })
     loginApi.mockResolvedValue({ access_token: token })

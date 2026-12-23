@@ -125,7 +125,7 @@ node tools/launch-kit-admin.mjs createSuppression --confirm --json '{"email":"<a
 
 ## 8. Two-factor sign-in (TOTP)
 
-`TWO_FACTOR_ENABLED=1` in `deploy/.env` lets users add an authenticator app at `/t/<slug>/auth/two-factor`; unset turns the code step off and keeps the stored secrets. It needs `KEY_ENCRYPTION_KEY`. Follow docs/deployment.md, section "Two-factor sign-in", for the staged rollout. **Ask the human first.** Warn them: an admin with TOTP gets `401 mfa_required` from `/login` and can no longer use the admin UI, nor `tools/launch-kit-admin.mjs` with a password. Move the tool to a client first (section 9).
+`TWO_FACTOR_ENABLED=1` in `deploy/.env` lets users add an authenticator app at `/t/<slug>/auth/two-factor`; unset turns the code step off and keeps the stored secrets. It needs `KEY_ENCRYPTION_KEY`. Follow docs/deployment.md, section "Two-factor sign-in", for the staged rollout. **Ask the human first.** The admin UI asks an admin with TOTP for the code. Warn them: `tools/launch-kit-admin.mjs` with a password does not and fails with `mfa_required` for such an admin. Move the tool to a client first (section 9).
 
 Break-glass, when a user lost the authenticator and the recovery codes. The human checks the person's identity first. **Ask the human first.** On their yes:
 

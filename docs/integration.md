@@ -119,9 +119,8 @@ example in its account settings:
   (as the demo app does): that endpoint answers `401 mfa_required` for a user
   with a second factor. Move such an app to the
   [authorization code flow](#pkce-authorization-code-flow) first.
-- The admin UI signs in through the same endpoint: a tenant admin who turns
-  the second factor on can no longer use it. Tell the admins before you add
-  the link.
+- The admin UI asks tenant admins for the code itself. The `otp` field it
+  sends to that endpoint is not for apps: with `client_id` it is refused.
 - To demand the second factor, check that the ID token's `amr` contains `otp`.
   If it does not, send the user to the page above, then to `/auth/authorize`
   with `prompt=login`: a running session keeps the `amr` of its sign-in.

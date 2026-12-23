@@ -231,11 +231,18 @@ paths:
         `RATE_LIMIT_LOGIN` (default 10/min) per IP and per account (shared
         with `POST /authorize`).
 
-        With `TWO_FACTOR_ENABLED` on, a user with TOTP gets 401
-        `mfa_required` after a correct password, and no tokens
-        (`login_failed`, detail `2fa=mfa_required`): such users sign in
-        through the hosted login. A wrong password still gives
-        `invalid_grant`. The ID token carries `amr: ["pwd"]`.
+        With `TWO_FACTOR_ENABLED` on, a user with TOTP also needs `otp`. After
+        a correct password: without `otp` 401 `mfa_required` (`login_failed`,
+        detail `2fa=mfa_required`); with a wrong or used code 401
+        `invalid_otp` (`2fa=wrong_code`); with a valid one tokens
+        (`login_success`, detail `2fa=totp` or `2fa=recovery`; ID token
+        `amr: ["pwd","otp"]`). Send email, password and `otp` together; the
+        endpoint keeps no state. Wrong codes count with those of the hosted
+        login: more than 10 per account in 60 minutes block code entry for 15
+        minutes (429 `mfa_blocked`, `2fa=blocked`). A wrong password always
+        gives `invalid_grant` and leaves the code unused. `otp` is ignored for
+        a user without TOTP (`amr: ["pwd"]`) and refused together with
+        `client_id`: apps use the hosted login.
       security: []
       requestBody:
         required: true
@@ -248,6 +255,7 @@ paths:
                 email: {type: string}
                 password: {type: string}
                 client_id: {type: string}
+                otp: {type: string, description: '6-digit TOTP code or a recovery code (`xxxx-xxxx-xxxx-xxxx`; case, spaces and dashes ignored). Not with `client_id`.'}
             example: {email: user@example.com, password: secret1234}
       responses:
         '200':
@@ -256,23 +264,36 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/TokenResponse'}
         '400':
-          description: Unknown `client_id` or invalid JSON (`invalid_request`).
+          description: Unknown `client_id`, `otp` together with `client_id`, or invalid JSON (`invalid_request`).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '401':
           description: |
-            Invalid credentials (`invalid_grant`), or `mfa_required`: the
-            password is correct but the user has TOTP on and
-            `TWO_FACTOR_ENABLED` is on.
+            Invalid credentials (`invalid_grant`). With a correct password of
+            a user with TOTP: `mfa_required` (no `otp` sent) or `invalid_otp`
+            (wrong or already used code).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
               examples:
                 invalidGrant: {value: {error: invalid_grant, error_description: invalid credentials}}
-                mfaRequired: {value: {error: mfa_required, error_description: this account signs in with a second factor; use the hosted login}}
+                mfaRequired: {value: {error: mfa_required, error_description: this account signs in with a second factor; send otp or use the hosted login}}
+                invalidOtp: {value: {error: invalid_otp, error_description: wrong or already used code}}
         '413': {$ref: '#/components/responses/PayloadTooLarge'}
-        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '429':
+          description: |
+            Rate limit (`too_many_requests`), or `mfa_blocked`: too many wrong
+            codes, code entry is blocked for up to 15 minutes (no
+            `Retry-After`).
+          headers:
+            Retry-After: {$ref: '#/components/headers/RetryAfter'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              examples:
+                rateLimit: {value: {error: too_many_requests, error_description: rate limit exceeded}}
+                mfaBlocked: {value: {error: mfa_blocked, error_description: too many wrong codes; try again later}}
         '500':
           description: Client lookup (logged), tenant key loading or token creation failed.
           content:
