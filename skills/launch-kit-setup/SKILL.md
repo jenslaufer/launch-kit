@@ -5,7 +5,7 @@ description: Set up a Launch Kit instance, either locally for testing or on a pr
 
 # Set up Launch Kit
 
-This skill needs a clone of the repo (`git clone https://github.com/jenslaufer/launch-kit.git`): it uses the Compose files, `deploy/` and `tools/`. Run every command from the clone's root.
+This skill works in a clone of the repo: it uses the Compose files, `deploy/` and `tools/`. Run every command from the clone's root. Step 1 finds or creates the clone; never work in the plugin's or extension's own folder, because an update replaces it together with your env files.
 
 Never print secrets. Generate them into the env file without echoing, or let the human type them. Never overwrite a key that already holds a value: a lost `SMTP_ENCRYPTION_KEY` or `KEY_ENCRYPTION_KEY` makes stored SMTP passwords or signing keys unreadable.
 
@@ -14,6 +14,13 @@ Never print secrets. Generate them into the env file without echoing, or let the
 - Ask the human: local test mode (step 2) or production (step 3)? Production runs on this machine or on a server the agent reaches with `ssh user@host`. Over ssh, run steps 3 to 6 on the server, inside its checkout (`ssh user@host 'cd /opt/launch-kit && <command>'`; the steps use paths relative to the clone's root) and step 7 on the agent's machine. Every `ssh user@host` here stands for the human's own ssh command, with its key options or `~/.ssh/config` alias.
 - On the machine that runs Launch Kit: `docker --version && docker compose version` (Compose v2) and `openssl version`, `git --version` and `curl --version` work. A server needs nothing else.
 - On the machine that runs `tools/launch-kit-admin.mjs` (step 7): `node --version` prints 22 or newer.
+- On the agent's machine: get the clone. `test -f deploy/deploy.sh && test -f tools/launch-kit-admin.mjs && git rev-parse --show-toplevel` prints the current directory if you already stand in one; use it. Otherwise propose `~/launch-kit` to the human (`/opt/launch-kit` for production on this machine) and clone there, never inside the project the human has open:
+
+  ```sh
+  git clone https://github.com/jenslaufer/launch-kit.git ~/launch-kit && cd ~/launch-kit
+  ```
+
+  If the directory exists, look before you act: a clone with a filled `.env` or `deploy/.env` is a running instance. Keep its files and ask the human.
 
 ## 2. Local test mode
 
@@ -55,7 +62,7 @@ Teardown: `docker compose -p launch-kit-local down -v`, then `docker image rm lk
 
 ## 3. Production: `deploy/.env`
 
-Run this on the server, in a clone at `/opt/launch-kit` (`git clone https://github.com/jenslaufer/launch-kit.git /opt/launch-kit`).
+Run this on the server, in a clone at `/opt/launch-kit` (`git clone https://github.com/jenslaufer/launch-kit.git /opt/launch-kit`, unless step 1 already made it).
 
 ```sh
 cp deploy/.env.example deploy/.env && chmod 600 deploy/.env
@@ -189,5 +196,15 @@ node tools/launch-kit-admin.mjs listTenants
 ```
 
 It prints a JSON array that holds the platform tenant (slug = `DEFAULT_TENANT`). `login failed: status 401`: wrong email or password in `.env.agent`.
+
+Installed as a plugin or extension? The other skills then run in any project and read `~/.config/launch-kit/.env.agent` (`$XDG_CONFIG_HOME/launch-kit/` if that variable is set). Copy the file there, but keep an existing one, which may belong to another instance:
+
+```sh
+mkdir -p ~/.config/launch-kit
+test -e ~/.config/launch-kit/.env.agent || cp -p .env.agent ~/.config/launch-kit/.env.agent
+cmp .env.agent ~/.config/launch-kit/.env.agent && echo same
+```
+
+If it does not print `same`, that file holds other values: ask the human which instance the plugin should manage.
 
 Next: `launch-kit-tenant`, `launch-kit-ops`.
