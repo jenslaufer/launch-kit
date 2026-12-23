@@ -244,8 +244,15 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		Email    string `json:"email"`
 		Password string `json:"password"`
 		ClientID string `json:"client_id"`
+		OTP      string `json:"otp"`
 	}
 	if !DecodeJSON(w, r, &req) {
+		return
+	}
+	otp := strings.TrimSpace(req.OTP)
+	if otp != "" && req.ClientID != "" {
+		// Apps leave the code to the hosted login (#47).
+		WriteError(w, http.StatusBadRequest, "invalid_request", "otp cannot be combined with client_id; use the hosted login")
 		return
 	}
 
@@ -288,23 +295,13 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusInternalServerError, "server_error", "two-factor lookup failed")
 		return
 	}
+	amr, detail := amrPassword, ""
 	if mfa {
-		// A password alone does not sign this user in; the hosted login asks
-		// for the code (#33).
-		if h.AuditLog != nil {
-			h.AuditLog.Record(audit.Entry{
-				TenantID: tenantctx.FromContext(r.Context()),
-				Actor:    user.Email,
-				ActorID:  user.ID,
-				Action:   audit.ActionLoginFailed,
-				Target:   user.Email,
-				TargetID: user.ID,
-				Result:   audit.ResultFailure,
-				Detail:   "2fa=mfa_required",
-			})
+		method, ok := h.jsonSecondFactor(w, store, user, otp)
+		if !ok {
+			return
 		}
-		WriteError(w, http.StatusUnauthorized, "mfa_required", "this account signs in with a second factor; use the hosted login")
-		return
+		amr, detail = amrTOTP, "2fa="+method
 	}
 
 	ts, err := h.tenantTokens(r)
@@ -325,7 +322,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	authTime := time.Now().Unix()
-	idToken, err := ts.CreateIDTokenAMR(user, audience, "", tenantID, authTime, amrPassword)
+	idToken, err := ts.CreateIDTokenAMR(user, audience, "", tenantID, authTime, amr)
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "server_error", "failed to create id token")
 		return
@@ -352,6 +349,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 			Target:   user.Email,
 			TargetID: user.ID,
 			Result:   audit.ResultSuccess,
+			Detail:   detail,
 		})
 	}
 

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, useId } from 'vue'
+import { computed, useId, useTemplateRef } from 'vue'
 import { ExclamationCircleIcon } from '@heroicons/vue/20/solid'
 import { fieldClasses } from './field.js'
 
@@ -14,9 +14,13 @@ const props = defineProps({
   required: Boolean,
   disabled: Boolean,
   mono: Boolean, // slugs, keys, codes
+  autocomplete: String,
 })
 
 defineEmits(['update:modelValue'])
+
+const input = useTemplateRef('input')
+defineExpose({ focus: () => input.value?.focus() })
 
 const inputId = useId()
 const errorId = `${inputId}-error`
@@ -33,9 +37,11 @@ const describedBy = computed(
     </label>
     <input
       :id="inputId"
+      ref="input"
       :type="type"
       :value="modelValue"
       :placeholder="placeholder"
+      :autocomplete="autocomplete"
       :required="required"
       :disabled="disabled"
       :aria-invalid="error ? 'true' : 'false'"

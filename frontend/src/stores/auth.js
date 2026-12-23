@@ -15,8 +15,8 @@ export const useAuthStore = defineStore('auth', () => {
   const token = ref(localStorage.getItem('access_token') || '')
   const adminEmail = ref(localStorage.getItem('admin_email') || '')
 
-  async function login(email, password, tenantSlug = '') {
-    const data = await loginApi(email, password, tenantSlug)
+  async function login(email, password, tenantSlug = '', otp = '') {
+    const data = await loginApi(email, password, tenantSlug, otp)
     const payload = decodeJwt(data.access_token)
     if (payload?.role !== 'admin') {
       // Identifiable by `code`, not message text, so the UI can map it to a
