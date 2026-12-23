@@ -3,6 +3,7 @@ package audit
 import (
 	"database/sql"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -97,7 +98,31 @@ func NewLog(db *sql.DB) (*Log, error) {
 	return &Log{db: db}, nil
 }
 
+// Caps on the free-text fields. Actor and target can come from an anonymous
+// request, such as a failed login's email, and nothing purges this table.
+const (
+	maxFieldLen  = 320
+	maxDetailLen = 2048
+)
+
+// capField cuts s to at most n bytes without splitting a UTF-8 rune.
+func capField(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[:n]
+	for len(s) > 0 && !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
+}
+
 func (l *Log) Record(e Entry) error {
+	e.Actor = capField(e.Actor, maxFieldLen)
+	e.ActorID = capField(e.ActorID, maxFieldLen)
+	e.Target = capField(e.Target, maxFieldLen)
+	e.TargetID = capField(e.TargetID, maxFieldLen)
+	e.Detail = capField(e.Detail, maxDetailLen)
 	if e.ID == "" {
 		e.ID = uuid.NewString()
 	}

@@ -160,6 +160,9 @@ func (rl *RateLimiter) allow(ip, path string) (bool, int) {
 
 // accountKey is the bucket key for one email within one tenant, so tenants
 // never share an account budget. Slugs contain no ":", so keys cannot collide.
+// maxEmailLen is the longest address an account can have (RFC 5321 path).
+const maxEmailLen = 254
+
 func accountKey(slug, email string) string {
 	return "acct:" + slug + ":" + strings.ToLower(email)
 }
@@ -381,7 +384,9 @@ func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
 			if allowed && r.Method == http.MethodPost && accountLimited {
 				slug := pathutil.TenantSlug(r.URL.Path)
 				if rl.TenantExists == nil || rl.TenantExists(slug) {
-					if email := peekEmail(r, path); email != "" {
+					// An email past 254 bytes matches no account; keying a
+					// bucket on it would pin up to 1 MB per request.
+					if email := peekEmail(r, path); email != "" && len(email) <= maxEmailLen {
 						allowed, retryAfter = rl.allow(accountKey(slug, email), rl.accountPath(path))
 					}
 				}
