@@ -11,7 +11,7 @@ Never print secrets. The human types passwords into `.env.agent`; you check pres
 
 ## 1. Preflight
 
-- `.env.agent` exists with mode 600 and holds `LAUNCH_KIT_URL` and `LAUNCH_KIT_TENANT` (the platform tenant slug). If not: in a clone `test -e .env.agent || cp .env.agent.example .env.agent; chmod 600 .env.agent`; as a plugin see the note above. Ask the human for the values.
+- `.env.agent` exists with mode 600 and holds `LAUNCH_KIT_URL` and `LAUNCH_KIT_TENANT` (the platform tenant slug). If not: in a clone without the file in `~/.config/launch-kit/` either, `test -e .env.agent || cp .env.agent.example .env.agent; chmod 600 .env.agent` (an empty copy would hide that file from the tool); as a plugin see the note above. Ask the human for the values.
 - Either `grep -c '^LAUNCH_KIT_CLIENT_SECRET=.' .env.agent` prints `1` (a client with `platform:admin`; `LAUNCH_KIT_CLIENT_ID` set too), or `LAUNCH_KIT_ADMIN_EMAIL` is set and `grep -c '^LAUNCH_KIT_ADMIN_PASSWORD=.' .env.agent` prints `1`. Else the human types the platform admin password there.
 
 ## 2. List
