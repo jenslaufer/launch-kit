@@ -34,7 +34,8 @@ describe('AppTopBar', () => {
 
   it('shows the brand and the tenant slug', () => {
     const wrapper = mountTopBar({ slug: 'acme' })
-    expect(wrapper.text()).toContain('launch-kit')
+    expect(wrapper.text()).toContain('Launch Kit')
+    expect(wrapper.find('img[alt=""]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="topbar-tenant"]').text()).toBe('/ acme')
   })
 

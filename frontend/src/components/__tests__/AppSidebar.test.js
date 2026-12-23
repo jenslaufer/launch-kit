@@ -209,7 +209,9 @@ describe('AppSidebar', () => {
     })
 
     it('renders the brand name', () => {
-      expect(mountSidebar().text()).toContain('launch-kit')
+      const wrapper = mountSidebar()
+      expect(wrapper.text()).toContain('Launch Kit')
+      expect(wrapper.find('img[alt=""]').exists()).toBe(true)
     })
 
     it('calls logout and navigates to /login on sign out', async () => {
