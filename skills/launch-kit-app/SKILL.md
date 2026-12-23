@@ -59,7 +59,9 @@ Set in the app's env (`<U>` = `LAUNCH_KIT_URL`):
 - JWKS: `<U>/t/<slug>/auth/jwks`. Inside the same Docker network the app may fetch it at `http://launch-kit:8080/t/<slug>/auth/jwks`; the issuer stays the public URL.
 - Audience: the `client_id`. Tokens from the authorization code flow carry `aud` = client id.
 
-Validate access tokens: RS256 signature from JWKS, `iss`, `aud`, `exp` (one hour), and reject `token_use: "id"` (an ID token is no API credential). Code: `docs/integration.md` (Token Validation, FastAPI and Vue examples), `example/demo-backend/main.py`, `example/demo-frontend/`. Scopes: `openid profile email`. Refresh sends `client_id` (plus `client_secret` if confidential); each refresh rotates the refresh token.
+Validate access tokens: RS256 signature from JWKS, `iss`, `aud`, `exp` (one hour), and reject `token_use: "id"` (an ID token is no API credential). Code: `docs/integration.md` (Token Validation, FastAPI and Vue examples), `example/demo-backend/main.py`, `example/demo-frontend/` (posts passwords to `/auth/login`; no model for the hosted login). Scopes: `openid profile email`. Refresh sends `client_id` (plus `client_secret` if confidential); each refresh rotates the refresh token.
+
+**Two-factor link.** If the instance runs with `TWO_FACTOR_ENABLED=1` (`curl -s -o /dev/null -w "%{http_code}\n" <U>/t/<slug>/auth/two-factor` prints 401; 404 means off), add a link to `<U>/t/<slug>/auth/two-factor` in the app's account settings. Users turn their second factor on and off there; the app needs no other change. Only for apps that use the hosted login: one that posts passwords to `/auth/login` gets `401 mfa_required` for such users. Details: `docs/integration.md`, section "Two-Factor Sign-In".
 
 ## 5. Change a client
 

@@ -26,6 +26,15 @@ const confirmPathPrefix = "/confirm/"
 // confirmation page (#467); it shares the confirm bucket.
 const publicConfirmPath = "/public/confirm"
 
+// mailLinkPath is the shared limiter key of the password forms behind mail
+// links (/activate/, /reset-password/, /verify-email/). A valid link stays
+// valid after a refused password, and each attempt may ask the breach list.
+const mailLinkPath = "#mail-link"
+
+func isMailLink(path string) bool {
+	return strings.HasPrefix(path, "/activate/") || strings.HasPrefix(path, "/reset-password/") || strings.HasPrefix(path, "/verify-email/")
+}
+
 // rateLimitEntry tracks request tokens for a single IP+endpoint key.
 type rateLimitEntry struct {
 	tokens    float64
@@ -344,16 +353,19 @@ func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
 		if strings.HasPrefix(path, confirmPathPrefix) || path == publicConfirmPath {
 			path = confirmPathPrefix
 		}
+		if isMailLink(path) {
+			path = mailLinkPath
+		}
 
 		// GET /authorize with an SSO session mints a code without a password
 		// check, so it spends its own budget (rate of /token).
 		if path == "/authorize" && r.Method == http.MethodGet && hasSessionCookie(r) {
 			path = ssoAuthorizePath
 		}
-		// GET /authorize without a session, GET /forgot-password and GET
-		// /register only render a form, GET /password is a 405; just the POST
+		// GET /authorize without a session, GET /forgot-password, GET
+		// /register and GET on a mail link only render a form, GET /password is a 405; just the POST
 		// spends the budget.
-		postOnly := path == "/authorize" || path == "/forgot-password" || path == "/register" || path == "/password" || path == "/two-factor"
+		postOnly := path == "/authorize" || path == "/forgot-password" || path == "/register" || path == "/password" || path == "/two-factor" || path == mailLinkPath
 		if _, isLimited := rl.limits[path]; isLimited && (!postOnly || r.Method == http.MethodPost) {
 			ip := rl.clientIP(r)
 			allowed, retryAfter := rl.allow(ip, path)
@@ -381,7 +393,7 @@ func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
 				// pages. /token is urlencoded too (RFC 6749) but its clients
 				// expect OAuth JSON; so do JSON posts to /forgot-password.
 				browserPath := path == "/authorize" || path == ssoAuthorizePath || path == "/logout" || path == confirmPathPrefix || path == "/two-factor"
-				formPath := path == "/forgot-password" || path == "/register"
+				formPath := path == "/forgot-password" || path == "/register" || path == mailLinkPath
 				if browserPath && iam.IsBrowserForm(r) || formPath && iam.IsFormPost(r) {
 					iam.RenderTooManyRequests(w, rl.withTenant(r))
 					return

@@ -1322,6 +1322,9 @@ paths:
         HTML form takes `password` and `confirm`. A form post answers HTML
         pages, JSON answers JSON. An accepted invite marks the email verified.
         An empty token (`/activate/`) answers 400 `invalid_request` (JSON).
+
+        Rate limit `RATE_LIMIT_LOGIN` (default 10/min) per IP, in one bucket
+        shared by `/activate/`, `/reset-password/` and `/verify-email/`.
       security: []
       requestBody:
         required: true
@@ -1357,6 +1360,7 @@ paths:
             text/html:
               schema: {type: string}
         '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/TooManyRequestsHtml'}
 
   /t/{slug}/auth/forgot-password:
     parameters:
@@ -1495,6 +1499,9 @@ paths:
         `sessionStorage` finds none: on a missing `state` it should discard
         the code and restart the login once, silently. The SSO session
         answers at once with a fresh code.
+
+        Rate limit `RATE_LIMIT_LOGIN` (default 10/min) per IP, in one bucket
+        shared by `/activate/`, `/reset-password/` and `/verify-email/`.
       security: []
       parameters:
         - {name: client_id, in: query, schema: {type: string}}
@@ -1540,6 +1547,7 @@ paths:
           content:
             text/html:
               schema: {type: string}
+        '429': {$ref: '#/components/responses/TooManyRequestsHtml'}
 
   /t/{slug}/auth/reset-password/{token}:
     parameters:
@@ -1582,6 +1590,9 @@ paths:
         all SSO sessions of the user and revokes their refresh tokens. Audit
         entry `password_reset`. An empty token (`/reset-password/`) answers
         400 `invalid_request` (JSON).
+
+        Rate limit `RATE_LIMIT_LOGIN` (default 10/min) per IP, in one bucket
+        shared by `/activate/`, `/reset-password/` and `/verify-email/`.
       security: []
       parameters:
         - {name: client_id, in: query, schema: {type: string}}
@@ -1619,6 +1630,7 @@ paths:
             text/html:
               schema: {type: string}
         '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/TooManyRequestsHtml'}
 
   # ---------------------------------------------------------------- branding
   /t/{slug}/auth/admin/branding:

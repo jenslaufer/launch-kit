@@ -846,7 +846,8 @@ func tenantExistsFunc(store *tenant.Store) func(string) bool {
 // TOTP code step), the password change (POST /password) and the TOTP
 // enrollment form (POST /two-factor) check credentials like /login, so they
 // use the /login rate (per account /login and /authorize share one bucket, see
-// RateLimiter.accountPath; /password keeps its own). /revoke checks client
+// RateLimiter.accountPath; /password keeps its own). The password forms behind
+// mail links share one more bucket at that rate. /revoke checks client
 // secrets like /token, so it uses the /token rate (own bucket). An invalid
 // value is an error: main refuses to start rather than run on a default.
 func authRateLimits() (map[string]float64, error) {
@@ -856,7 +857,7 @@ func authRateLimits() (map[string]float64, error) {
 		fallback float64
 		paths    []string
 	}{
-		{"RATE_LIMIT_LOGIN", 10, []string{"/login", "/authorize", "/password", "/two-factor"}},
+		{"RATE_LIMIT_LOGIN", 10, []string{"/login", "/authorize", "/password", "/two-factor", mailLinkPath}},
 		{"RATE_LIMIT_REGISTER", 5, []string{"/register"}},
 		{"RATE_LIMIT_FORGOT_PASSWORD", 3, []string{"/forgot-password"}},
 		{"RATE_LIMIT_TOKEN", 20, []string{"/token", ssoAuthorizePath, "/logout", "/revoke"}},

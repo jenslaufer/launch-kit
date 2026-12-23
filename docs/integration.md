@@ -96,6 +96,32 @@ curl -X POST http://localhost:8080/t/my-app/auth/token \
 
 `client_id` is required; a confidential client also sends its `client_secret` the same way as in step 1.
 
+## Two-Factor Sign-In
+
+With `TWO_FACTOR_ENABLED=1` on the instance
+([deployment guide](deployment.md#two-factor-sign-in)), each user can add an
+authenticator app. Launch Kit hosts the page; your app only links to it, for
+example in its account settings:
+
+```html
+<a href="https://auth.example.com/t/my-app/auth/two-factor" target="_blank" rel="noopener">Two-factor sign-in</a>
+```
+
+- The page turns the second factor on and off. From the next password sign-in
+  on, the hosted login asks for the code; your app changes nothing.
+- It needs the browser session of the hosted login (`SSO_SESSION_TTL`,
+  default 12 hours). Without one it asks the user to sign in to the app first,
+  so in a long-lived app the user signs out and in again.
+- The setting belongs to the user in the tenant: one link covers every app of
+  the tenant, but each tenant needs a link in at least one app.
+- Hide the link while the switch is off: the page then answers 404.
+- Do not add it to an app that posts passwords to `POST /auth/login` (as the
+  demo app does): that endpoint answers `401 mfa_required` for a user with a
+  second factor. Move the app to the
+  [authorization code flow](#pkce-authorization-code-flow) first.
+- To demand the second factor, check that the ID token's `amr` contains `otp`.
+  Google sign-ins carry `["fed"]` and skip the code.
+
 ## Token Validation
 
 Validate tokens using the JWKS endpoint. Tokens are RS256-signed.
@@ -166,14 +192,13 @@ OIDC_ISSUER_URL=http://localhost:8080/t/my-app
 OIDC_JWKS_URI=http://launch-kit:8080/t/my-app/auth/jwks
 ```
 
-## Example: Vue 3 Frontend with OIDC Login
+## Example: Vue 3 Frontend
 
-The demo app at `example/demo-frontend/` shows a complete Vue 3 SPA that:
-
-1. Redirects to Launch Kit's `/auth/authorize` endpoint with PKCE
-2. Handles the callback with the authorization code
-3. Exchanges the code for tokens via `/auth/token`
-4. Stores tokens and attaches them to API requests
+The demo app at `example/demo-frontend/` is a small Vue 3 SPA. It keeps its own
+login form: it posts email and password to `POST /auth/login`, stores the
+access token and sends it with each API request. That is enough for a demo. For
+a real app use the [authorization code flow](#pkce-authorization-code-flow):
+only the hosted login offers single sign-on, Google and the second factor.
 
 Key configuration:
 
@@ -181,8 +206,6 @@ Key configuration:
 VITE_OIDC_ISSUER_URL=http://localhost:8080/t/my-app
 VITE_API_URL=/api
 ```
-
-The frontend builds the authorize URL from the OIDC issuer and redirects the user. On callback, it exchanges the code using the PKCE verifier stored in `sessionStorage`.
 
 ## Marketing API Integration
 

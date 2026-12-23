@@ -203,6 +203,10 @@ var errRollback = errors.New("import rollback failed")
 // ImportTenantConfig imports a full tenant configuration. If the tenant already
 // exists (by slug), it returns the existing tenant ID with Skipped=true.
 func ImportTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marketing.Store, cfg ImportConfig) (*ImportResult, error) {
+	return importTenantConfig(tenantStore, iamStore, mktStore, cfg, newBreachBudget())
+}
+
+func importTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marketing.Store, cfg ImportConfig, budget *breachBudget) (*ImportResult, error) {
 	if err := ValidateSlug(cfg.Slug); err != nil {
 		return nil, err
 	}
@@ -217,7 +221,7 @@ func ImportTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marke
 	if err := validateUsers(users); err != nil {
 		return nil, err
 	}
-	if err := checkBreachedPasswords(iamStore, users); err != nil {
+	if err := budget.check(iamStore.PasswordBreached, users); err != nil {
 		return nil, err
 	}
 
@@ -607,29 +611,42 @@ func validateUsers(users []UserConfig) error {
 	return nil
 }
 
-// importBreachBudget bounds the breach check of one import; the rest of a long
-// user list is then imported unchecked, like during an outage.
+// importBreachBudget bounds the breach check of one import request; the rest
+// of a long list is then imported unchecked, like during an outage.
 const importBreachBudget = 10 * time.Second
 
-// checkBreachedPasswords refuses plaintext passwords from known breaches
-// (PASSWORD_BREACH_CHECK). It stops at the first outage, so an unreachable API
-// costs one timeout, not one per user.
-func checkBreachedPasswords(store *iam.Store, users []UserConfig) error {
-	start := time.Now()
+// breachBudget is what one import request, single or batch, may spend on the
+// breach check. It ends at the first outage or at the deadline, so the answer
+// with the client secrets, shown only once, beats the server's write timeout.
+type breachBudget struct {
+	deadline time.Time
+	spent    bool
+}
+
+func newBreachBudget() *breachBudget {
+	return &breachBudget{deadline: time.Now().Add(importBreachBudget)}
+}
+
+// check refuses plaintext passwords from known breaches
+// (PASSWORD_BREACH_CHECK); breached is iam.Store.PasswordBreached.
+func (b *breachBudget) check(breached func(string) (bool, error), users []UserConfig) error {
 	for _, u := range users {
+		if b.spent {
+			return nil
+		}
 		if !u.hasPlainPassword() {
 			continue
 		}
-		hit, err := store.PasswordBreached(u.Password)
-		if err == nil && !hit && time.Since(start) > importBreachBudget {
+		hit, err := breached(u.Password)
+		if hit {
+			return fmt.Errorf("user %s: %w", u.Email, iam.ErrPasswordBreached)
+		}
+		if err == nil && time.Now().After(b.deadline) {
 			err = errors.New("time budget used up")
 		}
 		if err != nil {
+			b.spent = true
 			log.Printf("[tenant.import] breach check skipped for the remaining users, passwords accepted: %v", err)
-			return nil
-		}
-		if hit {
-			return fmt.Errorf("user %s: %w", u.Email, iam.ErrPasswordBreached)
 		}
 	}
 	return nil
@@ -994,11 +1011,12 @@ func (h *ExportImportHandler) ImportBatch(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	budget := newBreachBudget() // one for the whole batch
 	results := make([]batchImportEntry, 0, len(configs))
 	for _, cfg := range configs {
 		entry := batchImportEntry{Slug: cfg.Slug}
 
-		result, err := ImportTenantConfig(h.tenantStore, h.iamStore, h.mktStore, cfg)
+		result, err := importTenantConfig(h.tenantStore, h.iamStore, h.mktStore, cfg, budget)
 		if err != nil {
 			entry.Error = "import failed"
 			if isPasswordError(err) {
