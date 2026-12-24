@@ -80,7 +80,7 @@ async function submit() {
        the spacing tightens so an iPhone SE does not scroll. -->
   <div class="flex min-h-dvh flex-col bg-bg text-text">
     <header class="flex items-center gap-3 px-6 pt-5 sm:px-10 [@media(min-height:700px)]:pt-8">
-      <img src="/logo.svg" alt="" class="size-8 shrink-0" />
+      <img src="/favicon.svg" alt="" class="size-8 shrink-0" />
       <span class="min-w-0 text-lg font-semibold tracking-tight wrap-break-word">{{ t('login.product') }}</span>
     </header>
 
