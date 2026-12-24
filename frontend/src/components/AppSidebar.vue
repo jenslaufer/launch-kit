@@ -212,7 +212,7 @@ function logout() {
 
       <div class="grid gap-1 px-3 pt-3 text-xs text-muted">
         <span class="flex items-center gap-2">
-          <img src="/logo.svg" alt="" class="size-5 shrink-0" />
+          <img src="/favicon.svg" alt="" class="size-5 shrink-0" />
           {{ t('shell.brand') }}
         </span>
         <!-- Platform admins reach the styleguide through the build commit. -->
