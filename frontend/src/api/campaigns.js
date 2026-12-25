@@ -1,7 +1,8 @@
 import { marketingClient } from './client.js'
+import { pathSegment } from './pathSegment.js'
 
-// Ids come from the route; encode them so they stay one path segment.
-const path = (id, suffix = '') => `/admin/campaigns/${encodeURIComponent(id)}${suffix}`
+// Ids come from the route; pathSegment keeps each one a single path segment.
+const path = (id, suffix = '') => `/admin/campaigns/${pathSegment(id)}${suffix}`
 
 export const listCampaigns = () => marketingClient.get('/admin/campaigns').then((r) => r.data)
 export const getCampaign = (id) => marketingClient.get(path(id)).then((r) => r.data)
