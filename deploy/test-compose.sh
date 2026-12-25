@@ -46,6 +46,9 @@ check "Caddyfile exists" test -f Caddyfile
 check "Caddyfile has domain placeholder" grep -q 'DOMAIN' Caddyfile
 check "Caddyfile has reverse_proxy directives" grep -q 'reverse_proxy' Caddyfile
 check "Caddyfile has security headers" grep -q 'X-Frame-Options' Caddyfile
+# The backend sets a stricter CSP on some responses (the sandbox on SVG logos);
+# the edge may only fill in a missing one, never replace it.
+check "Caddyfile sets CSP only when the upstream sent none" grep -q '?Content-Security-Policy' Caddyfile
 check "Caddyfile proxies /api/* to backend" grep -q 'reverse_proxy launch-kit:8080' Caddyfile
 check "Caddyfile proxies default to frontend" grep -q 'reverse_proxy frontend:3000' Caddyfile
 
