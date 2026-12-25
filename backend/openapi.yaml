@@ -1967,6 +1967,9 @@ paths:
         reset, or created from a Google-verified email); a self-registered
         password account is unverified, so the callback answers 409, links
         nothing and records `login_failed` (`reason=unverified_account_conflict`).
+        A user with TOTP on is never linked by email: 409, nothing linked,
+        `login_failed` (`reason=second_factor_account`); they sign in with
+        password and code. A Google identity linked before keeps signing in.
         A new account is created only when tenant registration is enabled;
         otherwise 403, nothing created, `login_failed` recorded.
 
@@ -2023,7 +2026,7 @@ paths:
             text/plain:
               schema: {type: string}
         '409':
-          description: A verified Google email matches a user whose email is unverified (any registration setting; the message asks for a password reset), or an unverified Google email matches an existing user (registration enabled) (`account_conflict`).
+          description: A verified Google email matches a user whose email is unverified (any registration setting; the message asks for a password reset) or a user with TOTP on (the message asks for password and code), or an unverified Google email matches an existing user (registration enabled) (`account_conflict`).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}

@@ -455,7 +455,9 @@ How it works for users:
   is audited as `login_failed` with detail `2fa=...`.
 - Turning TOTP off needs a current code or a recovery code.
 - Password reset does not skip the code. Login with Google does: Google signs
-  the user in.
+  the user in. So a Google identity never links by email to a user with TOTP
+  on: that sign-in answers 409, and the user signs in with password and code.
+  A Google identity linked before TOTP was turned on keeps working.
 - ID tokens carry `amr`: `["pwd","otp"]`, `["pwd"]` or `["fed"]`.
 - `mode=migration` exports carry the secret sealed; `mode=seed` drops it.
 - The admin UI asks for the code after the password, under the same limits.
