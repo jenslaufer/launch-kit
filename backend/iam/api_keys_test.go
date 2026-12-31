@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -628,6 +629,99 @@ func TestIntrospectionAuthenticatesTheClient(t *testing.T) {
 	readBody(t, resp)
 	if resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Errorf("GET = %d, want 405", resp.StatusCode)
+	}
+}
+
+// The bcrypt check costs tens of milliseconds, so a caller must not get many of
+// them: a secret that passed is remembered, any other call is charged first.
+func TestIntrospectionChargesUncheckedSecretsApart(t *testing.T) {
+	e := newKeyEnv(t, false)
+	key := e.create(t, "orders:read")
+	var charged []string
+	deny := false
+	e.h.IntrospectAllowed = func(_ *http.Request, clientID string, authenticated bool) (bool, int) {
+		charged = append(charged, fmt.Sprintf("%s %v", clientID, authenticated))
+		return authenticated || !deny, 7
+	}
+	want := func(what string, status, wantStatus int, wantCharged ...string) {
+		t.Helper()
+		if status != wantStatus || !slices.Equal(charged, wantCharged) {
+			t.Errorf("%s: %d charged %q, want %d charged %q", what, status, charged, wantStatus, wantCharged)
+		}
+		charged = nil
+	}
+	unchecked, authenticated := e.clientID+" false", e.clientID+" true"
+
+	status, _ := e.introspect(t, e.clientID, e.secret, key)
+	want("first call", status, http.StatusOK, unchecked, authenticated)
+	status, _ = e.introspect(t, e.clientID, e.secret, key)
+	want("known secret", status, http.StatusOK, authenticated)
+	status, _ = e.introspect(t, "made-up", e.secret, key)
+	want("unknown client", status, http.StatusUnauthorized, " false")
+
+	deny = true
+	status, body := e.introspect(t, e.clientID, "wrong", key)
+	want("wrong secret over the limit", status, http.StatusTooManyRequests, unchecked)
+	if !strings.Contains(body, "too_many_requests") {
+		t.Errorf("body = %s, want too_many_requests", body)
+	}
+	status, _ = e.introspect(t, e.clientID, e.secret, key)
+	want("known secret while guesses are blocked", status, http.StatusOK, authenticated)
+
+	deny = false
+	secret, err := e.store.RotateClientSecret(e.clientID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, _ = e.introspect(t, e.clientID, e.secret, key)
+	want("rotated secret", status, http.StatusUnauthorized, unchecked)
+	status, _ = e.introspect(t, e.clientID, secret, key)
+	want("new secret", status, http.StatusOK, unchecked, authenticated)
+}
+
+type keyMail struct{ tenantID, to, subject, body string }
+
+func (e *keyEnv) catchMail() chan keyMail {
+	mails := make(chan keyMail, 5)
+	e.h.Mailer = func(tenantID, to, subject, body string) error {
+		mails <- keyMail{tenantID, to, subject, body}
+		return nil
+	}
+	return mails
+}
+
+// A key outlives a password reset, so its owner must hear of one that somebody
+// else made in their session.
+func TestCreatingAKeyMailsItsOwner(t *testing.T) {
+	e := newKeyEnv(t, false)
+	mails := e.catchMail()
+	form := createForm("orders:read")
+	form.Set("name", "<b>Agent</b>")
+	_, page := e.post(t, e.clientID, form, e.sess)
+	key := keyRe.FindString(page)
+	select {
+	case m := <-mails:
+		if m.to != e.user.Email || m.tenantID != e.store.TenantID() {
+			t.Errorf("mail to %q of tenant %q", m.to, m.tenantID)
+		}
+		for _, want := range []string{"&lt;b&gt;Agent&lt;/b&gt;", "orders:read", "/api-keys?client_id=" + e.clientID} {
+			if !strings.Contains(m.body, want) {
+				t.Errorf("mail lacks %q: %s", want, m.body)
+			}
+		}
+		if key == "" || strings.Contains(m.body+m.subject, key) || strings.Contains(m.body, "<b>") {
+			t.Error("mail shows the key or raw HTML, or no key was made")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no mail")
+	}
+	e.post(t, e.clientID, form, e.sess) // re-sent: no second key, no second mail
+	form = createForm()
+	e.post(t, e.clientID, form, e.sess) // refused
+	select {
+	case m := <-mails:
+		t.Errorf("mail without a new key: %s", m.subject)
+	case <-time.After(100 * time.Millisecond):
 	}
 }
 

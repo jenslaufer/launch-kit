@@ -37,7 +37,7 @@
 </ul>
 {{- end}}
 <h2 class="mb-4 text-lg font-semibold">{{t "keys.create_heading"}}</h2>
-<form method="POST" action="">
+<form method="POST" action="" data-once>
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <input type="hidden" name="action" value="create">
 <input type="hidden" name="key_id" value="{{.KeyID}}">

@@ -50,37 +50,67 @@ func TestAPIKeyRateLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if limits["/introspect"] != 600 {
-		t.Errorf("/introspect default = %v, want 600", limits["/introspect"])
+	if limits[introspectPath] != 6000 || limits[clientAuthPath] != 20 {
+		t.Errorf("defaults = %v and %v, want 6000 and 20", limits[introspectPath], limits[clientAuthPath])
 	}
 	t.Setenv("RATE_LIMIT_LOGIN", "7")
+	t.Setenv("RATE_LIMIT_TOKEN", "9")
 	t.Setenv("RATE_LIMIT_INTROSPECT", "50")
 	if limits, err = authRateLimits(); err != nil {
 		t.Fatal(err)
 	}
-	if limits["/api-keys"] != 7 || limits["/introspect"] != 50 {
-		t.Errorf("limits = %v and %v, want 7 and 50", limits["/api-keys"], limits["/introspect"])
+	if limits["/api-keys"] != 7 || limits[clientAuthPath] != 9 || limits[introspectPath] != 50 {
+		t.Errorf("limits = %v, want 7, 9 and 50", limits)
 	}
 
-	rl := NewRateLimiter(map[string]float64{"/api-keys": 1, "/introspect": 1}, time.Minute)
+	rl := NewRateLimiter(map[string]float64{"/api-keys": 1}, time.Minute)
 	defer rl.Stop()
-	do := func(method, path string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, "/t/default/auth"+path, strings.NewReader("a=b"))
+	do := func(method string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/t/default/auth/api-keys", strings.NewReader("a=b"))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		rec := httptest.NewRecorder()
 		rl.Middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(rec, req)
 		return rec
 	}
 	for i := range 3 {
-		if rec := do(http.MethodGet, "/api-keys"); rec.Code != http.StatusOK {
+		if rec := do(http.MethodGet); rec.Code != http.StatusOK {
 			t.Fatalf("GET %d of the page limited: %d", i, rec.Code)
 		}
 	}
-	for path, ct := range map[string]string{"/api-keys": "text/html", "/introspect": "application/json"} {
-		do(http.MethodPost, path)
-		rec := do(http.MethodPost, path)
-		if rec.Code != http.StatusTooManyRequests || !strings.HasPrefix(rec.Header().Get("Content-Type"), ct) {
-			t.Errorf("second POST %s = %d %s, want 429 %s", path, rec.Code, rec.Header().Get("Content-Type"), ct)
+	do(http.MethodPost)
+	if rec := do(http.MethodPost); rec.Code != http.StatusTooManyRequests || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
+		t.Errorf("second POST = %d %s, want 429 text/html", rec.Code, rec.Header().Get("Content-Type"))
+	}
+}
+
+// An app has its own budget wherever it runs. Calls without a checked secret
+// are counted per IP and client, so one caller's guesses block nobody else.
+func TestIntrospectBudgets(t *testing.T) {
+	rl := NewRateLimiter(map[string]float64{introspectPath: 2, clientAuthPath: 1}, time.Minute)
+	defer rl.Stop()
+	from := func(ip string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/t/default/auth/introspect", nil)
+		r.RemoteAddr = ip + ":1234"
+		return r
+	}
+	for i, c := range []struct {
+		ip, client    string
+		authenticated bool
+		want          bool
+	}{
+		{"192.0.2.1", "a", true, true},
+		{"192.0.2.2", "a", true, true},
+		{"192.0.2.3", "a", true, false}, // the app's budget, whatever the IP
+		{"192.0.2.1", "b", true, true},  // another app on the same IP
+		{"192.0.2.1", "a", false, true},
+		{"192.0.2.1", "a", false, false},
+		{"192.0.2.1", "b", false, true},
+		{"192.0.2.2", "a", false, true},
+		{"192.0.2.1", "", false, true},
+		{"192.0.2.1", "", false, false},
+	} {
+		if got, _ := rl.IntrospectAllowed(from(c.ip), c.client, c.authenticated); got != c.want {
+			t.Errorf("call %d %+v = %v", i, c, got)
 		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"html"
 	"log"
 	"net/http"
 	"net/url"
@@ -216,9 +217,27 @@ func (p *apiKeyPage) create() {
 		return
 	}
 	p.audit(audit.ActionAPIKeyCreate, audit.ResultSuccess, n.Name, n.ID, fmt.Sprintf("client=%s scopes=%v days=%d", p.client.ID, n.Scopes, n.Days))
+	p.mailOwner(n)
 	d := p.page()
 	d.NewKey = key
 	p.c.render(p.w, http.StatusOK, d)
+}
+
+// mailOwner tells the user about the new key. It outlives a password reset, so
+// they must hear of one that somebody else made in their session.
+func (p *apiKeyPage) mailOwner(n NewAPIKey) {
+	if p.h.Mailer == nil {
+		return
+	}
+	link := p.h.tenantAuthBase(p.r) + "/api-keys" + p.page().Self
+	body := fmt.Sprintf(p.c.t.get("mail.key.body"), html.EscapeString(p.client.Name), html.EscapeString(n.Name),
+		html.EscapeString(strings.Join(n.Scopes, ", ")), n.Days, html.EscapeString(link))
+	mailer, tenantID, to, subject := p.h.Mailer, p.store.TenantID(), p.user.Email, p.c.t.get("mail.key.subject")
+	go func() { // the page must not wait for SMTP
+		if err := mailer(tenantID, to, subject, body); err != nil {
+			log.Printf("[iam.api_keys] mail send failed tenant=%q: %v", tenantID, err)
+		}
+	}()
 }
 
 // checkCode checks the TOTP or recovery code under the account limit of the
@@ -298,9 +317,26 @@ func (h *Handler) Introspect(w http.ResponseWriter, r *http.Request) {
 		introspectFailed(w, store, err)
 		return
 	}
-	if err != nil || client.Public || !store.ValidateClientSecret(client, secret) {
+	known := err == nil && !client.Public
+	authenticated := known && h.checkedSecrets.has(client, secret)
+	if !authenticated {
+		charged := ""
+		if known {
+			charged = client.ID
+		}
+		if !h.introspectAllowed(w, r, charged, false) {
+			return
+		}
+		if authenticated = known && store.ValidateClientSecret(client, secret); authenticated {
+			h.checkedSecrets.add(client, secret)
+		}
+	}
+	if !authenticated {
 		w.Header().Set("WWW-Authenticate", `Basic realm="introspect"`)
 		WriteError(w, http.StatusUnauthorized, "invalid_client", "client authentication failed")
+		return
+	}
+	if !h.introspectAllowed(w, r, client.ID, true) {
 		return
 	}
 	token := r.PostFormValue("token")
@@ -324,6 +360,19 @@ func (h *Handler) Introspect(w http.ResponseWriter, r *http.Request) {
 		Scope    string `json:"scope"`
 		Exp      int64  `json:"exp"`
 	}{true, k.UserID, client.ID, strings.Join(k.Scopes, " "), k.ExpiresAt.Unix()})
+}
+
+// introspectAllowed charges the call; on false it has answered 429.
+func (h *Handler) introspectAllowed(w http.ResponseWriter, r *http.Request, clientID string, authenticated bool) bool {
+	if h.IntrospectAllowed == nil {
+		return true
+	}
+	allowed, retryAfter := h.IntrospectAllowed(r, clientID, authenticated)
+	if !allowed {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		WriteError(w, http.StatusTooManyRequests, "too_many_requests", "rate limit exceeded")
+	}
+	return allowed
 }
 
 func introspectFailed(w http.ResponseWriter, store *Store, err error) {

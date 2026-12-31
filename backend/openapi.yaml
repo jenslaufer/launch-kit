@@ -751,7 +751,10 @@ paths:
         Cache an answer for at most 60 seconds. `Cache-Control: no-store`.
         CSRF-exempt, like `/token`.
 
-        Rate limit `RATE_LIMIT_INTROSPECT` (default 600/min) per IP.
+        Rate limit `RATE_LIMIT_INTROSPECT` (default 6000/min) per client. A
+        call whose secret is not checked yet (the first one, and every failed
+        one) counts against `RATE_LIMIT_TOKEN` (default 20/min) per IP and
+        client.
       security:
         - clientBasic: []
         - {}

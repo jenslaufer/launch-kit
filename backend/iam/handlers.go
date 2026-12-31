@@ -45,6 +45,11 @@ type Handler struct {
 	// account. ChangePassword calls it after the token is verified, so a
 	// forged token spends no budget. nil = no limit.
 	PasswordAttemptAllowed func(tenantID, userID string) (allowed bool, retryAfter int)
+	// IntrospectAllowed charges one /introspect call: to the client once it is
+	// authenticated, else to the caller before the slow secret check ("" when
+	// the client is unknown). nil = no limit.
+	IntrospectAllowed func(r *http.Request, clientID string, authenticated bool) (allowed bool, retryAfter int)
+	checkedSecrets    secretMemory
 	// SessionTTL is the absolute lifetime of the SSO session a sign-in
 	// starts (#352). 0 = DefaultSessionTTL.
 	SessionTTL time.Duration

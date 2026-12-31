@@ -55,7 +55,7 @@ test('user creates an API key, the app accepts it, revoking ends it', async ({ c
     await page.getByLabel('Name').fill('Bestell-Agent')
     await page.getByLabel('orders:read').check()
     await expect(page.getByLabel('90 Tage')).toBeChecked()
-    await page.getByRole('button', { name: 'Schlüssel erstellen' }).click()
+    await page.getByRole('button', { name: 'Schlüssel erstellen' }).dblclick() // a second submit would hide the key
     const key = (await page.locator('#api-key').textContent())?.trim() ?? ''
     expect(key).toMatch(/^lkp_[A-Za-z0-9_-]{43}$/)
 
