@@ -411,6 +411,73 @@ describe('ClientsView', () => {
     wrapper.unmount()
   })
 
+  describe('API key scopes (launch-kit#50)', () => {
+    const SHOP = { client_id: 'shop-1', name: 'Shop', redirect_uris: ['https://shop.example/cb'], api_key_scopes: ['orders:read', 'orders:write'], created_at: '2024-01-01T00:00:00Z' }
+    const PLAIN = { ...SHOP, client_id: 'plain-1', name: 'Plain', api_key_scopes: [] }
+
+    async function editFirst(...clients) {
+      getClients.mockResolvedValue(clients)
+      const wrapper = mountClients()
+      await flushPromises()
+      await wrapper.find('[data-testid="edit-btn"]').trigger('click')
+      return wrapper
+    }
+
+    it('marks only clients that offer keys', async () => {
+      const wrapper = await editFirst(SHOP, PLAIN)
+      expect(rowOf(wrapper, 'Shop').text()).toContain('API keys')
+      expect(rowOf(wrapper, 'Plain').text()).not.toContain('API keys')
+      wrapper.unmount()
+    })
+
+    it('shows the scopes one per line and saves a change', async () => {
+      updateClient.mockResolvedValue({ ...SHOP, api_key_scopes: ['orders:read', 'stock:read'] })
+      const wrapper = await editFirst(SHOP)
+      expect(fieldByLabel('API key scopes').value).toBe('orders:read\norders:write')
+      setField(fieldByLabel('API key scopes'), 'orders:read\n\n stock:read ')
+      await submitModal()
+      expect(updateClient.mock.calls.at(-1)[1].api_key_scopes).toEqual(['orders:read', 'stock:read'])
+      wrapper.unmount()
+    })
+
+    it('clears the scopes when emptied, and leaves them out when unchanged', async () => {
+      updateClient.mockResolvedValue({ ...SHOP, api_key_scopes: [] })
+      let wrapper = await editFirst(SHOP)
+      setField(fieldByLabel('API key scopes'), '')
+      await submitModal()
+      expect(updateClient.mock.calls.at(-1)[1].api_key_scopes).toEqual([])
+      wrapper.unmount()
+
+      wrapper = await editFirst(SHOP)
+      await submitModal()
+      expect(updateClient.mock.calls.at(-1)[1]).not.toHaveProperty('api_key_scopes')
+      wrapper.unmount()
+    })
+
+    it('creates a client with scopes', async () => {
+      createClient.mockResolvedValue(CREATED_CLIENT)
+      const wrapper = mountClients()
+      await flushPromises()
+      await openCreateModal(wrapper)
+      setField(fieldByLabel('API key scopes'), 'orders:read')
+      await submitModal()
+      expect(createClient.mock.calls.at(-1)[0].api_key_scopes).toEqual(['orders:read'])
+      wrapper.unmount()
+    })
+
+    it('offers and sends no scopes for a public client', async () => {
+      updateClient.mockResolvedValue({ ...SHOP, public: true, api_key_scopes: [] })
+      const wrapper = await editFirst(SHOP)
+      setToggle(toggle('App can keep a secret'), false)
+      await flushPromises()
+      expect(document.body.textContent).not.toContain('API key scopes')
+      await submitModal()
+      expect(updateClient.mock.calls.at(-1)[1]).toMatchObject({ public: true })
+      expect(updateClient.mock.calls.at(-1)[1]).not.toHaveProperty('api_key_scopes')
+      wrapper.unmount()
+    })
+  })
+
   it('shows skeleton loading state before data arrives', () => {
     getClients.mockReturnValue(new Promise(() => {}))
     const wrapper = mountClients()

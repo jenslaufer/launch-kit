@@ -37,6 +37,9 @@ func NewStore(db *sql.DB) *Store {
 		if err := EnsureClientCapabilitySchema(db); err != nil {
 			log.Printf("[iam.store] client capability schema: %v", err)
 		}
+		if err := EnsureAPIKeySchema(db); err != nil {
+			log.Printf("[iam.store] API key schema: %v", err)
+		}
 	}
 	return &Store{db: db}
 }
@@ -426,7 +429,7 @@ func (s *Store) userWriteTx(userID string, also func(*sql.Tx) error, query strin
 }
 
 func (s *Store) ListClients() ([]Client, error) {
-	rows, err := s.db.Query("SELECT id, tenant_id, name, redirect_uris, created_at, public, can_create_tenants, can_use_admin_api, post_logout_redirect_uris FROM clients WHERE tenant_id = ? ORDER BY created_at DESC", s.tenantID)
+	rows, err := s.db.Query("SELECT id, tenant_id, name, redirect_uris, created_at, public, can_create_tenants, can_use_admin_api, post_logout_redirect_uris, api_key_scopes FROM clients WHERE tenant_id = ? ORDER BY created_at DESC", s.tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -434,12 +437,13 @@ func (s *Store) ListClients() ([]Client, error) {
 	var clients []Client
 	for rows.Next() {
 		var c Client
-		var urisJSON, postLogoutJSON string
-		if err := rows.Scan(&c.ID, &c.TenantID, &c.Name, &urisJSON, &c.CreatedAt, &c.Public, &c.CanCreateTenants, &c.CanUseAdminAPI, &postLogoutJSON); err != nil {
+		var urisJSON, postLogoutJSON, scopesJSON string
+		if err := rows.Scan(&c.ID, &c.TenantID, &c.Name, &urisJSON, &c.CreatedAt, &c.Public, &c.CanCreateTenants, &c.CanUseAdminAPI, &postLogoutJSON, &scopesJSON); err != nil {
 			return nil, err
 		}
 		json.Unmarshal([]byte(urisJSON), &c.RedirectURIs)
-		c.PostLogoutRedirectURIs = decodeURIList(postLogoutJSON)
+		c.PostLogoutRedirectURIs = decodeStringList(postLogoutJSON)
+		c.APIKeyScopes = decodeStringList(scopesJSON)
 		clients = append(clients, c)
 	}
 	return clients, rows.Err()
@@ -447,7 +451,7 @@ func (s *Store) ListClients() ([]Client, error) {
 
 // ExportClients returns all clients including secret_hash for migration export.
 func (s *Store) ExportClients() ([]Client, error) {
-	rows, err := s.db.Query("SELECT id, tenant_id, secret_hash, name, redirect_uris, created_at, public, can_create_tenants, can_use_admin_api, post_logout_redirect_uris FROM clients WHERE tenant_id = ? ORDER BY created_at ASC", s.tenantID)
+	rows, err := s.db.Query("SELECT id, tenant_id, secret_hash, name, redirect_uris, created_at, public, can_create_tenants, can_use_admin_api, post_logout_redirect_uris, api_key_scopes FROM clients WHERE tenant_id = ? ORDER BY created_at ASC", s.tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -455,12 +459,13 @@ func (s *Store) ExportClients() ([]Client, error) {
 	var clients []Client
 	for rows.Next() {
 		var c Client
-		var urisJSON, postLogoutJSON string
-		if err := rows.Scan(&c.ID, &c.TenantID, &c.SecretHash, &c.Name, &urisJSON, &c.CreatedAt, &c.Public, &c.CanCreateTenants, &c.CanUseAdminAPI, &postLogoutJSON); err != nil {
+		var urisJSON, postLogoutJSON, scopesJSON string
+		if err := rows.Scan(&c.ID, &c.TenantID, &c.SecretHash, &c.Name, &urisJSON, &c.CreatedAt, &c.Public, &c.CanCreateTenants, &c.CanUseAdminAPI, &postLogoutJSON, &scopesJSON); err != nil {
 			return nil, err
 		}
 		json.Unmarshal([]byte(urisJSON), &c.RedirectURIs)
-		c.PostLogoutRedirectURIs = decodeURIList(postLogoutJSON)
+		c.PostLogoutRedirectURIs = decodeStringList(postLogoutJSON)
+		c.APIKeyScopes = decodeStringList(scopesJSON)
 		clients = append(clients, c)
 	}
 	return clients, rows.Err()
@@ -479,16 +484,23 @@ func (s *Store) createClientWithID(c *Client) error {
 	if c.Public && (c.CanCreateTenants || c.CanUseAdminAPI) {
 		return errors.New("a public client cannot create tenants or use the admin API")
 	}
+	if err := CheckAPIKeyScopes(c.Public, c.APIKeyScopes); err != nil {
+		return err
+	}
 	if c.PostLogoutRedirectURIs == nil {
 		c.PostLogoutRedirectURIs = []string{}
+	}
+	if c.APIKeyScopes == nil {
+		c.APIKeyScopes = []string{}
 	}
 	c.TenantID = s.tenantID
 	c.CreatedAt = time.Now().UTC()
 	urisJSON, _ := json.Marshal(c.RedirectURIs)
 	postLogoutJSON, _ := json.Marshal(c.PostLogoutRedirectURIs)
+	scopesJSON, _ := json.Marshal(c.APIKeyScopes)
 	_, err := s.db.Exec(
-		"INSERT INTO clients (id, tenant_id, secret_hash, name, redirect_uris, created_at, public, can_create_tenants, can_use_admin_api, post_logout_redirect_uris) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		c.ID, c.TenantID, c.SecretHash, c.Name, string(urisJSON), c.CreatedAt, c.Public, c.CanCreateTenants, c.CanUseAdminAPI, string(postLogoutJSON),
+		"INSERT INTO clients (id, tenant_id, secret_hash, name, redirect_uris, created_at, public, can_create_tenants, can_use_admin_api, post_logout_redirect_uris, api_key_scopes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		c.ID, c.TenantID, c.SecretHash, c.Name, string(urisJSON), c.CreatedAt, c.Public, c.CanCreateTenants, c.CanUseAdminAPI, string(postLogoutJSON), string(scopesJSON),
 	)
 	return err
 }
@@ -550,9 +562,10 @@ type ClientUpdate struct {
 	Public                 *bool
 	CanCreateTenants       *bool
 	CanUseAdminAPI         *bool
+	APIKeyScopes           []string
 }
 
-// ErrClientChanged reports that a client's type, capability or secret changed
+// ErrClientChanged reports that a client's type, right or secret changed
 // between the read and the write of ChangeClient.
 var ErrClientChanged = errors.New("client changed concurrently")
 
@@ -589,6 +602,9 @@ func (s *Store) ChangeClientFrom(read *Client, u ClientUpdate) (*Client, string,
 	if u.CanUseAdminAPI != nil {
 		client.CanUseAdminAPI = *u.CanUseAdminAPI
 	}
+	if u.APIKeyScopes != nil {
+		client.APIKeyScopes = u.APIKeyScopes
+	}
 	var secret string
 	if u.Public != nil && *u.Public != client.Public {
 		client.Public = *u.Public
@@ -602,33 +618,41 @@ func (s *Store) ChangeClientFrom(read *Client, u ClientUpdate) (*Client, string,
 	if client.Public && (client.CanCreateTenants || client.CanUseAdminAPI) {
 		return nil, "", fmt.Errorf("a public client cannot create tenants or use the admin API: %w", ErrClientChanged)
 	}
+	if client.Public && len(client.APIKeyScopes) > 0 {
+		return nil, "", fmt.Errorf("%w: %w", ErrPublicClientScopes, ErrClientChanged)
+	}
 	if err := s.saveClient(read, &client); err != nil {
 		return nil, "", err
 	}
 	return &client, secret, nil
 }
 
-// saveClient writes c over the row read earlier. Type, capability and secret
-// go out only when they change, and only while the row still holds the read
-// values, so an edit never undoes a concurrent rotation or type change. An
-// edit of name and URIs alone copies the stored type, capability and secret
-// into c. A deleted row is sql.ErrNoRows on both paths.
+// saveClient writes c over the row read earlier. Type, capabilities, API key
+// scopes and secret go out only when one changes, and only while the row still
+// holds the read values, so an edit never undoes a concurrent rotation, type
+// change or removed scope. An edit of name and URIs alone copies the stored
+// ones into c. A deleted row is sql.ErrNoRows on both paths.
 func (s *Store) saveClient(read, c *Client) error {
 	urisJSON, _ := json.Marshal(c.RedirectURIs)
 	postLogoutJSON, _ := json.Marshal(c.PostLogoutRedirectURIs)
-	if c.Public == read.Public && c.CanCreateTenants == read.CanCreateTenants && c.CanUseAdminAPI == read.CanUseAdminAPI && c.SecretHash == read.SecretHash {
-		return s.db.QueryRow("UPDATE clients SET name = ?, redirect_uris = ?, post_logout_redirect_uris = ? WHERE id = ? AND tenant_id = ? RETURNING public, can_create_tenants, can_use_admin_api, secret_hash",
+	scopesJSON, _ := json.Marshal(c.APIKeyScopes)
+	readScopesJSON, _ := json.Marshal(read.APIKeyScopes)
+	if string(scopesJSON) == string(readScopesJSON) && c.Public == read.Public && c.CanCreateTenants == read.CanCreateTenants && c.CanUseAdminAPI == read.CanUseAdminAPI && c.SecretHash == read.SecretHash {
+		var stored string
+		err := s.db.QueryRow("UPDATE clients SET name = ?, redirect_uris = ?, post_logout_redirect_uris = ? WHERE id = ? AND tenant_id = ? RETURNING public, can_create_tenants, can_use_admin_api, secret_hash, api_key_scopes",
 			c.Name, string(urisJSON), string(postLogoutJSON), c.ID, s.tenantID,
-		).Scan(&c.Public, &c.CanCreateTenants, &c.CanUseAdminAPI, &c.SecretHash)
+		).Scan(&c.Public, &c.CanCreateTenants, &c.CanUseAdminAPI, &c.SecretHash, &stored)
+		c.APIKeyScopes = decodeStringList(stored)
+		return err
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	result, err := tx.Exec("UPDATE clients SET name = ?, redirect_uris = ?, post_logout_redirect_uris = ?, public = ?, can_create_tenants = ?, can_use_admin_api = ?, secret_hash = ? WHERE id = ? AND tenant_id = ? AND public = ? AND can_create_tenants = ? AND can_use_admin_api = ? AND secret_hash = ?",
-		c.Name, string(urisJSON), string(postLogoutJSON), c.Public, c.CanCreateTenants, c.CanUseAdminAPI, c.SecretHash, c.ID, s.tenantID,
-		read.Public, read.CanCreateTenants, read.CanUseAdminAPI, read.SecretHash)
+	result, err := tx.Exec("UPDATE clients SET name = ?, redirect_uris = ?, post_logout_redirect_uris = ?, public = ?, can_create_tenants = ?, can_use_admin_api = ?, secret_hash = ?, api_key_scopes = ? WHERE id = ? AND tenant_id = ? AND public = ? AND can_create_tenants = ? AND can_use_admin_api = ? AND secret_hash = ? AND api_key_scopes = ?",
+		c.Name, string(urisJSON), string(postLogoutJSON), c.Public, c.CanCreateTenants, c.CanUseAdminAPI, c.SecretHash, string(scopesJSON), c.ID, s.tenantID,
+		read.Public, read.CanCreateTenants, read.CanUseAdminAPI, read.SecretHash, string(readScopesJSON))
 	if err != nil {
 		return err
 	}
@@ -698,27 +722,28 @@ func (s *Store) CreateClient(name string, redirectURIs []string) (*Client, strin
 
 func (s *Store) GetClient(clientID string) (*Client, error) {
 	c := &Client{}
-	var urisJSON, postLogoutJSON string
+	var urisJSON, postLogoutJSON, scopesJSON string
 	err := s.db.QueryRow(
-		"SELECT id, tenant_id, secret_hash, name, redirect_uris, created_at, public, can_create_tenants, can_use_admin_api, post_logout_redirect_uris FROM clients WHERE id = ? AND tenant_id = ?", clientID, s.tenantID,
-	).Scan(&c.ID, &c.TenantID, &c.SecretHash, &c.Name, &urisJSON, &c.CreatedAt, &c.Public, &c.CanCreateTenants, &c.CanUseAdminAPI, &postLogoutJSON)
+		"SELECT id, tenant_id, secret_hash, name, redirect_uris, created_at, public, can_create_tenants, can_use_admin_api, post_logout_redirect_uris, api_key_scopes FROM clients WHERE id = ? AND tenant_id = ?", clientID, s.tenantID,
+	).Scan(&c.ID, &c.TenantID, &c.SecretHash, &c.Name, &urisJSON, &c.CreatedAt, &c.Public, &c.CanCreateTenants, &c.CanUseAdminAPI, &postLogoutJSON, &scopesJSON)
 	if err != nil {
 		return nil, err
 	}
 	json.Unmarshal([]byte(urisJSON), &c.RedirectURIs)
-	c.PostLogoutRedirectURIs = decodeURIList(postLogoutJSON)
+	c.PostLogoutRedirectURIs = decodeStringList(postLogoutJSON)
+	c.APIKeyScopes = decodeStringList(scopesJSON)
 	return c, nil
 }
 
-// decodeURIList reads a stored JSON URI list; a missing list is empty, so
+// decodeStringList reads a stored JSON list; a missing list is empty, so
 // the API answers [] and never null.
-func decodeURIList(s string) []string {
-	var uris []string
-	json.Unmarshal([]byte(s), &uris)
-	if uris == nil {
+func decodeStringList(s string) []string {
+	var list []string
+	json.Unmarshal([]byte(s), &list)
+	if list == nil {
 		return []string{}
 	}
-	return uris
+	return list
 }
 
 // SetClientPostLogoutRedirectURIs replaces the client's post-logout URIs.

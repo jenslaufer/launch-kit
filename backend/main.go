@@ -37,15 +37,17 @@ import (
 // Credential forms (login, register, authorize) and email-link flows
 // (activate, unsubscribe, reset-password) submit from contexts without a
 // prior matching CSRF cookie — the OIDC /authorize endpoint in particular
-// renders a plain HTML form with no hidden token field. /authorize, /logout
-// and /two-factor check their own double-submit form token instead. Cross-origin lead
+// renders a plain HTML form with no hidden token field. /authorize,
+// /logout, /two-factor and /api-keys check their own double-submit form token
+// instead. Cross-origin lead
 // capture and the public lead confirm are exempt because their pages are on
-// a different domain. /revoke authenticates the client like /token (RFC 7009:
-// HTTP Basic or client_id), never by cookie (#477).
+// a different domain. /revoke and /introspect authenticate the client like
+// /token (RFC 7009: HTTP Basic or client_id), never by cookie (#477).
 var csrfExemptPaths = []string{
 	"/login", "/register", "/token", "/revoke", "/authorize", "/logout",
 	"/forgot-password", "/reset-password/", "/verify-email/",
 	"/activate/", "/unsubscribe/", "/confirm/", "/two-factor",
+	"/api-keys", "/introspect",
 	"/public/lead-capture", publicConfirmPath,
 }
 
@@ -441,6 +443,8 @@ func main() {
 	authMux.HandleFunc("/reset-password/", iamHandler.ResetPassword)
 	authMux.HandleFunc("/verify-email/", iamHandler.VerifyEmail)
 	authMux.HandleFunc("/two-factor", iamHandler.TwoFactor)
+	authMux.HandleFunc("/api-keys", iamHandler.APIKeys)
+	authMux.HandleFunc("/introspect", iamHandler.Introspect)
 	brandingHandler := &tenant.BrandingHandler{Store: tenantStore, IAMStore: iamStore, Registry: registry, PlatformTenantID: defaultTenantID, AuditLog: auditLog}
 	authMux.Handle("/admin/branding", brandingHandler)
 	authMux.Handle("/admin/branding/", brandingHandler)
@@ -848,7 +852,9 @@ func tenantExistsFunc(store *tenant.Store) func(string) bool {
 // use the /login rate (per account /login and /authorize share one bucket, see
 // RateLimiter.accountPath; /password keeps its own). The password forms behind
 // mail links share one more bucket at that rate. /revoke checks client
-// secrets like /token, so it uses the /token rate (own bucket). An invalid
+// secrets like /token, so it uses the /token rate (own bucket). /api-keys may
+// ask for a TOTP code, so it uses the /login rate; /introspect is called for
+// each request to an app's API, so it has its own, higher one. An invalid
 // value is an error: main refuses to start rather than run on a default.
 func authRateLimits() (map[string]float64, error) {
 	limits := map[string]float64{}
@@ -857,10 +863,11 @@ func authRateLimits() (map[string]float64, error) {
 		fallback float64
 		paths    []string
 	}{
-		{"RATE_LIMIT_LOGIN", 10, []string{"/login", "/authorize", "/password", "/two-factor", mailLinkPath}},
+		{"RATE_LIMIT_LOGIN", 10, []string{"/login", "/authorize", "/password", "/two-factor", "/api-keys", mailLinkPath}},
 		{"RATE_LIMIT_REGISTER", 5, []string{"/register"}},
 		{"RATE_LIMIT_FORGOT_PASSWORD", 3, []string{"/forgot-password"}},
 		{"RATE_LIMIT_TOKEN", 20, []string{"/token", ssoAuthorizePath, "/logout", "/revoke"}},
+		{"RATE_LIMIT_INTROSPECT", 600, []string{"/introspect"}},
 		{"RATE_LIMIT_LEAD_CAPTURE", 5, []string{"/public/lead-capture"}},
 		{"RATE_LIMIT_LEAD_CONFIRM", 10, []string{confirmPathPrefix}},
 	} {
@@ -1042,7 +1049,8 @@ func migrate(db *sql.DB) error {
 		created_at DATETIME NOT NULL,
 		public INTEGER NOT NULL DEFAULT 0,
 		can_create_tenants INTEGER NOT NULL DEFAULT 0,
-		post_logout_redirect_uris TEXT NOT NULL DEFAULT '[]'
+		post_logout_redirect_uris TEXT NOT NULL DEFAULT '[]',
+		api_key_scopes TEXT NOT NULL DEFAULT '[]'
 	);
 
 	CREATE TABLE IF NOT EXISTS auth_codes (
@@ -1327,6 +1335,7 @@ func migrate(db *sql.DB) error {
 		"ALTER TABLE auth_codes ADD COLUMN session_id TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE refresh_tokens ADD COLUMN session_id TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE clients ADD COLUMN post_logout_redirect_uris TEXT NOT NULL DEFAULT '[]'",
+		"ALTER TABLE clients ADD COLUMN api_key_scopes TEXT NOT NULL DEFAULT '[]'",
 		"ALTER TABLE keys ADD COLUMN tenant_id TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE segments ADD COLUMN tenant_id TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE campaigns ADD COLUMN tenant_id TEXT NOT NULL DEFAULT ''",
@@ -1423,6 +1432,10 @@ func migrate(db *sql.DB) error {
 	}
 
 	if err := iam.EnsureClientCapabilitySchema(db); err != nil {
+		return err
+	}
+
+	if err := iam.EnsureAPIKeySchema(db); err != nil {
 		return err
 	}
 

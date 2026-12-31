@@ -27,6 +27,7 @@ users, keys, contacts, mails and login design, separate from all others.
 | Sign-up with verified email, password reset | Double opt-in forms for landing pages | Admin UI in English and German |
 | Single sign-on across a tenant's apps | Flows in YAML: send, wait, branch, webhook | One OpenAPI spec for every endpoint |
 | Google login, two-factor codes (TOTP) | Open and click tracking with consent | Audit log, rate limits, encrypted keys |
+| API keys your users create for scripts and agents | | |
 | Branding per tenant | Suppression of bounces and complaints | [Plugin for coding agents](#start-with-your-coding-agent) |
 
 Your app relies on standard OIDC only, so you can move to Keycloak, Auth0 or

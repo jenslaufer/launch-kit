@@ -234,8 +234,9 @@ SQLite with WAL mode and foreign keys. Tables:
 | `users` | id, tenant_id, email, password_hash, name, role, reset_token, email_verified | User accounts |
 | `signup_tokens` | token_hash, tenant_id, email, name, expires_at | Sign-ups waiting for their verification link |
 | `signup_notices` | tenant_id, email, sent_at | Last "you already have an account" mail per address |
-| `clients` | id, tenant_id, name, redirect_uris, post_logout_redirect_uris, public, can_create_tenants | OAuth2 clients |
+| `clients` | id, tenant_id, name, redirect_uris, post_logout_redirect_uris, public, can_create_tenants, api_key_scopes | OAuth2 clients |
 | `client_capabilities` | client_id, capability | Platform capabilities of default-tenant clients (`platform:admin`, `suppression:write`) |
+| `api_keys` | id, tenant_id, client_id, user_id, key_hash, prefix, scopes, expires_at, last_used_on | Personal API keys (SHA-256 of the key); revoking deletes the row |
 | `auth_codes` | code, tenant_id, client_id, user_id, code_challenge, auth_time, session_id | Authorization codes (PKCE) |
 | `refresh_tokens` | token, tenant_id, client_id, user_id, revoked, auth_time, session_id | Refresh tokens (`session_id`: SSO session, revoked on logout) |
 | `sessions` | id_hash, tenant_id, user_id, auth_time, expires_at | SSO sessions (SHA-256 of the `lk_session` cookie) |

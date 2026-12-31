@@ -181,7 +181,10 @@
       "turnsConfidential": "Saving creates a client secret, shown once.",
       "loadNotice": "Tenant list failed to load — \"Can create tenants\" is unavailable. Reload to retry.",
       "adminApi": "Service tokens may use the admin API",
-      "adminApiHint": "Lets this client manage contacts, campaigns, mails and branding of this tenant with its client secret. Only for your own automation, never for an app."
+      "adminApiHint": "Lets this client manage contacts, campaigns, mails and branding of this tenant with its client secret. Only for your own automation, never for an app.",
+      "apiKeyScopes": "API key scopes",
+      "apiKeyScopesPlaceholder": "orders:read\norders:write",
+      "apiKeyScopesHint": "Permissions your users can give the API keys they create for this app. One per line: a-z, 0-9, colon, _ and -. Empty: the app offers no keys. A removed scope stops working at once."
     },
     "deleteConfirm": {
       "title": "Delete \"{name}\"?",
@@ -208,7 +211,8 @@
       "noSecretUpdate": "Client is confidential but no secret was returned — rotate its secret",
       "noSecretRotate": "Secret rotated but no secret was returned — rotate again"
     },
-    "adminApiChip": "Admin API"
+    "adminApiChip": "Admin API",
+    "apiKeysChip": "API keys"
   },
   "segments": {
     "context": "Lists that group the contacts of {tenant}.",

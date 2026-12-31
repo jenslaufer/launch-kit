@@ -48,7 +48,7 @@ const editTarget = ref(null)
 const form = ref(emptyForm())
 
 function emptyForm() {
-  return { name: '', redirectUris: '', postLogoutUris: '', confidential: true, canCreateTenants: false, canUseAdminAPI: false }
+  return { name: '', redirectUris: '', postLogoutUris: '', confidential: true, canCreateTenants: false, canUseAdminAPI: false, apiKeyScopes: '' }
 }
 
 // For a platform admin, the login token's tid is the platform tenant's id.
@@ -129,6 +129,7 @@ function openEdit(client) {
     confidential: !client.public,
     canCreateTenants: !!client.can_create_tenants,
     canUseAdminAPI: !!client.can_use_admin_api,
+    apiKeyScopes: (client.api_key_scopes || []).join('\n'),
   }
   showPanel.value = true
 }
@@ -138,7 +139,8 @@ function setPanel(show) {
   if (!saving.value) showPanel.value = show
 }
 
-function uriLines(text) {
+// One URI or scope per line.
+function lines(text) {
   return text
     .split('\n')
     .map((u) => u.trim())
@@ -149,8 +151,8 @@ async function submitForm() {
   const slug = tenantStore.currentSlug
   const body = {
     name: form.value.name,
-    redirect_uris: uriLines(form.value.redirectUris),
-    post_logout_redirect_uris: uriLines(form.value.postLogoutUris),
+    redirect_uris: lines(form.value.redirectUris),
+    post_logout_redirect_uris: lines(form.value.postLogoutUris),
   }
   if (editTarget.value) {
     const target = editTarget.value
@@ -163,6 +165,9 @@ async function submitForm() {
     // Turning a client public drops the grant on the server.
     const canUseAdminAPI = form.value.confidential && form.value.canUseAdminAPI
     if (form.value.confidential && canUseAdminAPI !== !!target.can_use_admin_api) body.can_use_admin_api = canUseAdminAPI
+    // So does it with the API key scopes.
+    const scopes = lines(form.value.apiKeyScopes)
+    if (form.value.confidential && scopes.join() !== (target.api_key_scopes || []).join()) body.api_key_scopes = scopes
     const { ok, data } = await submit(() => updateClient(target.client_id, body), {
       error: t('clients.toast.updateFailed'),
       onError: () => switchedFrom(slug),
@@ -188,6 +193,8 @@ async function submitForm() {
     if (!form.value.confidential) body.public = true
     if (showCapability.value) body.can_create_tenants = form.value.canCreateTenants
     if (form.value.confidential && form.value.canUseAdminAPI) body.can_use_admin_api = true
+    const scopes = lines(form.value.apiKeyScopes)
+    if (form.value.confidential && scopes.length) body.api_key_scopes = scopes
     const { ok, data } = await submit(() => createClient(body), {
       error: t('clients.toast.createFailed'),
       onError: () => switchedFrom(slug),
@@ -348,6 +355,7 @@ const bannerButton =
             <Chip>{{ client.public ? t('clients.type.public') : t('clients.type.confidential') }}</Chip>
             <Chip v-if="client.can_create_tenants">{{ t('clients.canCreateTenants') }}</Chip>
             <Chip v-if="client.can_use_admin_api">{{ t('clients.adminApiChip') }}</Chip>
+            <Chip v-if="client.api_key_scopes?.length">{{ t('clients.apiKeysChip') }}</Chip>
           </div>
         </td>
         <!-- Hidden on phones: the edit panel shows the URIs there. -->
@@ -473,6 +481,19 @@ const bannerButton =
         <BaseToggle v-model="form.canUseAdminAPI" :label="t('clients.panel.adminApi')" :disabled="saving" />
         <p class="text-sm text-muted">{{ t('clients.panel.adminApiHint') }}</p>
       </div>
+      <BaseTextarea
+        v-if="form.confidential"
+        v-model="form.apiKeyScopes"
+        :label="t('clients.panel.apiKeyScopes')"
+        :rows="2"
+        :placeholder="t('clients.panel.apiKeyScopesPlaceholder')"
+        mono
+        :disabled="saving"
+      >
+        <template #hint>
+          <p class="text-sm text-muted">{{ t('clients.panel.apiKeyScopesHint') }}</p>
+        </template>
+      </BaseTextarea>
     </SidePanel>
   </div>
 </template>

@@ -48,7 +48,7 @@ func newRoutingDB(t *testing.T) *sql.DB {
 	CREATE TABLE IF NOT EXISTS clients (
 		id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL DEFAULT '', secret_hash TEXT NOT NULL,
 		name TEXT NOT NULL, redirect_uris TEXT NOT NULL, created_at DATETIME NOT NULL, public INTEGER NOT NULL DEFAULT 0,
-		can_create_tenants INTEGER NOT NULL DEFAULT 0, can_use_admin_api INTEGER NOT NULL DEFAULT 0, post_logout_redirect_uris TEXT NOT NULL DEFAULT '[]'
+		can_create_tenants INTEGER NOT NULL DEFAULT 0, can_use_admin_api INTEGER NOT NULL DEFAULT 0, post_logout_redirect_uris TEXT NOT NULL DEFAULT '[]', api_key_scopes TEXT NOT NULL DEFAULT '[]'
 	);
 	CREATE TABLE IF NOT EXISTS auth_codes (
 		code TEXT PRIMARY KEY, tenant_id TEXT NOT NULL DEFAULT '', client_id TEXT NOT NULL,
@@ -69,6 +69,11 @@ func newRoutingDB(t *testing.T) *sql.DB {
 	CREATE TABLE IF NOT EXISTS signup_notices (
 		tenant_id TEXT NOT NULL, email TEXT NOT NULL, sent_at DATETIME NOT NULL,
 		PRIMARY KEY (tenant_id, email)
+	);
+	CREATE TABLE IF NOT EXISTS api_keys (
+		id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, client_id TEXT NOT NULL, user_id TEXT NOT NULL,
+		name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, prefix TEXT NOT NULL, scopes TEXT NOT NULL,
+		created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, last_used_on TEXT NOT NULL DEFAULT ''
 	);
 	CREATE TABLE IF NOT EXISTS sessions (
 		id_hash TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, user_id TEXT NOT NULL,
