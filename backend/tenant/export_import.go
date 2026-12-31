@@ -115,6 +115,7 @@ type ClientConfig struct {
 	CanUseAdminAPI   bool     `json:"can_use_admin_api,omitempty"`
 
 	PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris,omitempty"`
+	APIKeyScopes           []string `json:"api_key_scopes,omitempty"`
 }
 
 type SegmentConfig struct {
@@ -322,6 +323,9 @@ func importTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marke
 			if c.Public && (c.Secret != "" || c.SecretHash != "") {
 				return nil, fmt.Errorf("public client %q cannot carry a secret", c.Name)
 			}
+			if err := iam.CheckAPIKeyScopes(false, c.APIKeyScopes); err != nil {
+				return nil, fmt.Errorf("client %q: %w", c.Name, err)
+			}
 			for _, uri := range slices.Concat(c.RedirectURIs, c.PostLogoutRedirectURIs) {
 				if !iam.ValidRedirectTarget(uri) {
 					return nil, fmt.Errorf("invalid redirect URI for client %q: %s", c.Name, uri)
@@ -342,6 +346,11 @@ func importTenantConfig(tenantStore *Store, iamStore *iam.Store, mktStore *marke
 			}
 			if c.CanUseAdminAPI && c.Public {
 				warnings = append(warnings, fmt.Sprintf("dropped can_use_admin_api from public client %q: only confidential clients get service tokens", c.Name))
+			}
+			if !c.Public {
+				client.APIKeyScopes = c.APIKeyScopes
+			} else if len(c.APIKeyScopes) > 0 {
+				warnings = append(warnings, fmt.Sprintf("dropped api_key_scopes from public client %q: only confidential clients can check API keys", c.Name))
 			}
 			var secret string
 			var err error
@@ -1247,6 +1256,9 @@ func (h *ExportImportHandler) handleExport(w http.ResponseWriter, r *http.Reques
 				if len(c.PostLogoutRedirectURIs) > 0 {
 					ec["post_logout_redirect_uris"] = c.PostLogoutRedirectURIs
 				}
+				if len(c.APIKeyScopes) > 0 {
+					ec["api_key_scopes"] = c.APIKeyScopes
+				}
 				exportClients = append(exportClients, ec)
 			}
 			export["clients"] = exportClients
@@ -1271,6 +1283,9 @@ func (h *ExportImportHandler) handleExport(w http.ResponseWriter, r *http.Reques
 				}
 				if len(c.PostLogoutRedirectURIs) > 0 {
 					ec["post_logout_redirect_uris"] = c.PostLogoutRedirectURIs
+				}
+				if len(c.APIKeyScopes) > 0 {
+					ec["api_key_scopes"] = c.APIKeyScopes
 				}
 				exportClients = append(exportClients, ec)
 			}

@@ -368,7 +368,7 @@ func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
 		// GET /authorize without a session, GET /forgot-password, GET
 		// /register and GET on a mail link only render a form, GET /password
 		// is a 405; just the POST spends the budget.
-		postOnly := path == "/authorize" || path == "/forgot-password" || path == "/register" || path == "/password" || path == "/two-factor" || path == mailLinkPath
+		postOnly := path == "/authorize" || path == "/forgot-password" || path == "/register" || path == "/password" || path == "/two-factor" || path == "/api-keys" || path == mailLinkPath
 		if _, isLimited := rl.limits[path]; isLimited && (!postOnly || r.Method == http.MethodPost) {
 			ip := rl.clientIP(r)
 			allowed, retryAfter := rl.allow(ip, path)
@@ -397,7 +397,7 @@ func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
 				// Only the hosted forms and the logout navigation are browser
 				// pages. /token is urlencoded too (RFC 6749) but its clients
 				// expect OAuth JSON; so do JSON posts to /forgot-password.
-				browserPath := path == "/authorize" || path == ssoAuthorizePath || path == "/logout" || path == confirmPathPrefix || path == "/two-factor"
+				browserPath := path == "/authorize" || path == ssoAuthorizePath || path == "/logout" || path == confirmPathPrefix || path == "/two-factor" || path == "/api-keys"
 				formPath := path == "/forgot-password" || path == "/register" || path == mailLinkPath
 				if browserPath && iam.IsBrowserForm(r) || formPath && iam.IsFormPost(r) {
 					iam.RenderTooManyRequests(w, rl.withTenant(r))

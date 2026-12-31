@@ -1094,6 +1094,8 @@ func (h *Handler) Discovery(w http.ResponseWriter, r *http.Request) {
 		UserinfoEndpoint:                  authBase + "/userinfo",
 		JwksURI:                           authBase + "/jwks",
 		RevocationEndpoint:                authBase + "/revoke",
+		IntrospectionEndpoint:             authBase + "/introspect",
+		IntrospectionAuthMethods:          []string{"client_secret_post", "client_secret_basic"},
 		EndSessionEndpoint:                authBase + "/logout",
 		RegistrationEndpoint:              authBase + "/clients",
 		ScopesSupported:                   []string{"openid", "profile", "email"},
@@ -1204,6 +1206,7 @@ func (h *Handler) CreateClient(w http.ResponseWriter, r *http.Request) {
 		CanCreateTenants       bool     `json:"can_create_tenants"`
 		CanUseAdminAPI         bool     `json:"can_use_admin_api"`
 		PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris"`
+		APIKeyScopes           []string `json:"api_key_scopes"`
 	}
 	if !DecodeJSON(w, r, &req) {
 		return
@@ -1220,7 +1223,7 @@ func (h *Handler) CreateClient(w http.ResponseWriter, r *http.Request) {
 	if !validClientURIs(w, req.RedirectURIs, req.PostLogoutRedirectURIs) {
 		return
 	}
-	if !h.validTenantCapability(w, r, req.Public, req.CanCreateTenants) || !validAdminAPIGrant(w, req.Public, req.CanUseAdminAPI) {
+	if !h.validTenantCapability(w, r, req.Public, req.CanCreateTenants) || !validAdminAPIGrant(w, req.Public, req.CanUseAdminAPI) || !validAPIKeyScopes(w, req.Public, req.APIKeyScopes) {
 		return
 	}
 
@@ -1232,6 +1235,7 @@ func (h *Handler) CreateClient(w http.ResponseWriter, r *http.Request) {
 		CanCreateTenants:       req.CanCreateTenants,
 		CanUseAdminAPI:         req.CanUseAdminAPI,
 		PostLogoutRedirectURIs: req.PostLogoutRedirectURIs,
+		APIKeyScopes:           req.APIKeyScopes,
 	}
 	secret, err := store.AddClient(client)
 	if err != nil {
@@ -1239,8 +1243,8 @@ func (h *Handler) CreateClient(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusInternalServerError, "server_error", "failed to create client")
 		return
 	}
-	h.auditAdmin(r, admin, audit.ActionClientCreate, client.Name, client.ID, fmt.Sprintf("public=%t can_create_tenants=%t can_use_admin_api=%t redirect_uris=%v",
-		client.Public, client.CanCreateTenants, client.CanUseAdminAPI, client.RedirectURIs))
+	h.auditAdmin(r, admin, audit.ActionClientCreate, client.Name, client.ID, fmt.Sprintf("public=%t can_create_tenants=%t can_use_admin_api=%t redirect_uris=%v api_key_scopes=%v",
+		client.Public, client.CanCreateTenants, client.CanUseAdminAPI, client.RedirectURIs, client.APIKeyScopes))
 
 	WriteTokenJSON(w, http.StatusCreated, ClientCreateResponse{
 		ClientID:               client.ID,
@@ -1251,7 +1255,17 @@ func (h *Handler) CreateClient(w http.ResponseWriter, r *http.Request) {
 		CanCreateTenants:       client.CanCreateTenants,
 		CanUseAdminAPI:         client.CanUseAdminAPI,
 		PostLogoutRedirectURIs: client.PostLogoutRedirectURIs,
+		APIKeyScopes:           client.APIKeyScopes,
 	})
+}
+
+// validAPIKeyScopes checks a client's api_key_scopes, writing the 400.
+func validAPIKeyScopes(w http.ResponseWriter, public bool, scopes []string) bool {
+	if err := CheckAPIKeyScopes(public, scopes); err != nil {
+		WriteError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return false
+	}
+	return true
 }
 
 // validAdminAPIGrant rejects can_use_admin_api on a public client, writing the
@@ -1999,6 +2013,7 @@ func (h *Handler) updateClient(w http.ResponseWriter, r *http.Request, store *St
 		Public                 *bool    `json:"public"`
 		CanCreateTenants       *bool    `json:"can_create_tenants"`
 		CanUseAdminAPI         *bool    `json:"can_use_admin_api"`
+		APIKeyScopes           []string `json:"api_key_scopes"`
 	}
 	if !DecodeJSON(w, r, &req) {
 		return
@@ -2035,6 +2050,13 @@ func (h *Handler) updateClient(w http.ResponseWriter, r *http.Request, store *St
 	if canUseAdminAPI != nil && !validAdminAPIGrant(w, public, *canUseAdminAPI) {
 		return
 	}
+	apiKeyScopes := req.APIKeyScopes
+	if apiKeyScopes == nil && public && len(before.APIKeyScopes) > 0 {
+		apiKeyScopes = []string{}
+	}
+	if !validAPIKeyScopes(w, public, apiKeyScopes) {
+		return
+	}
 	// The store writes over before, the row validated above, and answers
 	// 409 or 404 if the stored row moved on meanwhile (#393).
 	u := ClientUpdate{
@@ -2044,6 +2066,7 @@ func (h *Handler) updateClient(w http.ResponseWriter, r *http.Request, store *St
 		Public:                 req.Public,
 		CanCreateTenants:       req.CanCreateTenants,
 		CanUseAdminAPI:         canUseAdminAPI,
+		APIKeyScopes:           apiKeyScopes,
 	}
 	// Turning public drops the platform capabilities in the same write (#35).
 	var dropped []string
@@ -2087,6 +2110,9 @@ func (h *Handler) auditClientChange(r *http.Request, admin *User, before, after 
 	}
 	if !slices.Equal(before.PostLogoutRedirectURIs, after.PostLogoutRedirectURIs) {
 		changes = append(changes, fmt.Sprintf("post_logout_redirect_uris %v -> %v", before.PostLogoutRedirectURIs, after.PostLogoutRedirectURIs))
+	}
+	if u.APIKeyScopes != nil && !slices.Equal(before.APIKeyScopes, after.APIKeyScopes) {
+		changes = append(changes, fmt.Sprintf("api_key_scopes %v -> %v", before.APIKeyScopes, after.APIKeyScopes))
 	}
 	if len(changes) > 0 {
 		record(audit.ActionClientUpdate, strings.Join(changes, "; "))

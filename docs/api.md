@@ -215,15 +215,17 @@ naming the variable.
 | `/forgot-password` | POST only (GET renders the form, free) | `RATE_LIMIT_FORGOT_PASSWORD`, 3 | POST |
 | `/activate/{token}`, `/reset-password/{token}`, `/verify-email/{token}` | POST only (GET renders the form, free); one shared bucket | `RATE_LIMIT_LOGIN`, 10 | — |
 | `/token`, `/logout`, `/revoke` | all (own bucket each) | `RATE_LIMIT_TOKEN`, 20 | — |
+| `/api-keys` | POST only (GET renders the page, free) | `RATE_LIMIT_LOGIN`, 10 | — |
+| `/introspect` | all | `RATE_LIMIT_INTROSPECT`, 600 | — |
 | `/public/lead-capture` | all | `RATE_LIMIT_LEAD_CAPTURE`, 5 | — |
 | `/confirm/{token}`, `/public/confirm` | all; hosted pages and the JSON endpoint share one bucket | `RATE_LIMIT_LEAD_CONFIRM`, 10 | — |
 
 Over the limit: `429` with a `Retry-After` header (seconds). JSON body
 `{"error":"too_many_requests","error_description":"rate limit exceeded"}`;
-browser requests to `/authorize`, `/logout` and `/confirm/` (`Accept: text/html` or a
+browser requests to `/authorize`, `/logout`, `/api-keys` and `/confirm/` (`Accept: text/html` or a
 urlencoded form) and urlencoded posts to `/forgot-password`, `/register` and the
 mail link forms get the German message
-page "Bitte kurz warten" instead. `/token`, `/revoke` and JSON posts keep the
+page "Bitte kurz warten" instead. `/token`, `/revoke`, `/introspect` and JSON posts keep the
 JSON body.
 
 `/public/lead-capture` also has a per-tenant cap across all IPs:
@@ -300,10 +302,13 @@ forgot-password, unsubscribe and double-opt-in pages itself.
   `text/html`. Browser requests get HTML pages (also for errors and `429`),
   API callers get JSON.
 - The login, logout and sign-up set-password (`/verify-email/`) forms carry a
-  hidden `csrf_token` that must match the `lk_login_csrf` cookie (double submit, HMAC-signed with a key derived from
+  hidden `csrf_token` (so do `/two-factor` and `/api-keys`) that must match the `lk_login_csrf` cookie (double submit, HMAC-signed with a key derived from
   `SIGNING_KEY`), plus a `Sec-Fetch-Site` check. Mail-link pages
   (`/activate/`, `/reset-password/`, `/unsubscribe/`, `/confirm/`) are
   authorized by their token alone.
+- `/api-keys?client_id=...` lets a signed-in user create and revoke
+  [API keys](integration.md#api-keys-for-your-users) for one app, in the
+  tenant's language.
 - Unknown email and wrong password yield byte-identical pages, and
   `POST /forgot-password` answers the same for every email, timing-padded
   (#299).

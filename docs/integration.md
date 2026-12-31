@@ -126,6 +126,63 @@ example in its account settings:
   with `prompt=login`: a running session keeps the `amr` of its sign-in.
   Google sign-ins carry `["fed"]` and skip the code.
 
+## API Keys for Your Users
+
+If your app has an API, its users can create keys for scripts and agents.
+Launch Kit hosts the page, stores the keys and answers whether a key is valid.
+Your app links to the page and checks each request.
+
+**1. Define the scopes** on a confidential client (admin UI: Clients, or
+`PUT /t/{slug}/auth/admin/clients/{id}`). Without scopes the client offers no
+keys. An app with a public client registers a second, confidential client for
+its API.
+
+```json
+{"api_key_scopes": ["orders:read", "orders:write"]}
+```
+
+**2. Link the page** in the app's account settings:
+
+```html
+<a href="https://auth.example.com/t/my-app/auth/api-keys?client_id=CLIENT_ID" target="_blank" rel="noopener">API keys</a>
+```
+
+The user picks a name, scopes and a lifetime of 30, 90 or 365 days, and sees
+the key (`lkp_...`) once. A user with two-factor sign-in also enters a code.
+Like the two-factor page, it needs the browser session of the hosted login.
+
+**3. Check the key** at `POST /t/{slug}/auth/introspect` (RFC 7662, listed as
+`introspection_endpoint` in discovery) with the client's id and secret:
+
+```python
+import httpx
+
+def key_owner(key: str, scope: str) -> str:
+    """User id behind an API key that has the scope."""
+    r = httpx.post(f"{OIDC_ISSUER_URL}/auth/introspect", timeout=10,
+                   data={"token": key, "client_id": CLIENT_ID, "client_secret": CLIENT_SECRET})
+    r.raise_for_status()  # not an answer about the key: reply 503, never let it pass
+    info = r.json()
+    if not info["active"]:
+        raise HTTPException(401, "invalid API key")
+    if scope not in info["scope"].split():
+        raise HTTPException(403, f"the key lacks the scope {scope}")
+    return info["sub"]
+```
+
+- A valid key answers `active`, `sub` (the user id, as in the tokens),
+  `client_id`, `scope` and `exp`. Everything else answers `{"active": false}`,
+  also another client's key and any access, ID or refresh token.
+- Cache an answer for at most 60 seconds: a revoked key works that much longer
+  in your app. Rate limit: `RATE_LIMIT_INTROSPECT`, 600 per minute and IP.
+- A key ends when the user revokes it, when it expires, when the user or the
+  client is deleted, or when the client defines none of its scopes any more.
+  Defining a removed scope again brings its unexpired keys back.
+- A changed or reset password does **not** end keys. The page tells the user.
+- Keys open only your app's API. Launch Kit's own endpoints answer them 401.
+- A tenant export carries `api_key_scopes` but no keys: after a move, users
+  create new ones.
+
 ## Token Validation
 
 Validate tokens using the JWKS endpoint. Tokens are RS256-signed.

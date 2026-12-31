@@ -233,7 +233,7 @@ func (s *Store) UpdateSMTP(id string, smtp SMTPConfig) error {
 var TenantScopedTables = []string{
 	"contact_segments", "campaign_segments", "lead_confirmations",
 	"campaigns", "contacts", "segments",
-	"auth_codes", "refresh_tokens", "keys", "clients", "users",
+	"auth_codes", "refresh_tokens", "keys", "api_keys", "clients", "users",
 	"attachments", "mails",
 	"flow_step_log", "flows", "flow_enrollments", "flow_webhook_log",
 	"contact_properties", "tracking_events", "notifications",

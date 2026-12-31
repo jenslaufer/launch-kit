@@ -53,6 +53,7 @@ See [.env.example](../.env.example) for all supported variables with description
 | `RATE_LIMIT_REGISTER` | `5` | Requests per minute |
 | `RATE_LIMIT_FORGOT_PASSWORD` | `3` | Requests per minute |
 | `RATE_LIMIT_TOKEN` | `20` | Requests per minute |
+| `RATE_LIMIT_INTROSPECT` | `600` | Requests per minute |
 | `RATE_LIMIT_LEAD_CAPTURE` | `5` | Requests per minute |
 | `RATE_LIMIT_LEAD_CONFIRM` | `10` | Requests per minute |
 | `LEAD_CAPTURE_TENANT_HOURLY` | `100` | Lead-capture requests per tenant and hour — see [Rate limits](api.md#rate-limits) |
@@ -343,12 +344,17 @@ Replace `<volume>` with the data volume, e.g. `deploy_launch-kit-data`.
        UNION ALL SELECT 'can_use_admin_api was revoked', o.id, o.name FROM main.clients o JOIN now.clients n ON n.id = o.id WHERE o.can_use_admin_api > n.can_use_admin_api
        UNION ALL SELECT c.capability || ' was revoked', o.id, o.name FROM main.client_capabilities c JOIN main.clients o ON o.id = c.client_id JOIN now.clients n ON n.id = o.id
          WHERE NOT EXISTS (SELECT 1 FROM now.client_capabilities k WHERE k.client_id = c.client_id AND k.capability = c.capability)
+       UNION ALL SELECT 'API key was revoked or expired', k.id, k.name FROM main.api_keys k WHERE k.id NOT IN (SELECT id FROM now.api_keys)
        ;"
    ```
 
    `no such table: main.client_capabilities`: the backup is older than these
-   rights. Leave out the last `UNION ALL SELECT` with its `WHERE`, and the
-   `DELETE FROM client_capabilities` below.
+   rights. Leave out the `UNION ALL SELECT` that reads it, with its `WHERE`,
+   and the `DELETE FROM client_capabilities` below.
+
+   `no such table: main.api_keys`: the backup is older than personal API keys,
+   so it brings none back. Leave out the last `UNION ALL SELECT` and the
+   `DELETE FROM api_keys` below.
 
    `no such column: o.can_use_admin_api`: the backup is older than that right,
    and the next start would give it to every confidential client. Add the
@@ -388,6 +394,7 @@ Replace `<volume>` with the data volume, e.g. `deploy_launch-kit-data`.
      UPDATE clients SET can_create_tenants = 0 WHERE id = '<client-id>';
      UPDATE clients SET can_use_admin_api = 0 WHERE id = '<client-id>';
      DELETE FROM client_capabilities WHERE client_id = '<client-id>' AND capability = '<capability>';
+     DELETE FROM api_keys WHERE id = '<api-key-id>';
      UPDATE flows SET status = 'paused' WHERE tenant_id = '<deleted-tenant-id>';
      COMMIT;"
    ```

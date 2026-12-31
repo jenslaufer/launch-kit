@@ -63,6 +63,20 @@ Validate access tokens: RS256 signature from JWKS, `iss`, `aud`, `exp` (one hour
 
 **Two-factor link.** If the instance runs with `TWO_FACTOR_ENABLED=1` (`curl -s -o /dev/null -w "%{http_code}\n" <U>/t/<slug>/auth/two-factor` prints 401; 404 means off or a wrong slug), add a link to `<U>/t/<slug>/auth/two-factor` in the app's account settings. Users turn their second factor on and off there; the app needs no other change. Only if every app of the tenant uses the hosted login: `/auth/login` answers `401 mfa_required` for such users. The admin UI asks tenant admins for the code itself. Details: `docs/integration.md`, section "Two-Factor Sign-In".
 
+**API keys for the app's users.** If the app has its own API and its users want keys for scripts or agents, Launch Kit hosts that. It needs a confidential client; for a public one, create a second client for the API.
+
+1. Agree the scope names with the human (`a-z`, `0-9`, `:`, `_`, `-`; up to 20), then set them (`createClient` takes the field too):
+
+   ```sh
+   node tools/launch-kit-admin.mjs updateClient --param slug=<slug> --param id=<client_id> --confirm \
+     --json '{"api_key_scopes":["orders:read","orders:write"]}'
+   ```
+
+2. Link `<U>/t/<slug>/auth/api-keys?client_id=<client_id>` in the app's account settings. Users create and revoke keys there; an agent cannot.
+3. In the app's API, send each `lkp_...` key to `POST <U>/t/<slug>/auth/introspect` with the client's id and secret. Accept it only on `"active": true` with the scope the route needs; `sub` is the user id. Cache at most 60 seconds; if the call fails, answer 503.
+
+The list replaces the stored one: a removed scope stops working at once in every key. Code and rules: `docs/integration.md`, section "API Keys for Your Users".
+
 ## 5. Change a client
 
 `updateClient` can lock users out (URIs) or change the client type. **Ask the human first**: show the fields that change, run with `--confirm` only on their yes. Omitted fields stay; `"redirect_uris": []` is rejected, `"post_logout_redirect_uris": []` clears the list.

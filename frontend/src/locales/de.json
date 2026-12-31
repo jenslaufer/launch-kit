@@ -181,7 +181,10 @@
       "turnsConfidential": "Beim Speichern entsteht ein Client-Secret, das nur einmal angezeigt wird.",
       "loadNotice": "Die Mandanten-Liste konnte nicht geladen werden – „Darf Mandanten anlegen“ ist nicht verfügbar. Lade die Seite neu.",
       "adminApi": "Service-Tokens dürfen die Admin-API nutzen",
-      "adminApiHint": "Erlaubt diesem Client, mit seinem Secret Kontakte, Kampagnen, Mails und Branding dieses Mandanten zu verwalten. Nur für eigene Automatisierung, nie für eine App."
+      "adminApiHint": "Erlaubt diesem Client, mit seinem Secret Kontakte, Kampagnen, Mails und Branding dieses Mandanten zu verwalten. Nur für eigene Automatisierung, nie für eine App.",
+      "apiKeyScopes": "Rechte für API-Schlüssel",
+      "apiKeyScopesPlaceholder": "orders:read\norders:write",
+      "apiKeyScopesHint": "Rechte, die Nutzer ihren API-Schlüsseln für diese App geben können. Eines pro Zeile: a-z, 0-9, Doppelpunkt, _ und -. Leer: Die App bietet keine Schlüssel an. Ein entferntes Recht wirkt sofort nicht mehr."
     },
     "deleteConfirm": {
       "title": "„{name}“ löschen?",
@@ -208,7 +211,8 @@
       "noSecretUpdate": "Der Client ist vertraulich, aber es kam kein Secret zurück – erneuere sein Secret",
       "noSecretRotate": "Secret erneuert, aber keines erhalten – erneuere es noch einmal"
     },
-    "adminApiChip": "Admin-API"
+    "adminApiChip": "Admin-API",
+    "apiKeysChip": "API-Schlüssel"
   },
   "segments": {
     "context": "Listen, die die Kontakte von {tenant} gruppieren.",

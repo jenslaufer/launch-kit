@@ -38,7 +38,8 @@ info:
       credentials reaches the handler and gets its 401. Exempt paths:
       `/login`, `/register`, `/token`, `/revoke`, `/authorize`, `/logout`,
       `/forgot-password`, `/reset-password/`, `/verify-email/`, `/activate/`,
-      `/unsubscribe/`, `/confirm/`, `/public/lead-capture`, `/public/confirm`.
+      `/unsubscribe/`, `/confirm/`, `/public/lead-capture`, `/public/confirm`,
+      `/introspect`. `/two-factor` and `/api-keys` check a form token instead.
     - CORS: every `OPTIONS` request is answered 204 by the CORS middleware.
       `/marketing/public/*` and the OIDC endpoints (`/token`, `/jwks`,
       `/userinfo`, `/revoke`, `/.well-known/*`) send `Access-Control-Allow-Origin: *`;
@@ -613,6 +614,194 @@ paths:
             text/html:
               schema: {type: string}
 
+  /t/{slug}/auth/api-keys:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: client_id
+        in: query
+        required: true
+        description: The client whose API the keys open.
+        schema: {type: string}
+    get:
+      operationId: apiKeysPage
+      tags: [auth]
+      summary: Hosted page where a user manages personal API keys
+      description: |
+        Apps link here. Needs the `lk_session` SSO cookie of this tenant and a
+        confidential client with `api_key_scopes`.
+
+        Lists the user's keys for the client: name, first characters, scopes
+        the client still defines, created, expires, last used (per day). The
+        forms create and revoke keys. `Cache-Control: no-store`.
+      security: []
+      responses:
+        '200':
+          description: The keys and the create form.
+          content:
+            text/html:
+              schema: {type: string}
+        '401':
+          description: Message page "Bitte zuerst anmelden"; no SSO session of this tenant.
+          content:
+            text/html:
+              schema: {type: string}
+        '404':
+          description: Message page; unknown client, public client, or a client without `api_key_scopes`.
+          content:
+            text/html:
+              schema: {type: string}
+        '500':
+          description: Message page; storage failed (logged).
+          content:
+            text/html:
+              schema: {type: string}
+    post:
+      operationId: apiKeysSubmit
+      tags: [auth]
+      summary: Create or revoke a personal API key
+      description: |
+        Needs the `lk_session` SSO cookie and the hidden `csrf_token` matching
+        `lk_login_csrf`, like the hosted login form.
+
+        `action=create` shows the key (`lkp_` plus 32 random bytes in
+        base64url) once; only its SHA-256 and first characters are stored.
+        `key_id` is the UUID the form came with: sending the form again
+        creates no second key. A user with TOTP on also needs a valid `otp`;
+        each attempt counts against the account like at sign-in. At most 20
+        active keys per user and client. Audit `api_key_create` (failure
+        with detail `2fa=wrong_code` or `2fa=blocked`).
+
+        `action=revoke` deletes the key `key_id`; it stops working at once.
+        No code needed. Audit `api_key_revoke`.
+
+        Rate limit `RATE_LIMIT_LOGIN` (default 10/min) per IP.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [action, key_id, csrf_token]
+              properties:
+                action: {type: string, enum: [create, revoke]}
+                key_id: {type: string, format: uuid}
+                name: {type: string, minLength: 1, maxLength: 100, description: '`create` only.'}
+                scope: {type: array, minItems: 1, items: {type: string}, description: '`create` only; from the client''s `api_key_scopes`.'}
+                days: {type: integer, enum: [30, 90, 365], description: '`create` only.'}
+                otp: {type: string, description: '`create` only, for users with TOTP on: TOTP or recovery code.'}
+                csrf_token: {type: string, description: 'Hidden field of the form; must match the lk_login_csrf cookie.'}
+      responses:
+        '200':
+          description: '`create`: page with the new key. `revoke`, or a form sent again: the list.'
+          content:
+            text/html:
+              schema: {type: string}
+        '400':
+          description: Invalid name, scope, `days`, `key_id` or `action`; the page again. Message page when the body exceeds 64 KB.
+          content:
+            text/html:
+              schema: {type: string}
+        '401':
+          description: No SSO session, or a missing or wrong code; no key was created.
+          content:
+            text/html:
+              schema: {type: string}
+        '403':
+          description: CSRF token missing or not matching; the page again, nothing changed.
+          content:
+            text/html:
+              schema: {type: string}
+        '404':
+          description: Message page; unknown client, public client, or a client without `api_key_scopes`.
+          content:
+            text/html:
+              schema: {type: string}
+        '409':
+          description: The user already has 20 active keys for the client; the page again.
+          content:
+            text/html:
+              schema: {type: string}
+        '429':
+          description: Too many requests (`RATE_LIMIT_LOGIN`, message page with `Retry-After`), or code entry blocked for 15 minutes (the page again).
+          content:
+            text/html:
+              schema: {type: string}
+        '500':
+          description: Message page; storage failed (logged).
+          content:
+            text/html:
+              schema: {type: string}
+
+  /t/{slug}/auth/introspect:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: introspect
+      tags: [auth]
+      summary: Check a user's API key (RFC 7662)
+      description: |
+        Listed as `introspection_endpoint` in discovery. The app's backend
+        authenticates with `client_id` + `client_secret` (form or HTTP Basic)
+        and sends the key it received. Valid means: created for this client,
+        not revoked, not expired, the user exists, and the client still
+        defines at least one of its scopes. Every other token, access, ID and
+        refresh tokens included, answers exactly `{"active": false}`.
+
+        Cache an answer for at most 60 seconds. `Cache-Control: no-store`.
+        CSRF-exempt, like `/token`.
+
+        Rate limit `RATE_LIMIT_INTROSPECT` (default 600/min) per IP.
+      security:
+        - clientBasic: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: {type: string, description: 'The API key (`lkp_...`).'}
+                client_id: {type: string}
+                client_secret: {type: string}
+      responses:
+        '200':
+          description: Whether the key is valid.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [active]
+                properties:
+                  active: {type: boolean}
+                  sub: {type: string, description: 'The user id, as in the tokens. This and the fields below only when active.'}
+                  client_id: {type: string}
+                  scope: {type: string, description: 'Space-separated; only scopes the client still defines.'}
+                  exp: {type: integer, description: 'Unix seconds.'}
+              examples:
+                active:
+                  value: {active: true, sub: 7b0c1c0e-6c0e-4b53-9a52-0f4f3a1f9a10, client_id: 0d9a3c1e-58c5-4d58-8a0b-3f6d3f0f7c11, scope: 'orders:read', exp: 1806489600}
+                inactive:
+                  value: {active: false}
+        '400':
+          description: Missing `token` or a form that does not parse (`invalid_request`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401':
+          description: Missing or wrong client credentials, or a public client (`invalid_client`).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500':
+          description: Store failure (`server_error`, logged). Says nothing about the key.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+
   /t/{slug}/auth/logout:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -932,7 +1121,8 @@ paths:
           (`com.example.app:/oauth2redirect`, RFC 8252).
 
         `can_create_tenants: true` is accepted only for a confidential client
-        in the platform tenant.
+        in the platform tenant. `api_key_scopes` lets users create API keys for
+        a confidential client.
 
         `client_secret` is shown only in this response; a public client gets
         none. `public` appears only when `true`. Audit entry `client_create`.
@@ -1177,7 +1367,8 @@ paths:
         - `public: true` on a confidential client deletes its secret: it stops
           working at once and the app must use PKCE. Issued tokens stay valid
           until they expire. Its platform capabilities are removed in the same
-          write (audit entry `client_capability_change`).
+          write (audit entry `client_capability_change`), and its
+          `api_key_scopes` are cleared, so its users' API keys stop working.
         - `can_create_tenants: true` needs a client that is confidential after
           the change and lives in the platform tenant.
 
@@ -1188,7 +1379,10 @@ paths:
         client"; `can_create_tenants: true` outside the platform tenant —
         "can_create_tenants is only allowed in the platform tenant".
 
-        409 `conflict`: the client's type, capability or secret changed
+        `api_key_scopes` replaces the list; `[]` clears it. A removed scope
+        stops working at once in every key that has it.
+
+        409 `conflict`: the client's type, capability, API key scopes or secret changed
         between the read and the write of this request (a concurrent rotation
         or type change); reload and retry. A change of name or URIs alone never
         conflicts and never touches the secret. 404 also when the client was
@@ -1197,9 +1391,10 @@ paths:
         The audit log records `client_type_change` (detail `public ->
         confidential`) and `client_capability_change` (detail
         `can_create_tenants false -> true`), each naming only its own
-        request's change, never the secret. A changed name or URI list writes
-        `client_update` with the old and new value. Tenant export and import carry
-        `post_logout_redirect_uris`.
+        request's change, never the secret. A changed name, URI list or
+        `api_key_scopes` writes `client_update` with the old and new value.
+        Tenant export and import carry `post_logout_redirect_uris` and
+        `api_key_scopes`.
       security:
         - userToken: []
         - serviceToken: []
@@ -4420,6 +4615,8 @@ components:
         userinfo_endpoint: {type: string}
         jwks_uri: {type: string}
         revocation_endpoint: {type: string}
+        introspection_endpoint: {type: string}
+        introspection_endpoint_auth_methods_supported: {type: array, items: {type: string}}
         end_session_endpoint: {type: string}
         registration_endpoint: {type: string}
         scopes_supported: {type: array, items: {type: string}, examples: [[openid, profile, email]]}
@@ -4448,6 +4645,12 @@ components:
       type: array
       description: Exact URIs; each must follow the URI rule of `POST /clients`.
       items: {type: string}
+    APIKeyScopes:
+      type: array
+      maxItems: 20
+      uniqueItems: true
+      description: Scopes a user may give a personal API key of this client. Empty means the client offers no keys. Confidential clients only (400 otherwise).
+      items: {type: string, pattern: '^[a-z0-9:_-]{1,40}$'}
     Client:
       type: object
       properties:
@@ -4459,6 +4662,7 @@ components:
         can_create_tenants: {type: boolean}
         can_use_admin_api: {type: boolean, description: 'Service tokens of this client may call the tenant''s marketing and branding admin API.'}
         post_logout_redirect_uris: {$ref: '#/components/schemas/RedirectURIs'}
+        api_key_scopes: {$ref: '#/components/schemas/APIKeyScopes'}
         created_at: {type: string, format: date-time}
     ClientWithSecret:
       allOf:
@@ -4476,6 +4680,7 @@ components:
             - $ref: '#/components/schemas/RedirectURIs'
             - minItems: 1
         post_logout_redirect_uris: {$ref: '#/components/schemas/RedirectURIs'}
+        api_key_scopes: {$ref: '#/components/schemas/APIKeyScopes'}
         public: {type: boolean, default: false}
         can_create_tenants: {type: boolean, default: false, description: 'Confidential clients in the platform tenant only.'}
         can_use_admin_api: {type: boolean, default: false, description: 'Confidential clients only. Lets the client''s service tokens call the tenant''s marketing and branding admin API. Checked on every request, so turning it off stops tokens already issued.'}
@@ -4491,6 +4696,7 @@ components:
         can_create_tenants: {type: boolean}
         can_use_admin_api: {type: boolean}
         post_logout_redirect_uris: {$ref: '#/components/schemas/RedirectURIs'}
+        api_key_scopes: {$ref: '#/components/schemas/APIKeyScopes'}
     ClientUpdate:
       type: object
       description: Every field optional; omitted fields stay unchanged.
@@ -4501,6 +4707,7 @@ components:
             - $ref: '#/components/schemas/RedirectURIs'
             - minItems: 1
         post_logout_redirect_uris: {$ref: '#/components/schemas/RedirectURIs'}
+        api_key_scopes: {$ref: '#/components/schemas/APIKeyScopes'}
         public: {type: boolean}
         can_create_tenants: {type: boolean}
         can_use_admin_api: {type: boolean, description: 'Confidential clients only; turning a client public drops it (audit `client_capability_change`).'}
@@ -4845,6 +5052,7 @@ components:
               can_create_tenants: {type: boolean, description: 'Always dropped on import (warning).'}
               can_use_admin_api: {type: boolean, description: 'Kept; dropped with a warning on a public client.'}
               post_logout_redirect_uris: {type: array, items: {type: string}}
+              api_key_scopes: {type: array, items: {type: string}, description: 'Checked like in `POST /clients`; dropped with a warning on a public client. The keys themselves are never exported.'}
         segments:
           type: array
           items:

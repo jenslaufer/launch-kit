@@ -53,6 +53,9 @@ const (
 	ActionTwoFactorEnable  Action = "two_factor_enable"
 	ActionTwoFactorDisable Action = "two_factor_disable"
 	ActionTwoFactorReset   Action = "two_factor_reset"
+	// Personal API keys (#50). TargetID names the key, never its value.
+	ActionAPIKeyCreate Action = "api_key_create"
+	ActionAPIKeyRevoke Action = "api_key_revoke"
 )
 
 type Result string

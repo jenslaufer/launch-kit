@@ -47,8 +47,11 @@ type Client struct {
 	CanUseAdminAPI bool `json:"can_use_admin_api"`
 	// PostLogoutRedirectURIs are the exact URIs /logout may send the browser
 	// back to (OIDC RP-Initiated Logout, #353).
-	PostLogoutRedirectURIs []string  `json:"post_logout_redirect_uris"`
-	CreatedAt              time.Time `json:"created_at"`
+	PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris"`
+	// APIKeyScopes are the scopes a user may give a personal API key of this
+	// client (#50). Empty = the client offers no keys. Confidential only.
+	APIKeyScopes []string  `json:"api_key_scopes"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 type AuthCode struct {
@@ -108,6 +111,7 @@ type ClientCreateResponse struct {
 	CanCreateTenants       bool     `json:"can_create_tenants"`
 	CanUseAdminAPI         bool     `json:"can_use_admin_api"`
 	PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris"`
+	APIKeyScopes           []string `json:"api_key_scopes"`
 }
 
 type OIDCDiscovery struct {
@@ -117,6 +121,8 @@ type OIDCDiscovery struct {
 	UserinfoEndpoint                  string   `json:"userinfo_endpoint"`
 	JwksURI                           string   `json:"jwks_uri"`
 	RevocationEndpoint                string   `json:"revocation_endpoint"`
+	IntrospectionEndpoint             string   `json:"introspection_endpoint"`
+	IntrospectionAuthMethods          []string `json:"introspection_endpoint_auth_methods_supported"`
 	EndSessionEndpoint                string   `json:"end_session_endpoint"`
 	RegistrationEndpoint              string   `json:"registration_endpoint"`
 	ScopesSupported                   []string `json:"scopes_supported"`

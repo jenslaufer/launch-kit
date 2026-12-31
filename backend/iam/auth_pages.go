@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // templatesFS holds the server-rendered auth pages (login, password forms and
@@ -23,7 +24,7 @@ var templatesFS embed.FS
 // "layout" renders into; "t" looks up the language's texts. Parsed once at
 // startup; a broken template panics here rather than per request.
 var authPages = func() map[string]map[string]*template.Template {
-	pages := []string{"login", "message", "password_form", "forgot_password", "logout_confirm", "unsubscribe", "confirm_form", "signup", "two_factor_login", "two_factor"}
+	pages := []string{"login", "message", "password_form", "forgot_password", "logout_confirm", "unsubscribe", "confirm_form", "signup", "two_factor_login", "two_factor", "api_keys"}
 	all := map[string]map[string]*template.Template{}
 	for _, lang := range []string{"de", "en"} {
 		m := make(map[string]*template.Template, len(pages))
@@ -148,6 +149,35 @@ type twoFactorPageData struct {
 	CSRF          string
 }
 
+// apiKeysPageData drives templates/api_keys.html (#50): the user's keys for
+// one client and the create form, or, right after creating, the new key.
+type apiKeysPageData struct {
+	Title     string
+	Intro     string
+	Self      string // the page's own query, for the link back to the list
+	NewKey    string
+	Error     string
+	Notice    string
+	Keys      []apiKeyRow
+	KeyID     string // id of the next key; makes a re-sent form harmless
+	Name      string
+	Scopes    []apiKeyChoice
+	Days      []apiKeyChoice
+	NeedsCode bool
+	CSRF      string
+}
+
+type apiKeyRow struct {
+	ID, Name, Prefix, Created, Expires, LastUsed string
+	Scopes                                       []string
+	Expired                                      bool
+}
+
+type apiKeyChoice struct {
+	Value   string
+	Checked bool
+}
+
 // unsubscribeData drives templates/unsubscribe.html, the confirm step of the
 // mail unsubscribe link. The form posts back to the page URL.
 type unsubscribeData struct {
@@ -178,6 +208,7 @@ func (ConfirmForm) page() string        { return "confirm_form" }
 func (signupPageData) page() string     { return "signup" }
 func (twoFactorLoginData) page() string { return "two_factor_login" }
 func (twoFactorPageData) page() string  { return "two_factor" }
+func (apiKeysPageData) page() string    { return "api_keys" }
 
 func (d loginPageData) pageTitle() string      { return d.Title }
 func (d messagePageData) pageTitle() string    { return d.Title }
@@ -189,6 +220,7 @@ func (d ConfirmForm) pageTitle() string        { return d.Heading }
 func (d signupPageData) pageTitle() string     { return d.Title }
 func (d twoFactorLoginData) pageTitle() string { return d.Title }
 func (d twoFactorPageData) pageTitle() string  { return d.Title }
+func (d apiKeysPageData) pageTitle() string    { return d.Title }
 
 // layoutData wraps a page: the layout reads Title and Brand, the page's own
 // template keeps the page data as its dot.
@@ -223,6 +255,14 @@ func authCtxFor(r *http.Request) authCtx {
 // render writes a hosted page in the tenant's language.
 func (c authCtx) render(w http.ResponseWriter, status int, data authPage) {
 	renderLayout(w, status, layoutData{Title: data.pageTitle(), Lang: c.lang, Brand: c.brand, Page: data})
+}
+
+// day formats a date in the page's language, in UTC.
+func (c authCtx) day(t time.Time) string {
+	if pageLang(c.lang) == "en" {
+		return t.UTC().Format("2 Jan 2006")
+	}
+	return t.UTC().Format("02.01.2006")
 }
 
 // message writes a message page; heading and body are text keys.

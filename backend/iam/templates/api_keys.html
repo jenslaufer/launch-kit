@@ -1,0 +1,74 @@
+{{define "content" -}}
+<div class="mb-8">
+<h1>{{if .NewKey}}{{t "keys.new_heading"}}{{else}}{{.Title}}{{end}}</h1>
+<p class="mt-2 text-muted break-words">{{if .NewKey}}{{t "keys.new_body"}}{{else}}{{.Intro}}{{end}}</p>
+</div>
+{{- if .NewKey}}
+<code id="api-key" class="block rounded border border-border bg-bg p-4 font-mono break-all select-all">{{.NewKey}}</code>
+<p class="mt-6"><a href="{{.Self}}">{{t "keys.back"}}</a></p>
+{{- else}}
+{{- if .Error}}
+<p class="error mb-6" role="alert">{{.Error}}</p>
+{{- end}}
+{{- if .Notice}}
+<p role="status" class="mb-6 font-semibold">{{.Notice}}</p>
+{{- end}}
+{{- if .Keys}}
+<ul class="mb-10 border-t border-border" aria-label="{{.Title}}">
+{{- range .Keys}}
+<li class="border-b border-border py-4">
+<p class="font-semibold break-words">{{.Name}}</p>
+<p class="mt-1 font-mono text-sm">{{.Prefix}}…</p>
+<p class="mt-1 text-sm break-words">{{range $i, $s := .Scopes}}{{if $i}}, {{end}}{{$s}}{{else}}{{t "keys.no_scopes"}}{{end}}</p>
+<p class="mt-1 text-sm text-muted">{{t "keys.created"}} {{.Created}} · {{if .Expired}}{{t "keys.expired"}}{{else}}{{t "keys.expires"}}{{end}} {{.Expires}}<br>
+{{if .LastUsed}}{{t "keys.last_used"}} {{.LastUsed}}{{else}}{{t "keys.never_used"}}{{end}}</p>
+<details class="mt-2">
+<summary class="w-fit cursor-pointer py-1 text-sm font-semibold text-danger" aria-label="{{t "keys.revoke"}}: {{.Name}}">{{t "keys.revoke"}}</summary>
+<form method="POST" action="" class="mt-2">
+<input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+<input type="hidden" name="action" value="revoke">
+<input type="hidden" name="key_id" value="{{.ID}}">
+<p class="text-sm">{{t "keys.revoke_warning"}}</p>
+<button type="submit" class="btn-primary mt-0 bg-danger text-surface">{{t "keys.revoke_confirm"}}</button>
+</form>
+</details>
+</li>
+{{- end}}
+</ul>
+{{- end}}
+<h2 class="mb-4 text-lg font-semibold">{{t "keys.create_heading"}}</h2>
+<form method="POST" action="">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
+<input type="hidden" name="action" value="create">
+<input type="hidden" name="key_id" value="{{.KeyID}}">
+<div>
+<label for="name">{{t "keys.name"}}</label>
+<input type="text" id="name" name="name" value="{{.Name}}" required maxlength="100" autocomplete="off" aria-describedby="name-hint">
+<p id="name-hint" class="mt-2 text-sm text-muted">{{t "keys.name_hint"}}</p>
+</div>
+<fieldset>
+<legend class="mb-1 text-sm font-semibold">{{t "keys.scopes"}}</legend>
+{{- range .Scopes}}
+<label class="flex min-h-11 items-center gap-3 font-mono"><input type="checkbox" name="scope" value="{{.Value}}" class="mt-0 size-5 min-h-0 shrink-0 p-0 accent-primary"{{if .Checked}} checked{{end}}><span class="break-all">{{.Value}}</span></label>
+{{- end}}
+</fieldset>
+<fieldset>
+<legend class="mb-1 text-sm font-semibold">{{t "keys.valid_for"}}</legend>
+<div class="flex flex-wrap gap-x-6">
+{{- range .Days}}
+<label class="flex min-h-11 items-center gap-3"><input type="radio" name="days" value="{{.Value}}" class="mt-0 size-5 min-h-0 shrink-0 p-0 accent-primary"{{if .Checked}} checked{{end}}>{{.Value}} {{t "keys.days"}}</label>
+{{- end}}
+</div>
+</fieldset>
+{{- if .NeedsCode}}
+<div>
+<label for="otp">{{t "2fa.code"}}</label>
+<input type="text" id="otp" name="otp" required autocomplete="one-time-code" autocapitalize="off" spellcheck="false" aria-describedby="otp-hint">
+<p id="otp-hint" class="mt-2 text-sm text-muted">{{t "2fa.code_hint"}}</p>
+</div>
+{{- end}}
+<button type="submit" class="btn-primary">{{t "keys.create"}}</button>
+</form>
+<p class="mt-6 text-sm text-muted">{{t "keys.password_note"}}</p>
+{{- end}}
+{{- end}}
