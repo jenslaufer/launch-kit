@@ -822,7 +822,8 @@ func ssoSessionTTL() (time.Duration, error) {
 
 // wireRateLimiter hooks the limiter into what the middleware cannot see: the
 // tenant lookup for the account dimension, and the per-account /password
-// budget that ChangePassword charges after verifying the token.
+// budget that ChangePassword charges after verifying the token, and who calls
+// /introspect.
 func wireRateLimiter(rl *RateLimiter, iamHandler *iam.Handler, tenantStore *tenant.Store) {
 	rl.TenantExists = tenantExistsFunc(tenantStore)
 	rl.TenantID = func(slug string) string {
@@ -832,6 +833,7 @@ func wireRateLimiter(rl *RateLimiter, iamHandler *iam.Handler, tenantStore *tena
 		return ""
 	}
 	iamHandler.PasswordAttemptAllowed = rl.PasswordAttemptAllowed
+	iamHandler.IntrospectAllowed = rl.IntrospectAllowed
 }
 
 // tenantExistsFunc reports whether a tenant slug resolves, for the rate
@@ -854,7 +856,8 @@ func tenantExistsFunc(store *tenant.Store) func(string) bool {
 // mail links share one more bucket at that rate. /revoke checks client
 // secrets like /token, so it uses the /token rate (own bucket). /api-keys may
 // ask for a TOTP code, so it uses the /login rate; /introspect is called for
-// each request to an app's API, so it has its own, higher one. An invalid
+// each request to an app's API, so each app has its own, higher one; a call
+// whose secret is not checked yet uses the /token rate first. An invalid
 // value is an error: main refuses to start rather than run on a default.
 func authRateLimits() (map[string]float64, error) {
 	limits := map[string]float64{}
@@ -866,8 +869,8 @@ func authRateLimits() (map[string]float64, error) {
 		{"RATE_LIMIT_LOGIN", 10, []string{"/login", "/authorize", "/password", "/two-factor", "/api-keys", mailLinkPath}},
 		{"RATE_LIMIT_REGISTER", 5, []string{"/register"}},
 		{"RATE_LIMIT_FORGOT_PASSWORD", 3, []string{"/forgot-password"}},
-		{"RATE_LIMIT_TOKEN", 20, []string{"/token", ssoAuthorizePath, "/logout", "/revoke"}},
-		{"RATE_LIMIT_INTROSPECT", 600, []string{"/introspect"}},
+		{"RATE_LIMIT_TOKEN", 20, []string{"/token", ssoAuthorizePath, "/logout", "/revoke", clientAuthPath}},
+		{"RATE_LIMIT_INTROSPECT", 6000, []string{introspectPath}},
 		{"RATE_LIMIT_LEAD_CAPTURE", 5, []string{"/public/lead-capture"}},
 		{"RATE_LIMIT_LEAD_CONFIRM", 10, []string{confirmPathPrefix}},
 	} {

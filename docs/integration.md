@@ -174,11 +174,15 @@ def key_owner(key: str, scope: str) -> str:
   `client_id`, `scope` and `exp`. Everything else answers `{"active": false}`,
   also another client's key and any access, ID or refresh token.
 - Cache an answer for at most 60 seconds: a revoked key works that much longer
-  in your app. Rate limit: `RATE_LIMIT_INTROSPECT`, 600 per minute and IP.
+  in your app. Rate limit: `RATE_LIMIT_INTROSPECT`, 6000 per minute and app.
+- Limit failed keys per caller IP in your app. Made-up keys spend your app's
+  budget, and past it your users' valid keys answer 503 too.
 - A key ends when the user revokes it, when it expires, when the user or the
   client is deleted, or when the client defines none of its scopes any more.
   Defining a removed scope again brings its unexpired keys back.
-- A changed or reset password does **not** end keys. The page tells the user.
+- A changed or reset password does **not** end keys. The page tells the user,
+  and a mail tells them about each new key, unless their address is
+  suppressed (bounce or complaint).
 - Keys open only your app's API. Launch Kit's own endpoints answer them 401.
 - A tenant export carries `api_key_scopes` but no keys: after a move, users
   create new ones.

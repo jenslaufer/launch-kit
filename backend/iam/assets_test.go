@@ -137,7 +137,7 @@ func TestServeAuthJS(t *testing.T) {
 	if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
 		t.Errorf("Cache-Control %q", cc)
 	}
-	for _, want := range []string{"aria-controls", "aria-pressed"} {
+	for _, want := range []string{"aria-controls", "aria-pressed", "data-once"} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("auth.js lacks %q", want)
 		}

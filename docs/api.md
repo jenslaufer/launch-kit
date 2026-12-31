@@ -216,7 +216,8 @@ naming the variable.
 | `/activate/{token}`, `/reset-password/{token}`, `/verify-email/{token}` | POST only (GET renders the form, free); one shared bucket | `RATE_LIMIT_LOGIN`, 10 | — |
 | `/token`, `/logout`, `/revoke` | all (own bucket each) | `RATE_LIMIT_TOKEN`, 20 | — |
 | `/api-keys` | POST only (GET renders the page, free) | `RATE_LIMIT_LOGIN`, 10 | — |
-| `/introspect` | all | `RATE_LIMIT_INTROSPECT`, 600 | — |
+| `/introspect` | POST; per app (client), not per IP | `RATE_LIMIT_INTROSPECT`, 6000 | — |
+| `/introspect` before the client secret is checked: the first call after a start or a rotation, and every failed one | POST; per IP and client | `RATE_LIMIT_TOKEN`, 20 | — |
 | `/public/lead-capture` | all | `RATE_LIMIT_LEAD_CAPTURE`, 5 | — |
 | `/confirm/{token}`, `/public/confirm` | all; hosted pages and the JSON endpoint share one bucket | `RATE_LIMIT_LEAD_CONFIRM`, 10 | — |
 

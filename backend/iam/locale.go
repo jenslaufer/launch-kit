@@ -171,6 +171,13 @@ var authTexts = map[string]texts{
 <p><a href="%s">Passwort zurücksetzen</a></p>
 <p>Der Link ist 1 Stunde gültig.</p>
 </body></html>`,
+		"mail.key.subject": "Neuer API-Schlüssel erstellt",
+		"mail.key.body": `<!DOCTYPE html><html><body>
+<p>In deinem Konto wurde ein API-Schlüssel für %s erstellt.</p>
+<p>Name: %s<br>Rechte: %s<br>Gültig für: %d Tage</p>
+<p>Warst du das nicht? Melde dich in der App an, widerrufe den Schlüssel über den Link und ändere dein Passwort. Ein neues Passwort allein beendet ihn nicht.</p>
+<p><a href="%s">API-Schlüssel verwalten</a></p>
+</body></html>`,
 	},
 	"en": {
 		"imprint": "Imprint", "privacy": "Privacy", "terms": "Terms",
@@ -292,6 +299,13 @@ var authTexts = map[string]texts{
 <p>Click the link below to reset your password:</p>
 <p><a href="%s">Reset password</a></p>
 <p>This link expires in 1 hour.</p>
+</body></html>`,
+		"mail.key.subject": "New API key created",
+		"mail.key.body": `<!DOCTYPE html><html><body>
+<p>An API key for %s was created in your account.</p>
+<p>Name: %s<br>Permissions: %s<br>Valid for: %d days</p>
+<p>Was this not you? Sign in to the app, revoke the key through the link and change your password. A new password alone does not end it.</p>
+<p><a href="%s">Manage API keys</a></p>
 </body></html>`,
 	},
 }

@@ -53,7 +53,7 @@ See [.env.example](../.env.example) for all supported variables with description
 | `RATE_LIMIT_REGISTER` | `5` | Requests per minute |
 | `RATE_LIMIT_FORGOT_PASSWORD` | `3` | Requests per minute |
 | `RATE_LIMIT_TOKEN` | `20` | Requests per minute |
-| `RATE_LIMIT_INTROSPECT` | `600` | Requests per minute |
+| `RATE_LIMIT_INTROSPECT` | `6000` | Requests per minute and app |
 | `RATE_LIMIT_LEAD_CAPTURE` | `5` | Requests per minute |
 | `RATE_LIMIT_LEAD_CONFIRM` | `10` | Requests per minute |
 | `LEAD_CAPTURE_TENANT_HOURLY` | `100` | Lead-capture requests per tenant and hour — see [Rate limits](api.md#rate-limits) |

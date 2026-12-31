@@ -31,6 +31,14 @@ const publicConfirmPath = "/public/confirm"
 // valid after a refused password, and each attempt may ask the breach list.
 const mailLinkPath = "#mail-link"
 
+// introspectPath and clientAuthPath are the limiter keys of /introspect. The
+// handler charges them (IntrospectAllowed): only it knows whether the caller
+// is the app.
+const (
+	introspectPath = "#introspect"
+	clientAuthPath = "#client-auth"
+)
+
 func isMailLink(path string) bool {
 	return strings.HasPrefix(path, "/activate/") || strings.HasPrefix(path, "/reset-password/") || strings.HasPrefix(path, "/verify-email/")
 }
@@ -172,6 +180,17 @@ func accountKey(slug, email string) string {
 // token is verified; the middleware cannot, as it runs before that.
 func (rl *RateLimiter) PasswordAttemptAllowed(tenantID, userID string) (bool, int) {
 	return rl.allow("pwd:"+tenantID+":"+userID, "/password")
+}
+
+// IntrospectAllowed charges an authenticated call to the app, wherever it
+// comes from, so apps on one server do not share a budget. Any other call is
+// charged to its IP and the client it names, at the /token rate: checking a
+// secret is slow, and nobody should get many guesses.
+func (rl *RateLimiter) IntrospectAllowed(r *http.Request, clientID string, authenticated bool) (bool, int) {
+	if authenticated {
+		return rl.allow("client:"+clientID, introspectPath)
+	}
+	return rl.allow(rl.clientIP(r)+"|"+clientID, clientAuthPath)
 }
 
 // accountPath picks the bucket for the per-account dimension. /login and

@@ -73,7 +73,7 @@ Validate access tokens: RS256 signature from JWKS, `iss`, `aud`, `exp` (one hour
    ```
 
 2. Link `<U>/t/<slug>/auth/api-keys?client_id=<client_id>` in the app's account settings. Users create and revoke keys there; an agent cannot.
-3. In the app's API, send each `lkp_...` key to `POST <U>/t/<slug>/auth/introspect` with the client's id and secret. Accept it only on `"active": true` with the scope the route needs; `sub` is the user id. Cache at most 60 seconds; if the call fails, answer 503.
+3. In the app's API, send each `lkp_...` key to `POST <U>/t/<slug>/auth/introspect` with the client's id and secret. Accept it only on `"active": true` with the scope the route needs; `sub` is the user id. Cache at most 60 seconds; if the call fails, answer 503. Limit failed keys per caller IP: made-up keys spend the app's budget.
 
 The list replaces the stored one: a removed scope stops working at once in every key. Code and rules: `docs/integration.md`, section "API Keys for Your Users".
 

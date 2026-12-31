@@ -1609,7 +1609,7 @@ func TestClientIPIgnoresNonIPForwardedFor(t *testing.T) {
 }
 
 // wireRateLimiter is what main uses to hook the limiter into the handlers. A
-// missing assignment would silently drop the per-account /password limit.
+// missing assignment would silently drop the /password or /introspect limits.
 func TestWireRateLimiter(t *testing.T) {
 	db, err := openDB(":memory:")
 	if err != nil {
@@ -1619,7 +1619,7 @@ func TestWireRateLimiter(t *testing.T) {
 	if _, err := store.Create("acme", "Acme"); err != nil {
 		t.Fatal(err)
 	}
-	rl := NewRateLimiter(map[string]float64{"/password": 2}, 5*time.Minute)
+	rl := NewRateLimiter(map[string]float64{"/password": 2, introspectPath: 1, clientAuthPath: 1}, 5*time.Minute)
 	defer rl.Stop()
 	h := &iam.Handler{}
 	wireRateLimiter(rl, h, store)
@@ -1640,6 +1640,17 @@ func TestWireRateLimiter(t *testing.T) {
 	}
 	if ok, _ := h.PasswordAttemptAllowed("t1", "u2"); !ok {
 		t.Error("another user shares the budget, want per-user buckets")
+	}
+	if h.IntrospectAllowed == nil {
+		t.Fatal("IntrospectAllowed not wired")
+	}
+	req := httptest.NewRequest(http.MethodPost, "/t/acme/auth/introspect", nil)
+	for _, authenticated := range []bool{true, false} {
+		first, _ := h.IntrospectAllowed(req, "c1", authenticated)
+		second, _ := h.IntrospectAllowed(req, "c1", authenticated)
+		if !first || second {
+			t.Errorf("authenticated=%v: %v then %v, want true then false", authenticated, first, second)
+		}
 	}
 }
 

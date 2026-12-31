@@ -14,3 +14,16 @@ for (const button of document.querySelectorAll('button.pw-toggle')) {
   // Submit as a password field, so browsers never store it as plain text.
   input.form?.addEventListener('submit', () => set(false))
 }
+
+// A second submit of a data-once form (a double click) would replace the
+// answer to the first, the only page that shows a new API key.
+for (const form of document.querySelectorAll('form[data-once]')) {
+  let sent = false
+  form.addEventListener('submit', (event) => {
+    if (sent) event.preventDefault()
+    sent = true
+    setTimeout(() => { sent = false }, 5000) // the user may have stopped the first one
+  })
+  // Back from the next page: the browser may restore this one as it was.
+  window.addEventListener('pageshow', (event) => { if (event.persisted) sent = false })
+}
