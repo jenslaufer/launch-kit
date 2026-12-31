@@ -669,7 +669,8 @@ paths:
         creates no second key. A user with TOTP on also needs a valid `otp`;
         each attempt counts against the account like at sign-in. At most 20
         active keys per user and client. Audit `api_key_create` (failure
-        with detail `2fa=wrong_code` or `2fa=blocked`).
+        with detail `2fa=wrong_code` or `2fa=blocked`). The user gets a mail
+        about the new key, without the key.
 
         `action=revoke` deletes the key `key_id`; it stops working at once.
         No code needed. Audit `api_key_revoke`.

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -677,6 +678,29 @@ func TestIntrospectionChargesUncheckedSecretsApart(t *testing.T) {
 	want("rotated secret", status, http.StatusUnauthorized, unchecked)
 	status, _ = e.introspect(t, e.clientID, secret, key)
 	want("new secret", status, http.StatusOK, unchecked, authenticated)
+}
+
+// After a restart a busy app sends many calls before the first check is done.
+// They share that check and its charge, or the app would answer 503.
+func TestParallelFirstIntrospectionsShareOneCheck(t *testing.T) {
+	e := newKeyEnvOn(t, false, newWALTestDB(t))
+	key := e.create(t, "orders:read")
+	var unchecked atomic.Int32
+	e.h.IntrospectAllowed = func(_ *http.Request, _ string, authenticated bool) (bool, int) {
+		return authenticated || unchecked.Add(1) <= 5, 1
+	}
+	var wg sync.WaitGroup
+	for range 40 {
+		wg.Go(func() {
+			if status, body := e.introspect(t, e.clientID, e.secret, key); status != http.StatusOK {
+				t.Errorf("%d %s, want 200", status, body)
+			}
+		})
+	}
+	wg.Wait()
+	if n := unchecked.Load(); n != 1 {
+		t.Errorf("%d checks charged, want 1", n)
+	}
 }
 
 type keyMail struct{ tenantID, to, subject, body string }

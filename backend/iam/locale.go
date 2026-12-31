@@ -175,7 +175,7 @@ var authTexts = map[string]texts{
 		"mail.key.body": `<!DOCTYPE html><html><body>
 <p>In deinem Konto wurde ein API-Schlüssel für %s erstellt.</p>
 <p>Name: %s<br>Rechte: %s<br>Gültig für: %d Tage</p>
-<p>Warst du das nicht? Widerrufe den Schlüssel und ändere dein Passwort. Ein neues Passwort allein beendet ihn nicht.</p>
+<p>Warst du das nicht? Melde dich in der App an, widerrufe den Schlüssel über den Link und ändere dein Passwort. Ein neues Passwort allein beendet ihn nicht.</p>
 <p><a href="%s">API-Schlüssel verwalten</a></p>
 </body></html>`,
 	},
@@ -304,7 +304,7 @@ var authTexts = map[string]texts{
 		"mail.key.body": `<!DOCTYPE html><html><body>
 <p>An API key for %s was created in your account.</p>
 <p>Name: %s<br>Permissions: %s<br>Valid for: %d days</p>
-<p>Was this not you? Revoke the key and change your password. A new password alone does not end it.</p>
+<p>Was this not you? Sign in to the app, revoke the key through the link and change your password. A new password alone does not end it.</p>
 <p><a href="%s">Manage API keys</a></p>
 </body></html>`,
 	},

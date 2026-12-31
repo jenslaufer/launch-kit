@@ -55,8 +55,28 @@ test('user creates an API key, the app accepts it, revoking ends it', async ({ c
     await page.getByLabel('Name').fill('Bestell-Agent')
     await page.getByLabel('orders:read').check()
     await expect(page.getByLabel('90 Tage')).toBeChecked()
-    await page.getByRole('button', { name: 'Schlüssel erstellen' }).dblclick() // a second submit would hide the key
+    // A double click must not send the form twice: the second answer hides the
+    // key. The first answer waits, so both clicks land on the form.
+    let sent = 0
+    await page.route('**/api-keys?*', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue()
+      sent++
+      const response = await route.fetch()
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      await route.fulfill({ response }).catch(() => {}) // replaced by a second submit
+    })
+    const create = page.getByRole('button', { name: 'Schlüssel erstellen' })
+    await create.scrollIntoViewIfNeeded()
+    const box = await create.boundingBox()
+    if (!box) throw new Error('no create button')
+    for (const wait of [150, 0]) { // clicks at the same instant would be one submit
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+      await page.waitForTimeout(wait)
+    }
+    await expect(page.locator('#api-key')).toBeVisible()
+    expect(sent).toBe(1)
     const key = (await page.locator('#api-key').textContent())?.trim() ?? ''
+    await page.unroute('**/api-keys?*')
     expect(key).toMatch(/^lkp_[A-Za-z0-9_-]{43}$/)
 
     const info = await introspect(client, key)

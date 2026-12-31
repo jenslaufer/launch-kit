@@ -318,25 +318,27 @@ func (h *Handler) Introspect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	known := err == nil && !client.Public
-	authenticated := known && h.checkedSecrets.has(client, secret)
-	if !authenticated {
-		charged := ""
-		if known {
-			charged = client.ID
-		}
-		if !h.introspectAllowed(w, r, charged, false) {
-			return
-		}
-		if authenticated = known && store.ValidateClientSecret(client, secret); authenticated {
-			h.checkedSecrets.add(client, secret)
-		}
+	var check secretCheck
+	if known {
+		check = h.checkedSecrets.check(client, secret, func() secretCheck {
+			allowed, retryAfter := h.introspectAllowed(r, client.ID, false)
+			return secretCheck{ok: allowed && store.ValidateClientSecret(client, secret), limited: !allowed, retryAfter: retryAfter}
+		})
+	} else {
+		allowed, retryAfter := h.introspectAllowed(r, "", false)
+		check = secretCheck{limited: !allowed, retryAfter: retryAfter}
 	}
-	if !authenticated {
+	if check.limited {
+		introspectLimited(w, check.retryAfter)
+		return
+	}
+	if !check.ok {
 		w.Header().Set("WWW-Authenticate", `Basic realm="introspect"`)
 		WriteError(w, http.StatusUnauthorized, "invalid_client", "client authentication failed")
 		return
 	}
-	if !h.introspectAllowed(w, r, client.ID, true) {
+	if allowed, retryAfter := h.introspectAllowed(r, client.ID, true); !allowed {
+		introspectLimited(w, retryAfter)
 		return
 	}
 	token := r.PostFormValue("token")
@@ -362,17 +364,16 @@ func (h *Handler) Introspect(w http.ResponseWriter, r *http.Request) {
 	}{true, k.UserID, client.ID, strings.Join(k.Scopes, " "), k.ExpiresAt.Unix()})
 }
 
-// introspectAllowed charges the call; on false it has answered 429.
-func (h *Handler) introspectAllowed(w http.ResponseWriter, r *http.Request, clientID string, authenticated bool) bool {
+func (h *Handler) introspectAllowed(r *http.Request, clientID string, authenticated bool) (bool, int) {
 	if h.IntrospectAllowed == nil {
-		return true
+		return true, 0
 	}
-	allowed, retryAfter := h.IntrospectAllowed(r, clientID, authenticated)
-	if !allowed {
-		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
-		WriteError(w, http.StatusTooManyRequests, "too_many_requests", "rate limit exceeded")
-	}
-	return allowed
+	return h.IntrospectAllowed(r, clientID, authenticated)
+}
+
+func introspectLimited(w http.ResponseWriter, retryAfter int) {
+	w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+	WriteError(w, http.StatusTooManyRequests, "too_many_requests", "rate limit exceeded")
 }
 
 func introspectFailed(w http.ResponseWriter, store *Store, err error) {

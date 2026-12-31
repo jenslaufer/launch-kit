@@ -11,7 +11,8 @@ import (
 )
 
 // authCSS is the compiled stylesheet of the hosted auth pages, built from
-// styles/auth.css by scripts/build-css.sh. authJS adds the password toggle.
+// styles/auth.css by scripts/build-css.sh. authJS adds the password toggle
+// and keeps the API key form from being sent twice.
 // Both are the same for every tenant, so they live on the platform path,
 // which every page links absolutely.
 //
