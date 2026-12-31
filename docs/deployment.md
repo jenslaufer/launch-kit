@@ -275,7 +275,8 @@ Treat the instance as taken over and go back to a backup from before the
 leak. Do not try to clean up by hand: the client could change every tenant,
 user, client, flow and SMTP setting, catch password reset mails, and act
 through accounts it took over. The audit log does not show everything (reads,
-flows, mails and campaigns are missing), so a clean log proves nothing.
+flows, mails and campaigns are missing), so a clean log proves nothing. It also
+cuts long values: actor and target to 320 bytes, details to 2 KB.
 
 Replace `<volume>` with the data volume, e.g. `deploy_launch-kit-data`.
 
