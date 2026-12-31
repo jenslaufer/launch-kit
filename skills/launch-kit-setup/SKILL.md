@@ -108,10 +108,10 @@ Tell the human now: copy `SMTP_ENCRYPTION_KEY` and `KEY_ENCRYPTION_KEY` from `de
 
 ## 4. Production: pin the version and deploy
 
-Pin the release tag `v1.2.0`:
+Pin the release tag `v1.3.0`:
 
 ```sh
-sed -i.bak "s|^LAUNCH_KIT_VERSION=.*|LAUNCH_KIT_VERSION=v1.2.0|" deploy/.env && rm -f deploy/.env.bak
+sed -i.bak "s|^LAUNCH_KIT_VERSION=.*|LAUNCH_KIT_VERSION=v1.3.0|" deploy/.env && rm -f deploy/.env.bak
 ```
 
 A newer release, or a newer commit on main as `sha-<7 hex>`, also works if GHCR has it for both images. List the published tags (curl and grep only):
