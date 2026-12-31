@@ -8,7 +8,7 @@
 <p class="mt-6"><a href="{{.Self}}">{{t "keys.back"}}</a></p>
 {{- else}}
 {{- if .Error}}
-<p class="error mb-6" role="alert">{{.Error}}</p>
+<div class="mb-6"><p class="error" role="alert">{{.Error}}</p></div>
 {{- end}}
 {{- if .Notice}}
 <p role="status" class="mb-6 font-semibold">{{.Notice}}</p>
