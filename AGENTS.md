@@ -6,7 +6,7 @@ Multi-tenant OIDC identity provider and email marketing server. Go backend (SQLi
 
 - `cd backend && go vet ./... && go test ./... -count=1` — backend tests.
 - `cd frontend && npm ci && npm test` — Vitest unit tests.
-- `node --test tools/` — tests of the operator tool (no deps, Node 22+).
+- `node --test tools/*.test.mjs` — tests of the operator tool (no deps, Node 22+).
 - E2E runs against the built Docker images: [docs/development.md](docs/development.md#running-tests).
 
 ## Rules

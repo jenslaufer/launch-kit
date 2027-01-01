@@ -45,7 +45,7 @@ Run these before you push:
 ```bash
 (cd backend  && go vet ./... && go test ./... -count=1)
 (cd frontend && npm ci && npm test)
-node --test tools/
+node --test tools/*.test.mjs
 ```
 
 E2E tests run against the built Docker images, see
